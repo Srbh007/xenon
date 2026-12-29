@@ -7,3 +7,5 @@ core/secure-dns-default.patch
 # Phase 2 wave 1 (P2-04, P2-06). P2-07 needs no patch: Windows OS re-auth before view, copy and export is on by default in 159.
 passwords/password-defaults.patch
 passwords/autofill-defaults.patch
+# P2-04b: Helium's remove-autofill.patch stays (reorder-settings-menu.patch builds on it); this re-adds the Autofill and passwords section on top.
+passwords/restore-autofill-settings.patch
