@@ -15,6 +15,7 @@
   ],
   "must_not_appear": [
     "update.googleapis.com",
+    "helium.computer",
     "*.helium.computer",
     "services.helium.imput.net",
     "mozilla.org",

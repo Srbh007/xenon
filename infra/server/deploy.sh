@@ -61,7 +61,10 @@ remote() {
 # Copies one folder to the server. $1 = folder name under services/; the rest are extra rsync options.
 copy() {
   local name="$1"; shift
-  local cmd=(timeout 600 rsync -rltz --delete --timeout=60 --chmod=Du=rwx,Dgo=rx,Fu=rw,Fgo=r
+  # Why: eg-config holds .env with HMAC_SECRET, so it is never world-readable, even for a moment.
+  local mode=Du=rwx,Dgo=rx,Fu=rw,Fgo=r
+  [ "$name" = eg-config ] && mode=D700,F600
+  local cmd=(timeout 600 rsync -rltz --delete --timeout=60 --chmod=$mode
     -e "ssh ${SSH_OPTS[*]}" "$@" "$ROOT/services/$name/" "$HOST:$DIR/services/$name/")
   if [ "$DRY_RUN" = 1 ]; then echo "[dry-run] ${cmd[*]}"; else "${cmd[@]}"; fi
 }
@@ -75,7 +78,13 @@ healthy() {
   fi
   end=$((SECONDS + 60))
   while [ "$SECONDS" -lt "$end" ]; do
-    [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$url" || true)" = 204 ] && return 0
+    if [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$url" || true)" = 204 ]; then
+      # Why: nginx answers /connectivitycheck alone, so also fail if any container is crash-looping.
+      bad="$(timeout 30 ssh "${SSH_OPTS[@]}" "$HOST" "cd '$DIR/services/eg-services' && COMPOSE_FILE=compose.yml:../eg-config/compose.eg.yml docker compose ps --status restarting --status exited -q" </dev/null || echo ssh-failed)"
+      [ -z "$bad" ] && return 0
+      echo "unhealthy containers: $bad" >&2
+      return 1
+    fi
     sleep 3
   done
   return 1
@@ -98,6 +107,8 @@ else
   docker compose down </dev/null
 fi
 REMOTE
+  # Why: say plainly whether the restore itself came back up.
+  if healthy; then echo "rollback: service healthy again"; else echo "rollback: service still unhealthy, check by hand" >&2; fi
 }
 
 fail() {
@@ -129,6 +140,8 @@ if [ -f "$1/services/eg-services/compose.yml" ]; then
 else
   echo "no earlier deployment"
 fi
+# Why: backups are kept 30 days (architecture 6.3), so deleted accounts in them expire.
+find "$1-backups" -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} +
 REMOTE
 
 step "3/6 copy services/eg-services and services/eg-config"
