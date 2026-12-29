@@ -151,24 +151,29 @@ jobs:
         shell: python
         working-directory: C:\helium-windows
         run: |
-          import os, subprocess, sys
-          subprocess.run([sys.executable, '-m', 'pip', 'install', 'requests', 'Pillow'], check=True)
-          sys.path.insert(0, os.getcwd())
-          sys.argv = ['build.py']
-          import build
-          from scripts import source
-          _apply = source.patches.apply_patches
-          def _named(paths, tree, **kwargs):
-              # Why: patch.exe failing raises CalledProcessError; its command holds the patch path.
-              try:
-                  _apply(paths, tree, **kwargs)
-              except subprocess.CalledProcessError as exc:
-                  cmd = [str(part) for part in exc.cmd]
-                  name = cmd[cmd.index('-i') + 1] if '-i' in cmd else 'unknown'
-                  print(f'::error title=Patch failed::First failing patch: {name}', flush=True)
-                  raise
-          source.patches.apply_patches = _named
-          build.prepare_source(build.parse_args())
+          # Why: name substitution uses multiprocessing; on Windows each worker re-runs this
+          # script from the top, so without this guard every worker unpacked Chromium again.
+          def main():
+              import os, subprocess, sys
+              subprocess.run([sys.executable, '-m', 'pip', 'install', 'requests', 'Pillow'], check=True)
+              sys.path.insert(0, os.getcwd())
+              sys.argv = ['build.py']
+              import build
+              from scripts import source
+              _apply = source.patches.apply_patches
+              def _named(paths, tree, **kwargs):
+                  # Why: patch.exe failing raises CalledProcessError; its command holds the patch path.
+                  try:
+                      _apply(paths, tree, **kwargs)
+                  except subprocess.CalledProcessError as exc:
+                      cmd = [str(part) for part in exc.cmd]
+                      name = cmd[cmd.index('-i') + 1] if '-i' in cmd else 'unknown'
+                      print(f'::error title=Patch failed::First failing patch: {name}', flush=True)
+                      raise
+              source.patches.apply_patches = _named
+              build.prepare_source(build.parse_args())
+          if __name__ == '__main__':
+              main()
 
       - uses: ./.github/actions/stage
         id: stage
