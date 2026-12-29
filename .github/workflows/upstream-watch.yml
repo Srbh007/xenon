@@ -1,0 +1,103 @@
+# Purpose: daily check for a newer Helium release (opens a sync PR) and for Chrome security lag (D15 issue).
+name: upstream-watch
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: upstream-watch
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Sync to a newer Helium release and open a PR
+        shell: pwsh
+        run: |
+          function Assert-Ok($what) { if ($LASTEXITCODE -ne 0) { throw "$what failed (exit $LASTEXITCODE)" } }
+          $ours = (Get-Content browser/upstream.lock -Raw | ConvertFrom-Json).helium_commit
+          $tag = gh api repos/imputnet/helium/releases/latest --jq .tag_name; Assert-Ok 'latest release'
+          $sha = gh api "repos/imputnet/helium/commits/$tag" --jq .sha; Assert-Ok 'tag commit'
+          # Why: our pin may be ahead of the last release, so "different" is not "newer".
+          $status = gh api "repos/imputnet/helium/compare/$ours...$sha" --jq .status; Assert-Ok 'compare'
+          if ($status -ne 'ahead' -and $status -ne 'diverged') { Write-Host "Nothing newer than $ours ($tag is $status)"; exit 0 }
+
+          $branch = "upstream/helium-$($sha.Substring(0, 12))"
+          $prs = gh pr list --head $branch --state all --json number --jq length; Assert-Ok 'pr list'
+          if ([int]$prs -gt 0) { Write-Host "A PR for $branch already exists"; exit 0 }
+
+          pwsh -NoProfile -File scripts/sync-upstream.ps1 -Commit $sha
+          $code = $LASTEXITCODE
+          # Why: 2 means synced, but series-remove.txt needs a human edit, so the PR is still wanted.
+          if ($code -ne 0 -and $code -ne 2) { throw "sync-upstream.ps1 failed (exit $code)" }
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c $branch; Assert-Ok 'git switch'
+          git add -A browser/helium browser/upstream.lock; Assert-Ok 'git add'
+          git commit -m "chore: sync Helium to $tag"; Assert-Ok 'git commit'
+          # Why: a leftover bot branch from a run whose PR step failed would block a plain push.
+          git push --force origin $branch; Assert-Ok 'git push'
+
+          $body = "Helium $tag ($sha). Checks do not start by themselves on this PR: run them before merging."
+          if ($code -eq 2) { $body += "`n`nWARNING: series-remove.txt names a patch that is gone. Fix it before merging." }
+          gh pr create --base main --head $branch --title "Sync Helium to $tag" --body $body; Assert-Ok 'pr create'
+          exit 0
+
+  security-lag:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Open or update the self-rebase issue
+        shell: pwsh
+        run: |
+          function Assert-Ok($what) { if ($LASTEXITCODE -ne 0) { throw "$what failed (exit $LASTEXITCODE)" } }
+          $ours = [version](Get-Content browser/upstream.lock -Raw | ConvertFrom-Json).chromium_version
+          $b64 = gh api repos/imputnet/helium/contents/chromium_version.txt --jq .content; Assert-Ok 'Helium version'
+          $helium = [version][Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64 -join '')).Trim()
+          $json = curl -sSf --max-time 20 'https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform=Windows&num=50'
+          Assert-Ok 'chromiumdash'
+          $data = ($json -join "`n") | ConvertFrom-Json
+          $releases = @($data | Where-Object { $_.version -and $_.time } | Sort-Object time)
+          if ($releases.Count -eq 0) { throw 'chromiumdash returned no releases' }
+
+          # Why: lag counts from the first stable release that is missing, not from the newest one.
+          function Get-Days($first) {
+            if (-not $first) { return 0 }
+            [Math]::Floor(([DateTimeOffset]::UtcNow - [DateTimeOffset]::FromUnixTimeMilliseconds([long]$first.time)).TotalDays)
+          }
+          $majorDays = Get-Days ($releases | Where-Object { ([version]$_.version).Major -gt $helium.Major } | Select-Object -First 1)
+          # Why: every Chrome stable update is treated as a security release, as scripts/audit.ps1 does.
+          $ourDays = Get-Days ($releases | Where-Object { [version]$_.version -gt $ours } | Select-Object -First 1)
+          Write-Host "ours $ours ($ourDays days behind), Helium $helium (major lag $majorDays days)"
+          if ($majorDays -le 7 -and $ourDays -le 3) { exit 0 }
+
+          $title = 'Self-rebase needed (D15)'
+          $latest = ($releases | Sort-Object { [version]$_.version } | Select-Object -Last 1).version
+          $body = "Chrome stable: $latest`nOur chromium_version: $ours ($ourDays days behind)`nHelium: $helium (major lag: $majorDays days)"
+          $list = gh issue list --state open --limit 200 --json 'number,title'; Assert-Ok 'issue list'
+          $found = @(($list | ConvertFrom-Json) | Where-Object { $_.title -ceq $title })
+          if ($found.Count -gt 0) { gh issue edit $found[0].number --body $body }
+          else { gh issue create --title $title --body $body }
+          Assert-Ok 'issue write'
+          exit 0

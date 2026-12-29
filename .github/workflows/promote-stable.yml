@@ -1,0 +1,57 @@
+# Purpose: promote a beta older than 24 h to the latest stable release, then rebuild the update feeds.
+name: promote-stable
+
+on:
+  schedule:
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: promote-stable
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Promote the newest ready beta
+        shell: pwsh
+        run: |
+          function Assert-Ok($what) { if ($LASTEXITCODE -ne 0) { throw "$what failed (exit $LASTEXITCODE)" } }
+          $blockers = gh issue list --state open --label blocker --json number --jq length; Assert-Ok 'issue list'
+          if ([int]$blockers -gt 0) { Write-Host "$blockers open blocker issue(s): nothing promoted"; exit 0 }
+
+          $json = gh api "repos/$env:GH_REPO/releases?per_page=50"; Assert-Ok 'release list'
+          $releases = @((($json -join "`n") | ConvertFrom-Json) | Where-Object { -not $_.draft -and $_.tag_name -match '^v\d+(\.\d+){1,3}$' })
+          function Get-Version($r) { [version]$r.tag_name.Substring(1) }
+          $limit = [DateTimeOffset]::UtcNow.AddHours(-24)
+          $beta = $releases | Where-Object { $_.prerelease -and [DateTimeOffset]$_.published_at -le $limit } |
+            Sort-Object { Get-Version $_ } | Select-Object -Last 1
+          if (-not $beta) { Write-Host 'No beta older than 24 h'; exit 0 }
+          $stable = $releases | Where-Object { -not $_.prerelease } | Sort-Object { Get-Version $_ } | Select-Object -Last 1
+          # Why: an old beta left behind must never replace a newer stable release.
+          if ($stable -and (Get-Version $stable) -ge (Get-Version $beta)) { Write-Host "Stable $($stable.tag_name) is already newer"; exit 0 }
+
+          gh release edit $beta.tag_name --prerelease=false --latest; Assert-Ok 'release edit'
+          Write-Host "Promoted $($beta.tag_name)"
+          exit 0
+
+  # Why: runs even with nothing to promote, so a new beta reaches the beta feed within a day.
+  # A job that calls a workflow cannot set timeout-minutes; the called jobs set their own.
+  publish-feed:
+    needs: promote
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/publish-feed.yml

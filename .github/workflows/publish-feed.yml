@@ -1,0 +1,83 @@
+# Purpose: build the stable and beta WinSparkle appcasts from GitHub Releases and deploy them to GitHub Pages.
+name: publish-feed
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: publish-feed
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      has_feed: ${{ steps.feed.outputs.has_feed }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the appcasts
+        id: feed
+        shell: pwsh
+        run: |
+          function Assert-Ok($what) { if ($LASTEXITCODE -ne 0) { throw "$what failed (exit $LASTEXITCODE)" } }
+          $json = gh api "repos/$env:GH_REPO/releases?per_page=50"; Assert-Ok 'release list'
+          $releases = @((($json -join "`n") | ConvertFrom-Json) | Where-Object { -not $_.draft -and $_.tag_name -match '^v\d+(\.\d+){1,3}$' })
+          $count = 0
+          foreach ($r in $releases) {
+            $version = $r.tag_name.Substring(1)
+            $name = "xenon_${version}_x64-installer.exe"
+            $installer = $r.assets | Where-Object { $_.name -ceq $name } | Select-Object -First 1
+            $sig = $r.assets | Where-Object { $_.name -ceq "$name.edsig" -or $_.name -ceq "xenon_${version}_x64-installer.edsig" } | Select-Object -First 1
+            # Why: browsers reject an unsigned update, so such a release is installed by hand only.
+            if (-not $installer -or -not $sig) { Write-Host "Skipped $($r.tag_name): no installer or .edsig"; continue }
+            $signature = (gh api -H 'Accept: application/octet-stream' "repos/$env:GH_REPO/releases/assets/$($sig.id)") -join ''
+            Assert-Ok 'signature download'
+            # Why: the lock file at the tag says which Chromium that release was built from.
+            $b64 = gh api "repos/$env:GH_REPO/contents/browser/upstream.lock?ref=$($r.tag_name)" --jq .content; Assert-Ok 'lock file'
+            $chromium = ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64 -join '')) | ConvertFrom-Json).chromium_version
+
+            # Why: beta users also get stable releases, so a promoted build never leaves them behind.
+            $channels = @('beta'); if (-not $r.prerelease) { $channels += 'stable' }
+            foreach ($channel in $channels) {
+              pwsh -NoProfile -File scripts/make-appcast.ps1 -Version $version -ChromiumVersion $chromium -Channel $channel `
+                -InstallerUrl $installer.browser_download_url -Length $installer.size -EdSignature $signature.Trim() `
+                -PubDate ([DateTimeOffset]$r.published_at).ToString('o') -Out "site/$channel/appcast.xml" `
+                -ReleaseJson "$env:RUNNER_TEMP/release.json"
+              Assert-Ok 'make-appcast'
+            }
+            $count++
+          }
+          # Why: deploying an empty site would wipe a feed that browsers already use.
+          $has = if ($count -gt 0) { 'true' } else { 'false' }
+          "has_feed=$has" >> $env:GITHUB_OUTPUT
+          Write-Host "Signed releases in the feeds: $count"
+          exit 0
+      - if: steps.feed.outputs.has_feed == 'true'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.has_feed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
