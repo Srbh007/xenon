@@ -1,0 +1,44 @@
+# EG Browser · Memory (decisions, gotchas, change log)
+
+## Base versions (30 Dec 2026)
+- Helium source: commit c52cabb (29 Dec 2026), Chromium 159.0.8154.112. Helium Windows release 0.23.4.1 (18 Dec 2026).
+- Chromiumdash, Windows stable: Chrome 160.0.8195.45 started rolling out on 16 Dec 2026, and 159.0.8154.113 (a 159 security update) shipped on 17 Dec alongside it. Helium 0.23.4.1 is on 159.0.8154.112; on 30 Dec it had been 14 days without 160 (see D15).
+
+## Facts checked in Helium's source (30 Dec 2026)
+- `helium/core/disable-password-manager.patch` (series line 289) forces password and passkey saving off through a policy handler. We remove it (D4).
+- `flags.gn` has `safe_browsing_mode=0`: there is no Safe Browsing. Covered by D9 (secure DNS + malware lists).
+- `inox-patchset/modify-default-prefs.patch` sets address and card autofill off by default.
+- `helium/windows/bundle-elevation-service.patch` keeps Chrome's app-bound cookie encryption on Windows. For our build it needs our own elevation service name and CLSID and a system-level install (core/elevation-service-rebrand.patch).
+- Memory Saver is on by default (`helium/core/memory-saving-by-default.patch`); tab freezing in `helium/core/infinite-tab-freezing.patch` (components/performance_manager/features.cc).
+- Sync: Helium has a custom sync backend (`helium/core/sync/*`, including a provider API). How we plug in is decided in D13 (P0-3).
+- Helium's Windows builds are signed through Microsoft Trusted Signing (signing.py: `timestamp.acs.microsoft.com`, `/dlib`).
+
+## Owner's PC (30 Dec 2026)
+16 GB RAM, i5-1245U (10 cores, 12 threads), C: has 9 GB free of 237 GB. It can't build Chromium, so builds run on AWS. The low disk drives the profile cache cap (F50).
+
+## Review log
+- 30 Dec 2026 · Docs review round 1 (Opus, fresh): REQUEST CHANGES, 4 BLOCKER / 14 MAJOR / 11 MINOR. Fixed: eg_profile_id, sync per-profile (D13), DRM/VMP (D14), Windows build host (D3), the crypto redesign (wrapped key, AAD with version, manifest chunks, recovery key), auth enumeration and timing, Caddy TLS, one RAM metric, cache cap 40 MB, upstream lag (D15), signing eligibility (D16), elevation service rebrand, sleeping contrast, per-page patches, allowlist. Disputed: "Chromium has no Chrome importer": Helium carries Brave's importer patches (accepted by the reviewer).
+- 30 Dec 2026 · Docs review round 2: REQUEST CHANGES, 2 MAJOR (recovery route, Lightsail IAM) + 10 MINOR. All fixed.
+- 30 Dec 2026 · Docs review round 3: **APPROVE** (Opus, fresh). 2 MINOR fixed right away (G4 route list, 30-day backup lifecycle).
+
+- 30 Dec 2026 · Phase 0 scripts review (Opus, fresh): REQUEST CHANGES, 2 MAJOR (git fetch timeout R7; secret-scan names R5) + 6 MINOR + 5 NIT. Fixed: timeout, wider secret patterns + GitHub/sk- tokens, unreadable-file NOTE, report seconds, CSS named/oklch colours + font shorthand + radius 0, case-sensitive duplicates, LF lock, junction guard, .gitignore. Left for later: @keyframes check.
+- 30 Dec 2026 · Phase 0 fix review round 1 (Opus, fresh): **APPROVE**. 3 MINOR fixed right away (sk-/gh_ left boundary, radius 0px/0%, junction check on the target itself). Re-test 44/44, checks 27/27.
+- 30 Dec 2026 · Phase 0 tests (Sonnet): 44/44 pass (tests/scripts/run-all.ps1); run-checks all 27/27.
+
+## Decisions log
+- 30 Dec 2026 · Owner: build our own browser from Helium's source, not the Helium app (D11).
+- 30 Dec 2026 · Owner: fully custom theme with global CSS and changeable colours and options (D12).
+- 30 Dec 2026 · Owner approved the phased plan.
+
+- 30 Dec 2026 · D13 decided from P0-3: native provider host (one EgAccountService, kEgNative host per profile). Contract changed doc-first: vaults/objects API replaces namespace blobs.
+- 30 Dec 2026 · Adblock route from P0-4: thin binding to adblock-rust (Brave's adblock-cxx copied, MPL-2.0); requests checked in the browser process.
+- 30 Dec 2026 · P0-8: Microsoft Artifact Signing not open to India → OV cert + Azure Key Vault HSM (owner Q6). P0-9: castLabs 3PL needed for HD DRM (owner Q7); translate is on-device.
+- 30 Dec 2026 · Planner: onboarding removal moved to Phase 2 (with eg-welcome), so no phase disagrees.
+
+- 30 Dec 2026 · Owner answers: Q1 = only the owner and the team (invites for a few team emails). Q5 = "Blood" is Anomaly's new Rust-like language (pre-alpha, Dec 2026): not used, since Chromium is C++ and Rust. Q6 = buy the signing certificate later; build unsigned first (team-only installs, SmartScreen warning once; updates still checked by Ed25519). Q7 = no castLabs for now; Netflix stays best effort. Q4 = no AWS account wanted; asked whether AWS Amplify can build it (answer: no) → build host still open. Q3 = owner wants a name in the Helium / neon-purple style; candidates offered.
+
+## Audit results
+(none yet)
+
+## Token lines per role
+- Phase 0 · research 2 Opus auditors ≈ 155k + 154k · build 4× Sonnet (earlier) · test Sonnet ≈ 102k · review Opus ≈ 112k + re-review ≈ 72k · planner Opus (main).

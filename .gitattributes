@@ -1,0 +1,7 @@
+# Why: scripts run on Linux servers and GitHub runners, so text stays LF everywhere.
+* text=auto eol=lf
+*.ps1 text eol=lf
+*.sh text eol=lf
+# Why: vendored Helium patches must keep LF; CRLF would break patch apply on Windows checkouts.
+browser/** -text
+*.patch -text

@@ -1,0 +1,9 @@
+# Owner's own RAM numbers and local logs stay on this PC
+tests/ram/results/
+audits/logs/
+# Build output
+browser/out/
+# Env files with real values (only .env.example is committed)
+.env
+*.env
+!*.env.example

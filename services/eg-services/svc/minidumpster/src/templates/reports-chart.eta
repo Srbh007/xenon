@@ -1,0 +1,40 @@
+<div class="statwrap">
+  <div class="statheading">
+    <span class="muted">
+      Reports per day, last <%= it.chart.days %> days (<%= it.chart.total %> total, UTC)
+    </span>
+    <form method="get" action="<%= it.action %>" data-autosubmit>
+      <% Object.entries(it.filter).forEach(([key, value]) => { if (value) { %>
+      <input type="hidden" name="<%= key %>" value="<%= value %>">
+      <% } }) %>
+      <label class="control"><span>breakdown</span>
+        <select name="breakdown">
+          <% const choices = [['total', 'total'], ['version', 'version'], ['platform', 'platform']]; choices.forEach(([value, label]) => { %>
+          <option value="<%= value %>"<%~ value === it.chart.breakdown ? ' selected' : '' %>><%= label %></option>
+          <% }) %>
+        </select>
+      </label>
+      <button class="control apply">apply</button>
+    </form>
+  </div>
+  <div class="statgrid" role="img" aria-label="Reports per day for the last <%= it.chart.days %> days, <%= it.chart.total %> total">
+    <% it.chart.series.forEach((d) => { %>
+    <div class="bar" style="height:<%= d.pct %>%" title="<%= d.day %>: <%= d.n %> reports">
+      <% d.segments.forEach((s) => { %>
+      <div class="bar-segment" style="height:<%= s.pct %>%;background:<%= s.color %>" title="<%= d.day %> · <%= s.label %>: <%= s.n %> reports"></div>
+      <% }) %>
+    </div>
+    <% }) %>
+  </div>
+  <div class="statlabels">
+    <span><%= it.chart.first %></span>
+    <span><%= it.chart.last %></span>
+  </div>
+  <% if (it.chart.legend.length > 0) { %>
+  <div class="statlegend">
+    <% it.chart.legend.forEach((s) => { %>
+    <span><i style="background:<%= s.color %>"></i><%= s.label %> <small>(<%= s.total %>)</small></span>
+    <% }) %>
+  </div>
+  <% } %>
+</div>

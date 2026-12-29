@@ -1,0 +1,7 @@
+# EG build flags, added to Helium's flags.gn.
+# Takes effect when the ad blocker phase's patch lands.
+enable_eg_adblock=true
+# Takes effect when the sync phase's patch lands.
+enable_eg_sync=true
+# Takes effect when the release/update phase's patch lands.
+eg_channel="stable"

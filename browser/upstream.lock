@@ -1,0 +1,11 @@
+{
+    "helium_repo":  "https://github.com/imputnet/helium",
+    "helium_commit":  "c52cabb998bfdb6663ea1217e4aae0ed605bad94",
+    "chromium_version":  "159.0.8154.112",
+    "helium_version":  "0.4",
+    "synced_at":  "2026-12-30",
+    "helium_windows_repo":  "https://github.com/imputnet/helium-windows",
+    "helium_windows_commit":  "a2c0cdd211aee6263fe5c26de1af7702d48d2a2a",
+    "helium_services_repo":  "https://github.com/imputnet/helium-services",
+    "helium_services_commit":  "24eb78e983a0623dbf374620526ed5219e9d1750"
+}

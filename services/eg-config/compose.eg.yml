@@ -1,0 +1,44 @@
+# Purpose: EG override for helium-services (W1-D3): memory limits, log rotation, nginx healthcheck.
+# Usage (from services/eg-config):
+#   docker compose -f ../eg-services/compose.yml -f compose.eg.yml --env-file .env up -d
+# Why no paths here: relative paths in every -f file resolve against the folder of the FIRST
+# file (services/eg-services), not against this folder. A mount of our own file added later
+# (Phase 4 nginx.conf.j2) must therefore be written as ../eg-config/<file>.
+
+# Why: without rotation json-file logs grow until the VPS disk is full.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# Limits total 960 MB, leaving half of a 2 GB VPS for the OS and image builds.
+services:
+  nginx:
+    # Why the largest: tmpfs /tmp and /dev/shm (dictionaries, bangs) count against this limit.
+    mem_limit: 512m
+    logging: *logging
+    # Why port 80: it answers 204 on any host name and does not depend on certificate validity.
+    # nginx only starts once a certificate exists, so "healthy" still implies the cert step ran.
+    healthcheck:
+      test: ["CMD", "curl", "-f", "-s", "-o", "/dev/null", "--max-time", "5", "http://127.0.0.1/connectivitycheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  ubo_proxy:
+    mem_limit: 256m
+    logging: *logging
+
+  ext_proxy:
+    mem_limit: 64m
+    logging: *logging
+
+  ext_proxy_2:
+    mem_limit: 64m
+    logging: *logging
+
+  acme.sh:
+    mem_limit: 64m
+    logging: *logging
