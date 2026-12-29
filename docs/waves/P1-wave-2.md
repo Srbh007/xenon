@@ -15,6 +15,11 @@ Reads: docs/phases/P1-map.md (W2 rows), docs/digests/P1.md, windows/.github/** (
 - W2-D2 (30 Dec, planner): no edits inside `windows/`. Every difference goes in root workflows, `scripts/prepare-build-tree.ps1`, or `browser/eg/patches/`.
 - W2-D3 (30 Dec, planner): signing is skipped when the Azure secrets are absent. helium-windows' package action is used only if it already supports that; otherwise our root workflow packages without the signing step.
 
+- W2-D4 (30 Dec, planner): services-endpoints.patch is written and verified but stays out of the series until a real domain and server exist (Q3, Q8). Until then the beta keeps Helium's own services (extensions, spellcheck, components), which breaks the "must never appear" network rule. That's a dated exception, and audit 3 reports it as WARN.
+- W2-D5 (30 Dec, planner, from the G3 finding): Helium's name substitution runs after patches, so the UI says "Helium" unless the substitution itself is rebranded. prepare-build-tree.ps1 rewrites Helium → Xenon in the generated helium-chromium copy, and the build workflow rewrites the installer .nsi in its disposable workspace. Vendored files stay unedited.
+
+- W2-D6 (30 Dec, planner): W2-D1 relaxed. The two vanilla runs failed on runner problems (disk, then Defender locks), not on code. Each build takes 15-30 h, so the next run builds with the 3 EG patches; the patch reporter names any failing patch.
+
 ## 3. Cards
 | Card | Files (owner) | Change | Existing? | Group | Depends |
 |---|---|---|---|---|---|

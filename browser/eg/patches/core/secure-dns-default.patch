@@ -1,0 +1,25 @@
+--- a/chrome/browser/net/default_dns_over_https_config_source.cc
++++ b/chrome/browser/net/default_dns_over_https_config_source.cc
+@@ -27,9 +27,10 @@
+   // result in reentrancy and mess up registration between this code and
+   // NetworkService creation.
+   if (set_up_pref_defaults) {
++    // EG (F40, D9): secure mode with Quad9 by default, no plain-DNS fallback.
+     local_state->SetDefaultPrefValue(prefs::kDnsOverHttpsMode,
+                                      base::Value(SecureDnsConfig::ModeToString(
+-                                         net::SecureDnsMode::kAutomatic)));
++                                         net::SecureDnsMode::kSecure)));
+   }
+ }
+ 
+@@ -39,7 +40,9 @@
+ void DefaultDnsOverHttpsConfigSource::RegisterPrefs(
+     PrefRegistrySimple* registry) {
+   registry->RegisterStringPref(prefs::kDnsOverHttpsMode, std::string());
+-  registry->RegisterStringPref(prefs::kDnsOverHttpsTemplates, std::string());
++  // EG: Quad9 (same template as its entry in net/dns/public/doh_provider_entry.cc).
++  registry->RegisterStringPref(prefs::kDnsOverHttpsTemplates,
++                               "https://dns.quad9.net/dns-query");
+   registry->RegisterBooleanPref(prefs::kDnsOverHttpsAutomaticModeFallbackToDoh,
+                                 false);
+ #if BUILDFLAG(IS_CHROMEOS)

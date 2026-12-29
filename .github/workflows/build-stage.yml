@@ -75,6 +75,27 @@ jobs:
           Remove-Item -LiteralPath ./xenon -Recurse -Force
           if (-not (Test-Path ./build.py) -or -not (Test-Path ./helium-chromium/patches/series)) { throw 'workspace is not a helium-windows tree' }
 
+      # Why here (W2-D5): only this disposable workspace copy is rewritten, never windows/ in the repo
+      # (W2-D2). Path and GUID must match install_static in eg/core/branding.patch, or the installer
+      # looks for, and launches, the wrong install. Each count is checked so an upstream change fails.
+      - name: Rebrand the installer script as Xenon
+        shell: pwsh
+        run: |
+          $nsi = Join-Path (Get-Location).Path 'installer\helium.nsi'
+          $text = [IO.File]::ReadAllText($nsi)
+          $edits = @(
+            @('!define PRODUCT_NAME "Helium"', '!define PRODUCT_NAME "Xenon"'),
+            @('!define PRODUCT_PUBLISHER "imput"', '!define PRODUCT_PUBLISHER "Electro Global"'),
+            @('!define PRODUCT_COMPANY_PATH "imput"', '!define PRODUCT_COMPANY_PATH "ElectroGlobal"'),
+            @('{FB68A146-637A-48C2-A0C4-1565DE45FEBD}', '{A67BC5A8-A6E2-4317-A914-5E1557736DDA}')
+          )
+          foreach ($edit in $edits) {
+            $count = [regex]::Matches($text, [regex]::Escape($edit[0])).Count
+            if ($count -ne 1) { throw "installer rebrand: expected exactly 1 of $($edit[0]), found $count" }
+            $text = $text.Replace($edit[0], $edit[1])
+          }
+          [IO.File]::WriteAllText($nsi, $text)
+
       # Why: C: on the free runners is too small for an unpacked Chromium tree. C:\helium-windows
       # (hard-coded in helium-windows' stage action) becomes a junction to the drive with the most
       # free space, and large preinstalled tools we never use are removed from C:.
@@ -89,6 +110,10 @@ jobs:
             New-Item -ItemType Junction -Path 'C:\helium-windows' -Target "${best}:\helium-windows" | Out-Null
           } else { New-Item -ItemType Directory -Force -Path 'C:\helium-windows' | Out-Null }
           "build tree on ${best}:"
+          # Why: Defender scanning every unpacked file locks them ("used by another process").
+          # The runner is a throwaway VM, so the build folder is excluded from real-time scanning.
+          Add-MpPreference -ExclusionPath "${best}:\helium-windows", 'C:\helium-windows' -ErrorAction SilentlyContinue
+          Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
           $junk = 'C:\Android', 'C:\Program Files (x86)\Android', 'C:\ghcup', 'C:\Strawberry', 'C:\Miniconda', 'C:\selenium', 'C:\tools\php', 'C:\Program Files\MongoDB', 'C:\Program Files\PostgreSQL', 'C:\hostedtoolcache\windows\Java_Temurin-Hotspot_jdk', 'C:\hostedtoolcache\windows\Ruby', 'C:\hostedtoolcache\windows\go', 'C:\hostedtoolcache\windows\PyPy', 'C:\hostedtoolcache\windows\CodeQL'
           foreach ($p in $junk) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue } }
           foreach ($d in @(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -gt 0 })) { 'after cleanup {0}: {1:N1} GB free' -f $d.Name, ($d.Free / 1GB) }

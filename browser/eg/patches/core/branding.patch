@@ -1,0 +1,116 @@
+--- a/chrome/app/chrome_crash_reporter_client.cc
++++ b/chrome/app/chrome_crash_reporter_client.cc
+@@ -141,7 +141,7 @@
+ void ChromeCrashReporterClient::GetProductInfo(ProductInfo* product_info) {
+   CHECK(product_info);
+ 
+-  const char* product_name = "Helium";
++  const char* product_name = "Xenon";
+ 
+ #if BUILDFLAG(IS_ANDROID)
+   std::string_view version = version_info::GetVersionNumber();
+--- a/chrome/app/theme/chromium/BRANDING
++++ b/chrome/app/theme/chromium/BRANDING
+@@ -1,10 +1,10 @@
+-COMPANY_FULLNAME=The Helium Authors
+-COMPANY_SHORTNAME=The Helium Authors
+-PRODUCT_FULLNAME=Helium
+-PRODUCT_SHORTNAME=Helium
+-PRODUCT_INSTALLER_FULLNAME=Helium Installer
+-PRODUCT_INSTALLER_SHORTNAME=Helium Installer
+-COPYRIGHT=Copyright @LASTCHANGE_YEAR@ The Helium Authors. All rights reserved.
+-MAC_BUNDLE_ID=net.imput.helium
++COMPANY_FULLNAME=Electro Global
++COMPANY_SHORTNAME=Electro Global
++PRODUCT_FULLNAME=Xenon
++PRODUCT_SHORTNAME=Xenon
++PRODUCT_INSTALLER_FULLNAME=Xenon Installer
++PRODUCT_INSTALLER_SHORTNAME=Xenon Installer
++COPYRIGHT=Copyright @LASTCHANGE_YEAR@ Electro Global and The Helium Authors. All rights reserved.
++MAC_BUNDLE_ID=in.electroglobal.xenon
+ MAC_CREATOR_CODE=Cr24
+-MAC_TEAM_ID=S4Q33XPHB4
++MAC_TEAM_ID=
+--- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+@@ -4,10 +4,12 @@
+ 
+ #include "chrome/browser/ui/webui/settings/settings_localized_strings_provider.h"
+ 
++#include <algorithm>
+ #include <string>
+ #include <string_view>
+ #include <utility>
+ 
++#include "base/build_time.h"
+ #include "base/check_deref.h"
+ #include "base/command_line.h"
+ #include "base/feature_list.h"
+@@ -379,6 +381,16 @@
+ #endif
+ 
+   std::u16string browser_version = VersionUI::GetAnnotatedVersionStringForUi();
++  // EG (F66): how old this build's Chromium code is. In official builds
++  // base::GetBuildTime() is the Chromium commit time (LASTCHANGE.committime).
++  {
++    const int days_old = std::max(
++        0, static_cast<int>((base::Time::Now() - base::GetBuildTime()).InDays()));
++    browser_version += base::i18n::MessageFormatter::FormatWithNumberedArgs(
++        u" \u00B7 {0, plural, =1 {Chromium code from 1 day ago} "
++        u"other {Chromium code from # days ago}}",
++        days_old);
++  }
+ 
+   html_source->AddString("aboutBrowserVersion", browser_version);
+   html_source->AddString(
+--- a/chrome/install_static/chromium_install_modes.h
++++ b/chrome/install_static/chromium_install_modes.h
+@@ -17,14 +17,14 @@
+ 
+ // The brand-specific company name to be included as a component of the install
+ // and user data directory paths. May be empty if no such dir is to be used.
+-inline constexpr wchar_t kCompanyPathName[] = L"imput";
++inline constexpr wchar_t kCompanyPathName[] = L"ElectroGlobal";
+ 
+ // The brand-specific product name to be included as a component of the install
+ // and user data directory paths.
+-inline constexpr wchar_t kProductPathName[] = L"Helium";
++inline constexpr wchar_t kProductPathName[] = L"Xenon";
+ 
+ // The brand-specific safe browsing client name.
+-inline constexpr char kSafeBrowsingName[] = "helium";
++inline constexpr char kSafeBrowsingName[] = "xenon";
+ 
+ // Note: This list of indices must be kept in sync with the brand-specific
+ // resource strings in chrome/installer/util/prebuild/create_string_rc.
+@@ -53,20 +53,20 @@
+             L"",  // Empty install_suffix for the primary install mode.
+         .logo_suffix = L"",  // No logo suffix for the primary install mode.
+         .app_guid =
+-            L"{FB68A146-637A-48C2-A0C4-1565DE45FEBD}",
+-        .base_app_name = L"Helium",              // A distinct base_app_name.
+-        .base_app_id = L"Helium",                // A distinct base_app_id.
+-        .browser_prog_id_prefix = L"HeliumHTM",  // Browser ProgID prefix.
++            L"{A67BC5A8-A6E2-4317-A914-5E1557736DDA}",
++        .base_app_name = L"Xenon",               // A distinct base_app_name.
++        .base_app_id = L"Xenon",                 // A distinct base_app_id.
++        .browser_prog_id_prefix = L"XenonHTM",   // Browser ProgID prefix.
+         .browser_prog_id_description =
+-            L"Helium HTML Document",  // Browser ProgID description.
+-        .direct_launch_url_scheme = "helium",
+-        .pdf_prog_id_prefix = L"HeliumPDF",  // PDF ProgID prefix.
++            L"Xenon HTML Document",  // Browser ProgID description.
++        .direct_launch_url_scheme = "xenon",
++        .pdf_prog_id_prefix = L"XenonPDF",   // PDF ProgID prefix.
+         .pdf_prog_id_description =
+-            L"Helium PDF Document",  // PDF ProgID description.
++            L"Xenon PDF Document",  // PDF ProgID description.
+         .active_setup_guid =
+-            L"{FB68A146-637A-48C2-A0C4-1565DE45FEBD}",  // Active Setup
++            L"{A67BC5A8-A6E2-4317-A914-5E1557736DDA}",  // Active Setup
+                                                         // GUID.
+-        .toast_activator_clsid = {0xE9852F6C,
++        .toast_activator_clsid = {0xFE11E4E7,
+                                   0x08D6,
+                                   0x4EC9,
+                                   {0xBD, 0x14, 0x8A, 0x0F, 0xDE, 0x97, 0x51,

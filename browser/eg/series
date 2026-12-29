@@ -1,1 +1,6 @@
 # EG patch series: one path per line, relative to browser/eg/patches/.
+# Phase 1 wave 2 (P1-09..P1-12). Applied after all Helium patches, before windows/patches.
+core/branding.patch
+core/elevation-service-rebrand.patch
+# core/services-endpoints.patch   held until a real domain and server exist (W2-D4); placeholder hosts would break extensions, spellcheck and components
+core/secure-dns-default.patch

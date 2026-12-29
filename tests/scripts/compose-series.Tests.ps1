@@ -10,14 +10,18 @@ Describe 'compose-series' {
         $remove = Join-Path $t 'browser\series-remove.txt'
         $eg = Join-Path $t 'browser\eg\series'
         $first = @(Get-Content (Join-Path $t 'browser\helium\patches\series') | Where-Object { $_ -and $_ -notmatch '#' })[0].Trim()
+        # Why: these tests check compose logic, not today's EG patch list, so the temp copy starts with
+        # no EG patches and the expected count follows Helium's own series (it changes on every sync).
+        Set-Content -LiteralPath $eg -Value '# EG patch series (empty in tests)' -Encoding ASCII
+        $n = @(Get-Content (Join-Path $t 'browser\helium\patches\series') | ForEach-Object { ($_ -replace '#.*$', '').Trim() } | Where-Object { $_ }).Count
     }
     AfterEach { Remove-TempRoot $t }
 
-    It 'clean run exits 0 with final = helium - removed + eg = 471' {
+    It 'clean run exits 0 with final = helium - removed + eg' {
         $r = Invoke-Script $script @('-Out', $out)
         $r.Code | Should Be 0
-        $r.Text | Should Match 'final:\s+471'
-        @(Get-Content $out).Count | Should Be 471
+        $r.Text | Should Match "final:\s+$n"
+        @(Get-Content $out).Count | Should Be $n
     }
     It 'removal of a missing patch exits 1' {
         Add-Line $remove 'helium/core/no-such.patch # fake'
@@ -50,7 +54,7 @@ Describe 'compose-series' {
         Add-Line $remove "# helium/core/no-such.patch # fake`n   # $first"
         $r = Invoke-Script $script @('-Out', $out)
         $r.Code | Should Be 0
-        $r.Text | Should Match 'final:\s+471'
+        $r.Text | Should Match "final:\s+$n"
     }
     It 'an active removal drops exactly that patch' {
         Add-Line $remove "$first # test"

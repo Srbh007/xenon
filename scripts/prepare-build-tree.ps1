@@ -4,9 +4,10 @@
 .DESCRIPTION
   1. Runs scripts/compose-series.ps1 (Helium's series - series-remove.txt + browser/eg/series -> browser/out/series).
   2. Empties windows/helium-chromium and copies browser/helium/* into it.
-  3. Replaces windows/helium-chromium/patches/series with browser/out/series.
-  4. Copies browser/eg/patches/* into windows/helium-chromium/patches/eg/ (the composed series already says eg/<path>).
-  5. With -WithEgFlags, appends the settings in browser/flags.eg.gn to windows/helium-chromium/flags.gn.
+  3. Rebrands the generated copy's name substitution and translations from Helium to Xenon (W2-D5).
+  4. Replaces windows/helium-chromium/patches/series with browser/out/series.
+  5. Copies browser/eg/patches/* into windows/helium-chromium/patches/eg/ (the composed series already says eg/<path>).
+  6. With -WithEgFlags, appends the settings in browser/flags.eg.gn to windows/helium-chromium/flags.gn.
   Idempotent: every run starts from an empty windows/helium-chromium.
   Runs on Windows PowerShell 5.1 and pwsh 7. Exit codes: 0 ok, 1 failure.
 .PARAMETER WithEgFlags
@@ -31,6 +32,61 @@ function Get-GnSettings {
     })
 }
 
+# Why exactly once: if upstream rewords a line we rewrite, the build must stop here instead of
+# quietly shipping a browser that calls itself Helium.
+function Set-ExactText {
+    param([string]$Path, [string]$Old, [string]$New)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "rebrand: file not found: $Path" }
+    $text = [IO.File]::ReadAllText($Path)
+    $count = [regex]::Matches($text, [regex]::Escape($Old)).Count
+    if ($count -ne 1) { throw "rebrand: expected exactly 1 of [$Old] in $(Split-Path -Leaf $Path), found $count" }
+    [IO.File]::WriteAllText($Path, $text.Replace($Old, $New))
+}
+
+# Why: Helium's name substitution runs after all patches, so it decides the name the UI shows.
+# Only the generated copy is edited; browser/helium stays byte-identical to upstream. The
+# lowercase helium:// scheme is matched by none of these case-sensitive strings and is kept.
+function Set-XenonBrand {
+    param([string]$Tree)
+    # Why the lookarounds: Helium's patches add strings that say Helium literally, which the
+    # Chrom(e|ium) rule never sees. "Helium Authors" is a copyright credit and must stay.
+    # ASCII-letter lookarounds, not \b, because CJK text can touch the word directly.
+    $word = '(?<![A-Za-z])Helium(?![A-Za-z])(?! Authors)'
+
+    $utils = Join-Path $Tree 'utils\name_substitution_utils.py'
+    $rule = "(r'(?:Google )?Chrom(e|ium)(?!\w)', r'Helium'),"
+    Set-ExactText $utils $rule ($rule.Replace("r'Helium'", "r'Xenon'") + "`n    (r'$word', r'Xenon'),")
+
+    # Why: name_substitution.py asserts these results on every run, so they must say Xenon too.
+    $sanity = Join-Path $Tree 'utils\name_substitution.py'
+    foreach ($line in @(
+            "(' Chrome  ', ' Helium  '),",
+            "('Google Chrome', 'Helium'),",
+            "('Chrome Google Chrome Chrome Chromium', 'Helium Helium Helium Helium'),",
+            "('Chrome', 'Helium'),",
+            "('Chromium', 'Helium'),")) {
+        # The first item of each pair is the input and holds no "Helium", so only results change.
+        Set-ExactText $sanity $line $line.Replace('Helium', 'Xenon')
+    }
+
+    # Why: i18n_apply.py finds a translation by the fingerprint of the English text in
+    # source.gen.json. Unless that text says Xenon like the substituted .grd, every string that
+    # names the browser falls back to English.
+    $i18n = Join-Path $Tree 'i18n'
+    $files = @(Join-Path $i18n 'source.gen.json')
+    $files += @(Get-ChildItem -LiteralPath (Join-Path $i18n 'translations') -Filter '*.json' -File | ForEach-Object { $_.FullName })
+    $total = 0
+    foreach ($file in $files) {
+        $text = [IO.File]::ReadAllText($file)
+        $count = [regex]::Matches($text, $word).Count
+        # Why only source.gen.json is required: a new language file may not name the browser yet.
+        if ($count -eq 0 -and $file -eq $files[0]) { throw "rebrand: no 'Helium' found in $file" }
+        if ($count -gt 0) { [IO.File]::WriteAllText($file, [regex]::Replace($text, $word, 'Xenon')) }
+        $total += $count
+    }
+    Write-Host "rebrand: name substitution now yields Xenon; $total words replaced in $($files.Count) i18n files"
+}
+
 try {
     # Step 1. Why a child process: compose-series.ps1 calls `exit`, which would end this script too.
     $compose = Join-Path $PSScriptRoot 'compose-series.ps1'
@@ -49,11 +105,14 @@ try {
     Get-ChildItem -LiteralPath $Target -Force | Remove-Item -Recurse -Force
     Get-ChildItem -LiteralPath $heliumSrc -Force | Copy-Item -Destination $Target -Recurse -Force
 
-    # Step 3. Why a byte copy: the composed series is already LF without BOM, which patch tools expect.
+    # Step 3 (W2-D5).
+    Set-XenonBrand $Target
+
+    # Step 4. Why a byte copy: the composed series is already LF without BOM, which patch tools expect.
     $patchesDir = Join-Path $Target 'patches'
     Copy-Item -LiteralPath $series -Destination (Join-Path $patchesDir 'series') -Force
 
-    # Step 4. Why optional: before the first EG patch lands, browser/eg/patches may not exist.
+    # Step 5. Why optional: before the first EG patch lands, browser/eg/patches may not exist.
     $egSrc = Join-Path $Browser 'eg\patches'
     $egCount = 0
     if (Test-Path -LiteralPath $egSrc -PathType Container) {
@@ -74,7 +133,7 @@ try {
         throw "$($missing.Count) series entries have no patch file"
     }
 
-    # Step 5. Why the flags.gn is fresh from step 2: appending here can never double the lines.
+    # Step 6. Why the flags.gn is fresh from step 2: appending here can never double the lines.
     $egFlags = @(Get-GnSettings (Join-Path $Browser 'flags.eg.gn'))
     $flagsFile = Join-Path $Target 'flags.gn'
     if ($egFlags.Count -eq 0) {

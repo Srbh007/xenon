@@ -53,6 +53,10 @@ jobs:
             New-Item -ItemType Junction -Path 'C:\helium-windows' -Target "${best}:\helium-windows" | Out-Null
           } else { New-Item -ItemType Directory -Force -Path 'C:\helium-windows' | Out-Null }
           "build tree on ${best}:"
+          # Why: Defender scanning every unpacked file locks them ("used by another process").
+          # The runner is a throwaway VM, so the build folder is excluded from real-time scanning.
+          Add-MpPreference -ExclusionPath "${best}:\helium-windows", 'C:\helium-windows' -ErrorAction SilentlyContinue
+          Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
           $junk = 'C:\Android', 'C:\Program Files (x86)\Android', 'C:\ghcup', 'C:\Strawberry', 'C:\Miniconda', 'C:\selenium', 'C:\tools\php', 'C:\Program Files\MongoDB', 'C:\Program Files\PostgreSQL', 'C:\hostedtoolcache\windows\Java_Temurin-Hotspot_jdk', 'C:\hostedtoolcache\windows\Ruby', 'C:\hostedtoolcache\windows\go', 'C:\hostedtoolcache\windows\PyPy', 'C:\hostedtoolcache\windows\CodeQL'
           foreach ($p in $junk) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue } }
           foreach ($d in @(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -gt 0 })) { 'after cleanup {0}: {1:N1} GB free' -f $d.Name, ($d.Free / 1GB) }

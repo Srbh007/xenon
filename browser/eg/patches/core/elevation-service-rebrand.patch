@@ -1,0 +1,23 @@
+--- a/chrome/install_static/chromium_install_modes.h
++++ b/chrome/install_static/chromium_install_modes.h
+@@ -71,17 +71,17 @@
+                                   0x4EC9,
+                                   {0xBD, 0x14, 0x8A, 0x0F, 0xDE, 0x97, 0x51,
+                                    0x59}},  // Toast Activator CLSID.
+-        .elevator_clsid = {0x140DE20F,
++        .elevator_clsid = {0x7EEADE01,
+                            0x6DB4,
+                            0x4D6B,
+                            {0x8B, 0xFE, 0x83, 0xBF, 0x8C, 0xA1, 0xB1,
+                             0xB0}},  // Elevator CLSID.
+-        .elevator_iid = {0xC89A04FF,
++        .elevator_iid = {0xF5E313AA,
+                          0xc6,
+                          0x4966,
+                          {0x94, 0xb2, 0x5a, 0xfe, 0xc6, 0xfe, 0xd9,
+                           0x3a}},  // IElevator IID and TypeLib
+-        // {C89A04FF-00C6-4966-94B2-5AFEC6FED93A}.
++        // {F5E313AA-00C6-4966-94B2-5AFEC6FED93A}.
+         .old_elevator_iids = {},
+         .tracing_service_clsid = {0x83f69367,
+                                   0x442d,
