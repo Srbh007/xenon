@@ -1,0 +1,112 @@
+# Purpose: W2-CTX. Prepares the Chromium tree to the state EG patches apply on (Chromium tarball,
+# pruned, every patch in our composed series applied; before domain substitution, which runs
+# after patches in build.py too), then uploads only the requested files as artifact patch-context.
+# Why: EG patches must be written against the exact post-Helium file text, and the full tree is
+# far too big to download. No gn, no compile. One job.
+name: patch-context
+on:
+  workflow_dispatch:
+    inputs:
+      paths:
+        description: Chromium source paths (relative to src/), one per line or comma separated
+        required: true
+        type: string
+      runner:
+        description: Runner image name
+        required: false
+        default: windows-2025
+
+permissions:
+  contents: read
+
+jobs:
+  patch-context:
+    runs-on: ${{ inputs.runner }}
+    # Why 180: the tarball download and unpack take most of the time; patches take minutes.
+    timeout-minutes: 180
+    steps:
+      # Why no submodules: windows/helium-chromium is filled from browser/helium by our prepare step.
+      - uses: actions/checkout@v4
+        with:
+          path: xenon
+          persist-credentials: false
+
+      - name: Prepare Helium tree (compose series, copy Helium and EG patches)
+        shell: pwsh
+        run: |
+          & ./xenon/scripts/prepare-build-tree.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Why: same layout as the build (C:\helium-windows), so paths match helium-windows' scripts.
+      # Only the helium-windows part is copied; the Windows SDK and Node steps are not needed here.
+      - name: Copy helium-windows tree to C:\helium-windows
+        shell: pwsh
+        run: Copy-Item -Path ./xenon/windows -Destination C:\helium-windows -Recurse
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Fetch, prune and apply patches (names the first failing patch)
+        shell: python
+        working-directory: C:\helium-windows
+        run: |
+          import os, subprocess, sys
+          subprocess.run([sys.executable, '-m', 'pip', 'install', 'requests', 'Pillow'], check=True)
+          sys.path.insert(0, os.getcwd())
+          from scripts import DOWNLOAD_CACHE, SOURCE_TREE, source
+          from scripts.toolchain import make_tmp_paths
+          from _common import USE_REGISTRY, ExtractorEnum
+          _apply = source.patches.apply_patches
+          def _named(paths, tree, **kwargs):
+              # Why: patch.exe failing raises CalledProcessError; its command holds the patch path.
+              try:
+                  _apply(paths, tree, **kwargs)
+              except subprocess.CalledProcessError as exc:
+                  cmd = [str(part) for part in exc.cmd]
+                  name = cmd[cmd.index('-i') + 1] if '-i' in cmd else 'unknown'
+                  print(f'::error title=Patch failed::First failing patch: {name}', flush=True)
+                  raise
+          source.patches.apply_patches = _named
+          # Why these steps: the first half of build.py's prepare_source, x64 tarball source.
+          SOURCE_TREE.mkdir(parents=True, exist_ok=True)
+          DOWNLOAD_CACHE.mkdir(parents=True, exist_ok=True)
+          make_tmp_paths()
+          source.fetch(True, False, {ExtractorEnum.SEVENZIP: USE_REGISTRY, ExtractorEnum.WINRAR: USE_REGISTRY})
+          source.prune()
+          source.apply_patches()
+
+      - name: Collect the requested files
+        shell: pwsh
+        env:
+          # Why env, not ${{ }} in the script: the input is free text and must not become code.
+          REQUESTED_PATHS: ${{ inputs.paths }}
+        run: |
+          $src = 'C:\helium-windows\build\src'
+          $out = Join-Path $env:RUNNER_TEMP 'patch-context'
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          $missing = @()
+          $copied = 0
+          foreach ($raw in ($env:REQUESTED_PATHS -split '[\r\n,]+')) {
+            $rel = $raw.Trim().Replace('\', '/').TrimStart('/')
+            if (-not $rel) { continue }
+            # Why: only files inside src/ may be uploaded.
+            if ($rel -match '(^|/)\.\.(/|$)' -or $rel -match '^[A-Za-z]:') { throw "path not allowed: $rel" }
+            $file = Join-Path $src $rel
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { $missing += $rel; continue }
+            $dest = Join-Path $out $rel
+            New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
+            Copy-Item -LiteralPath $file -Destination $dest -Force
+            $copied++
+          }
+          foreach ($m in $missing) { Write-Host "::warning title=Not in tree::$m" }
+          if ($missing.Count -gt 0) { [IO.File]::WriteAllText((Join-Path $out 'MISSING.txt'), (($missing -join "`n") + "`n")) }
+          if ($copied -eq 0) { throw 'none of the requested paths exist in the prepared tree' }
+          Write-Host "copied $copied file(s), missing $($missing.Count)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: patch-context
+          path: ${{ runner.temp }}/patch-context
+          if-no-files-found: error
+          retention-days: 7

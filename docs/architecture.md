@@ -216,7 +216,7 @@ Phase 4: eg-sync gets its server block through our own copy of `nginx.conf.j2` i
 | `eg.update.channel` | enum stable, beta | stable | Local State |
 
 ### 6.2 Build flags (browser/flags.eg.gn)
-`enable_eg_adblock=true`, `enable_eg_sync=true`, `eg_channel="stable"`. Helium's `safe_browsing_mode=0` stays (D9). `enable_widevine=true` stays; DRM quality depends on D14.
+`enable_eg_adblock=true`, `enable_eg_sync=true`, `eg_channel="stable"`. These are added to the build only with the `eg-flags` input, after the patches that declare them exist (helium-windows runs `gn gen --fail-on-unused-args`). Helium's `safe_browsing_mode=0` stays (D9). `enable_widevine=true` stays; DRM quality depends on D14.
 
 ### 6.3 Env vars (each also goes in `.env.example` of its folder)
 | Var | Used by | Example |
@@ -233,6 +233,7 @@ Phase 4: eg-sync gets its server block through our own copy of `nginx.conf.j2` i
 | `EG_CRASH_HOST` | crash reports (F63), allowlist | crash.example.com (only used if the user turns crash reports on) |
 | `EG_SIGNING_PROFILE` | windows/signing.py | Azure Key Vault name + certificate name (D16: OV certificate, HSM key, AzureSignTool) |
 | `EG_WINSPARKLE_ED_KEY` | windows build | public Ed25519 key the updater checks (`WINSPARKLE_ED_KEY`) |
+| `EG_WINSPARKLE_AUTHENTICODE_ORG` | windows build (GitHub variable) | the certificate O= the updater also accepts; empty until a certificate exists (Q6). WinSparkle is built in only when both WinSparkle variables are set |
 | `EG_COMPONENT_PRIVATE_KEY` | eg-services `/com` | (secret) signs component manifests |
 | `EG_APPCAST_PRIVATE_KEY` | release workflow | (secret, EdDSA) |
 Secrets: build secrets (`EG_APPCAST_PRIVATE_KEY`, later `EG_SIGNING_PROFILE`) live only in GitHub Actions secrets, never in the public repo, and are used only by jobs on `main` (never on pull requests from forks). Server secrets live in the server's env file (`chmod 600`, rotated every 90 days). Backups keep 30 days, so deleted accounts in them expire.

@@ -7,3 +7,5 @@ browser/out/
 .env
 *.env
 !*.env.example
+# Filled by scripts/prepare-build-tree.ps1 at build time
+windows/helium-chromium/

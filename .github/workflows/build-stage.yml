@@ -1,0 +1,167 @@
+# Purpose: one stage of the Xenon Windows x64 build (reusable workflow called by build.yml).
+# It mirrors helium-windows' build-stage.yml and package job, with three Xenon differences:
+#   1. The tree is prepared by scripts/prepare-build-tree.ps1, then windows/ is moved to the
+#      workspace root, because helium-windows' composite actions assume the workspace IS
+#      helium-windows (Copy-Item ., npm ci in ./.github/actions/stage, uses: ./.github/actions/stage).
+#   2. Stage 1 prepares the source itself first, so the log names the first failing patch (P1-16).
+#   3. Without the Azure signing secrets (or off main), it packages unsigned with package.py (W2-D3).
+#      castLabs EVS/VMP signing is never used.
+name: browser-build stage
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        required: true
+        type: string
+      from-artifact:
+        description: Resume from the build tree a previous stage saved
+        required: true
+        type: boolean
+      package-only:
+        description: Final packaging job; restore the finished tree and package it
+        required: false
+        type: boolean
+        default: false
+      eg-flags:
+        description: Append browser/flags.eg.gn (only once the patches that declare those args land)
+        required: false
+        type: boolean
+        default: false
+    outputs:
+      finished:
+        value: ${{ jobs.build.outputs.finished }}
+      version:
+        value: ${{ jobs.build.outputs.version }}
+
+permissions:
+  contents: read
+
+env:
+  WINSPARKLE_ED_KEY: ${{ vars.EG_WINSPARKLE_ED_KEY }}
+  WINSPARKLE_AUTHENTICODE_ORG: ${{ vars.EG_WINSPARKLE_AUTHENTICODE_ORG }}
+  HELIUM_BUILD_JOBS: ${{ vars.HELIUM_BUILD_JOBS }}
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runs-on }}
+    # Why 360: GitHub stops hosted jobs at 6 h; build.py stops compiling at 5.5 h to save the tree.
+    timeout-minutes: 360
+    env:
+      # Why here: secrets cannot be read in step `if:`; signing also runs only on main (architecture 6.3).
+      SIGNING_READY: ${{ github.ref == 'refs/heads/main' && secrets.AZURE_TENANT_ID != '' && secrets.AZURE_CLIENT_ID != '' && secrets.AZURE_CLIENT_SECRET != '' && secrets.AZURE_SIGNING_ENDPOINT != '' && secrets.AZURE_SIGNING_ACCOUNT != '' && secrets.AZURE_SIGNING_CERTIFICATE_NAME != '' }}
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # Why no submodules: windows/helium-chromium is filled from browser/helium by our prepare step.
+      - uses: actions/checkout@v4
+        with:
+          path: xenon
+          persist-credentials: false
+
+      - name: Prepare Helium tree (compose series, copy Helium and EG patches)
+        shell: pwsh
+        run: |
+          $extra = @()
+          if ('${{ inputs.eg-flags }}' -eq 'true') { $extra += '-WithEgFlags' }
+          & ./xenon/scripts/prepare-build-tree.ps1 @extra
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Why: helium-windows' composite actions resolve every path from the workspace root.
+      - name: Make the workspace look like helium-windows
+        shell: pwsh
+        run: |
+          Get-ChildItem -LiteralPath ./xenon/windows -Force | Move-Item -Destination $env:GITHUB_WORKSPACE
+          Remove-Item -LiteralPath ./xenon -Recurse -Force
+          if (-not (Test-Path ./build.py) -or -not (Test-Path ./helium-chromium/patches/series)) { throw 'workspace is not a helium-windows tree' }
+
+      - uses: ./.github/actions/prepare-environment
+
+      # Why: build.py --ci skips source preparation when build/src/BUILD.gn exists, so doing it here
+      # first is the only way to name the first failing patch without editing helium-windows.
+      - name: Prepare source and apply patches (names the first failing patch)
+        if: ${{ !inputs.from-artifact }}
+        shell: python
+        working-directory: C:\helium-windows
+        run: |
+          import os, subprocess, sys
+          subprocess.run([sys.executable, '-m', 'pip', 'install', 'requests', 'Pillow'], check=True)
+          sys.path.insert(0, os.getcwd())
+          sys.argv = ['build.py']
+          import build
+          from scripts import source
+          _apply = source.patches.apply_patches
+          def _named(paths, tree, **kwargs):
+              # Why: patch.exe failing raises CalledProcessError; its command holds the patch path.
+              try:
+                  _apply(paths, tree, **kwargs)
+              except subprocess.CalledProcessError as exc:
+                  cmd = [str(part) for part in exc.cmd]
+                  name = cmd[cmd.index('-i') + 1] if '-i' in cmd else 'unknown'
+                  print(f'::error title=Patch failed::First failing patch: {name}', flush=True)
+                  raise
+          source.patches.apply_patches = _named
+          build.prepare_source(build.parse_args())
+
+      - uses: ./.github/actions/stage
+        id: stage
+        with:
+          arm: false
+          from_artifact: ${{ inputs.from-artifact }}
+          package_here: true
+          save_artifact: ${{ !inputs.package-only }}
+
+      - name: Check build completed
+        if: ${{ inputs.package-only && steps.stage.outputs.finished != 'true' }}
+        shell: pwsh
+        run: throw 'Build did not finish within the available stages'
+
+      # Signed path (W2-D3): helium-windows' own package action, only when every Azure secret is set.
+      - uses: ./.github/actions/package
+        id: package
+        if: ${{ env.SIGNING_READY == 'true' && steps.stage.outputs.finished == 'true' && (inputs.package-only || steps.stage.outputs.package_here == 'true') }}
+        with:
+          from_artifact: false
+          arch: x86_64
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          azure-signing-endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          azure-signing-account: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          azure-signing-certificate-name: ${{ secrets.AZURE_SIGNING_CERTIFICATE_NAME }}
+
+      # Unsigned path (W2-D3): package.py is helium-windows' local unsigned packager.
+      - name: Package unsigned installer
+        if: ${{ env.SIGNING_READY != 'true' && steps.stage.outputs.finished == 'true' && (inputs.package-only || steps.stage.outputs.package_here == 'true') }}
+        shell: pwsh
+        working-directory: C:\helium-windows
+        run: |
+          python package.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Name the installer xenon_<version>_x64-installer.exe
+        id: version
+        if: ${{ steps.stage.outputs.finished == 'true' && (inputs.package-only || steps.stage.outputs.package_here == 'true') }}
+        shell: pwsh
+        working-directory: C:\helium-windows
+        run: |
+          $version = (python helium-chromium\utils\helium_version.py --print --tree helium-chromium --platform-tree .).Trim()
+          if ($LASTEXITCODE -or -not $version) { throw 'failed getting version' }
+          # Why both globs: signing.py writes into build\signing-*\artifacts, package.py into build\.
+          $found = @(Get-ChildItem -Path 'build\helium_*_x64-installer.exe', 'build\signing-*\artifacts\helium_*_x64-installer.exe' -File -ErrorAction SilentlyContinue)
+          if ($found.Count -ne 1) { throw "expected one x64 installer, found $($found.Count)" }
+          New-Item -ItemType Directory -Path 'xenon-out' -Force | Out-Null
+          $dest = Join-Path 'xenon-out' "xenon_${version}_x64-installer.exe"
+          Copy-Item -LiteralPath $found[0].FullName -Destination $dest -Force
+          Write-Host "installer: $dest ($((Get-Item $dest).Length) bytes)"
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Upload installer
+        if: ${{ steps.version.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: xenon-installer-x64
+          path: C:\helium-windows\xenon-out\xenon_*_x64-installer.exe
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
