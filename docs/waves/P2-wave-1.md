@@ -16,11 +16,13 @@ Reads: docs/phases/P2-map.md (P2-04, P2-06, P2-07), architecture §3 (removal ta
 |---|---|---|---|---|---|
 | P2-04 | browser/series-remove.txt, browser/eg/patches/passwords/rebase-*.patch (only if needed), browser/eg/series | Uncomment the disable-password-manager removal; fix any later patch that no longer applies by an EG rebase patch | Changes existing | G1 (Opus) | — |
 | P2-06 | browser/eg/patches/passwords/autofill-defaults.patch, browser/eg/series | Address autofill on by default, card autofill off | New | G1 | P2-04 |
-| P2-07 | browser/eg/patches/passwords/reauth-defaults.patch, browser/eg/series | OS re-auth (Windows Hello / PIN) before showing, copying or exporting a password; existing Chromium features only | New | G1 | P2-04 |
+| P2-07 | none (Chromium 159 default) | OS re-auth (Windows Hello / PIN) before showing, copying or exporting a password; existing Chromium features only | New | G1 | P2-04 |
 | P2-04b | browser/series-remove.txt, browser/eg/patches/passwords/** | Bring back the Settings "Autofill and passwords" section that helium/settings/remove-autofill.patch hides (found by G1, 30 Dec) | Changes existing | G1 | P2-04 |
-| P2-04a | browser/eg/patches/passwords/password-defaults.patch | inox modify-default-prefs also turns off the offer to save passwords; set it back on (found by G1) | New | G1 | P2-04 |
+| P2-04a | browser/eg/patches/passwords/password-defaults.patch | inox modify-default-prefs also turns off the offer to save passwords; set it back on (found by G1). After review: Google passkey saving, automated password change and the Google leak check default to off | New | G1 | P2-04 |
 P2-07 needs no patch: Chromium 159 already asks for Windows Hello or PIN before reveal, copy and export.
 One group: all of them touch browser/eg/series.
+
+- P2W1-D2 (30 Dec, planner): CI fix outside this wave, recorded here because it landed during it. The prepare step in build-stage.yml runs inside `if __name__ == "__main__"`. Without it, the multiprocessing workers in name substitution re-ran the step and unpacked Chromium four times at once.
 
 ## 4. Scope lock
 G1: browser/series-remove.txt, browser/eg/series, browser/eg/patches/passwords/**. Branch p2/passwords only; never push to main.
