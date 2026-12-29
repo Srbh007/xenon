@@ -75,7 +75,49 @@ jobs:
           Remove-Item -LiteralPath ./xenon -Recurse -Force
           if (-not (Test-Path ./build.py) -or -not (Test-Path ./helium-chromium/patches/series)) { throw 'workspace is not a helium-windows tree' }
 
-      - uses: ./.github/actions/prepare-environment
+      # Why: C: on the free runners is too small for an unpacked Chromium tree. C:\helium-windows
+      # (hard-coded in helium-windows' stage action) becomes a junction to the drive with the most
+      # free space, and large preinstalled tools we never use are removed from C:.
+      - name: Put the build tree on the biggest drive
+        shell: pwsh
+        run: |
+          $drives = @(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -gt 0 })
+          foreach ($d in $drives) { '{0}: {1:N1} GB free' -f $d.Name, ($d.Free / 1GB) }
+          $best = ($drives | Sort-Object Free -Descending | Select-Object -First 1).Name
+          if ($best -ne 'C') {
+            New-Item -ItemType Directory -Force -Path "${best}:\helium-windows" | Out-Null
+            New-Item -ItemType Junction -Path 'C:\helium-windows' -Target "${best}:\helium-windows" | Out-Null
+          } else { New-Item -ItemType Directory -Force -Path 'C:\helium-windows' | Out-Null }
+          "build tree on ${best}:"
+          $junk = 'C:\Android', 'C:\Program Files (x86)\Android', 'C:\ghcup', 'C:\Strawberry', 'C:\Miniconda', 'C:\selenium', 'C:\tools\php', 'C:\Program Files\MongoDB', 'C:\Program Files\PostgreSQL', 'C:\hostedtoolcache\windows\Java_Temurin-Hotspot_jdk', 'C:\hostedtoolcache\windows\Ruby', 'C:\hostedtoolcache\windows\go', 'C:\hostedtoolcache\windows\PyPy', 'C:\hostedtoolcache\windows\CodeQL'
+          foreach ($p in $junk) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue } }
+          foreach ($d in @(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -gt 0 })) { 'after cleanup {0}: {1:N1} GB free' -f $d.Name, ($d.Free / 1GB) }
+
+      # Why: the same steps as helium-windows' prepare-environment action, except that its
+      # "Copy-Item . C:\helium-windows" would nest into the junction; this copies the contents.
+      - name: Record job start
+        shell: pwsh
+        run: '"HELIUM_JOB_STARTED_AT=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" >> $env:GITHUB_ENV'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Windows SDK 10.0.28000.0
+        shell: pwsh
+        run: |
+          if (Test-Path "${env:ProgramFiles(x86)}\Windows Kits\10\Include\10.0.28000.0\um\Windows.h") { exit 0 }
+          Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=2370315' -OutFile "$env:RUNNER_TEMP\winsdksetup.exe" -TimeoutSec 900
+          $installer = Start-Process "$env:RUNNER_TEMP\winsdksetup.exe" -ArgumentList '/quiet', '/norestart', '/features', '+' -Wait -PassThru
+          if ($installer.ExitCode -notin @(0, 3010)) { throw "Windows SDK installation failed: $($installer.ExitCode)" }
+      - name: Copy the helium-windows tree into C:\helium-windows
+        shell: pwsh
+        run: Get-ChildItem -LiteralPath . -Force | Copy-Item -Destination 'C:\helium-windows' -Recurse -Force
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Setup Stage
+        shell: pwsh
+        run: npm ci
+        working-directory: ./.github/actions/stage
 
       # Why: build.py --ci skips source preparation when build/src/BUILD.gn exists, so doing it here
       # first is the only way to name the first failing patch without editing helium-windows.
