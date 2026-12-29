@@ -51,7 +51,7 @@ try {
     if (Test-Path -LiteralPath $outPath) {
         $doc.Load($outPath)
     } else {
-        $doc.LoadXml("<rss version=`"2.0`" xmlns:sparkle=`"$Sparkle`"><channel><title>Xenon ($Channel)</title></channel></rss>")
+        $doc.LoadXml("<rss version=`"2.0`" xmlns:sparkle=`"$Sparkle`"><channel><title>Xenon ($Channel)</title><link>https://github.com/Srbh007/xenon</link><description>Xenon $Channel updates</description></channel></rss>")
     }
     $feed = $doc.SelectSingleNode('/rss/channel')
     if ($null -eq $feed) { throw "$Out is not an RSS appcast" }

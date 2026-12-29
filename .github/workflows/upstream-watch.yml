@@ -32,8 +32,10 @@ jobs:
           $tag = gh api repos/imputnet/helium/releases/latest --jq .tag_name; Assert-Ok 'latest release'
           $sha = gh api "repos/imputnet/helium/commits/$tag" --jq .sha; Assert-Ok 'tag commit'
           # Why: our pin may be ahead of the last release, so "different" is not "newer".
-          $status = gh api "repos/imputnet/helium/compare/$ours...$sha" --jq .status; Assert-Ok 'compare'
-          if ($status -ne 'ahead' -and $status -ne 'diverged') { Write-Host "Nothing newer than $ours ($tag is $status)"; exit 0 }
+          $cmp = gh api "repos/imputnet/helium/compare/$ours...$sha" --jq '[.status, .behind_by] | @tsv'; Assert-Ok 'compare'
+          $status, $behind = $cmp -split "`t"
+          # Why: a diverged tag cut before our pin is partly behind; only a tag strictly ahead is newer.
+          if ($status -ne 'ahead' -or [int]$behind -gt 0) { Write-Host "Nothing newer than $ours ($tag is $status, behind by $behind)"; exit 0 }
 
           $branch = "upstream/helium-$($sha.Substring(0, 12))"
           $prs = gh pr list --head $branch --state all --json number --jq length; Assert-Ok 'pr list'

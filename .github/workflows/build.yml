@@ -23,6 +23,8 @@ on:
       - 'windows/**'
       - 'scripts/prepare-build-tree.ps1'
       - 'scripts/compose-series.ps1'
+      # Why: a full build takes 15-30 h; docs inside browser/ never change the binary.
+      - '!browser/**/*.md'
 
 permissions:
   contents: read
