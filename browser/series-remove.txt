@@ -4,7 +4,7 @@
 # Phase 2 (with eg-welcome): onboarding (check dependents with an apply run first)
 # helium/core/onboarding-page.patch # Replaced by chrome://eg-welcome
 # Phase 2: password manager (check dependents with an apply run first)
-# helium/core/disable-password-manager.patch # We want the built-in password manager (D4)
+helium/core/disable-password-manager.patch # We want the built-in password manager (D4)
 # Phase 3: uBlock -> native blocker. Known dependents to rebase in eg/: helium/ui/ublock-show-in-settings.patch,
 #   helium/core/fixups-component-setup.patch, helium/core/web-push-service.patch, helium/core/connectivity-check.patch,
 #   helium/settings/web-push-settings.patch (found by symbol search; the apply run is the final word)
