@@ -4,3 +4,6 @@ core/branding.patch
 core/elevation-service-rebrand.patch
 # core/services-endpoints.patch   held until a real domain and server exist (W2-D4); placeholder hosts would break extensions, spellcheck and components
 core/secure-dns-default.patch
+# Phase 2 wave 1 (P2-04, P2-06). P2-07 needs no patch: Windows OS re-auth before view, copy and export is on by default in 159.
+passwords/password-defaults.patch
+passwords/autofill-defaults.patch
