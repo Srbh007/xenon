@@ -42,3 +42,5 @@
 
 ## Token lines per role
 - Phase 0 · research 2 Opus auditors ≈ 155k + 154k · build 4× Sonnet (earlier) · test Sonnet ≈ 102k · review Opus ≈ 112k + re-review ≈ 72k · planner Opus (main).
+
+- 30 Dec 2026 · lesson: a builder switched the shared checkout to p2/passwords while the planner committed a CI fix, so the fix landed on the branch and build 52633090224 ran without it. Rule from now: branch work runs in its own git worktree (`git worktree add`), never `git switch` in the main checkout. P2 wave 1 merged to main after review APPROVE (MINORs fixed) and a clean apply run (52638656560). Tests 83/83, checks 37/37.
