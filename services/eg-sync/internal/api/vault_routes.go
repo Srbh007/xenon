@@ -198,7 +198,7 @@ func (s *Server) handleListVaults(w http.ResponseWriter, r *http.Request) {
 	vs, err := s.Store.ListVaults(r.Context(), claimsFrom(r).Sub)
 	if err != nil {
 		s.Log.Error("vaults: list failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	out := make([]vaultJSON, 0, len(vs))
@@ -239,7 +239,7 @@ func (s *Server) handleCreateVault(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		s.Log.Error("vaults: create failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	status := http.StatusOK
@@ -292,7 +292,7 @@ func (s *Server) handleGetObject(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		s.Log.Error("objects: read failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	h := w.Header()
@@ -367,7 +367,7 @@ func (s *Server) handlePutObject(w http.ResponseWriter, r *http.Request) {
 	rev, err := newRevision()
 	if err != nil {
 		s.Log.Error("objects: revision failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	err = s.Store.PutObject(r.Context(), store.PutRequest{
@@ -386,7 +386,7 @@ func (s *Server) handlePutObject(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		s.Log.Error("objects: write failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	w.Header().Set("ETag", etag(rev))
@@ -420,7 +420,7 @@ func (s *Server) handleCollect(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		s.Log.Error("vaults: collect failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

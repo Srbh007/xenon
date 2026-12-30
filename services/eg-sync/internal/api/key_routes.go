@@ -59,7 +59,7 @@ func (s *Server) handleRewrap(w http.ResponseWriter, r *http.Request) {
 	found := err == nil
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.Log.Error("rewrap: lookup failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	ok, err = s.Hasher.Verify(r.Context(), a.AuthHash, found, req.LoginKey)
@@ -104,7 +104,7 @@ func (s *Server) handleRecover(w http.ResponseWriter, r *http.Request) {
 	found := err == nil
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.Log.Error("recover: lookup failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	// Dummy verify for an unknown email, like login.
@@ -137,7 +137,7 @@ func (s *Server) replaceKeys(w http.ResponseWriter, r *http.Request, key, accoun
 	}
 	if err != nil {
 		s.Log.Error("replace keys failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	s.clear(r, key)

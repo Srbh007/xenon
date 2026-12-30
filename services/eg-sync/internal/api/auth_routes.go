@@ -85,7 +85,7 @@ func (s *Server) reserve(w http.ResponseWriter, r *http.Request, key string, pol
 	b, wait, ok, err := s.Store.ReserveAttemptBooked(r.Context(), key, s.Now().Unix(), policy)
 	if err != nil {
 		s.Log.Error("backoff: reserve failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return func() {}, false
 	}
 	if !ok {
@@ -163,7 +163,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	ok, err := s.Store.InviteUsable(r.Context(), inviteHash, email, now)
 	if err != nil {
 		s.Log.Error("register: invite check failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	if !ok {
@@ -183,7 +183,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	id, err := auth.NewID()
 	if err != nil {
 		s.Log.Error("register: id failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	acct := store.Account{ID: id, Email: email, AuthHash: authHash, KDFSalt: req.KDFSalt, KDFParams: params,
@@ -196,7 +196,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		s.Log.Error("register: store failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	s.clear(r, key)
@@ -234,7 +234,7 @@ func (s *Server) handlePrelogin(w http.ResponseWriter, r *http.Request) {
 		resp = preloginResp{KDFSalt: a.KDFSalt, KDFParams: json.RawMessage(a.KDFParams)}
 	case !errors.Is(err, store.ErrNotFound):
 		s.Log.Error("prelogin: lookup failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -276,7 +276,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	found := err == nil
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.Log.Error("login: lookup failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	// One Argon2 run on both paths (dummy hash when !found).
@@ -294,19 +294,19 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	deviceID, err := auth.NewID()
 	if err != nil {
 		s.Log.Error("login: id failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	familyID, err := auth.NewID()
 	if err != nil {
 		s.Log.Error("login: id failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	refresh, rid, rhash, err := auth.NewRefresh()
 	if err != nil {
 		s.Log.Error("login: refresh failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	now := s.Now()
@@ -316,13 +316,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		now.Unix())
 	if err != nil {
 		s.Log.Error("login: session failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	access, err := s.Tokens.IssueAccess(a.ID, deviceID, now)
 	if err != nil {
 		s.Log.Error("login: access failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, loginResp{AccessToken: access, RefreshToken: refresh, DeviceID: deviceID, WrappedDataKey: a.WrappedDataKey})
@@ -362,7 +362,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	next, nid, nhash, err := auth.NewRefresh()
 	if err != nil {
 		s.Log.Error("refresh: new token failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	now := s.Now()
@@ -378,14 +378,14 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		s.Log.Error("refresh: rotate failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	s.clear(r, key)
 	access, err := s.Tokens.IssueAccess(accountID, deviceID, now)
 	if err != nil {
 		s.Log.Error("refresh: access failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, tokenPair{AccessToken: access, RefreshToken: next})

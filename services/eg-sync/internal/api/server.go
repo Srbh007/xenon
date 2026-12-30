@@ -284,7 +284,7 @@ func (s *Server) requireAccess(next http.HandlerFunc) http.HandlerFunc {
 		ok, err := s.Store.DeviceActive(r.Context(), c.Did, c.Sub)
 		if err != nil {
 			s.Log.Error("auth: device check failed", "err", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+			s.internalError(w, r, err)
 			return
 		}
 		if !ok {
@@ -330,6 +330,35 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 		return false
 	}
 	return true
+}
+
+// internalError answers a failed store or crypto call. When the server is
+// only overloaded (the request deadline passed, or SQLite stayed busy,
+// locked or was interrupted by the deadline) it is 503 with Retry-After, so
+// clients back off and retry; anything else is 500. A 5xx after a backoff
+// booking releases it either way (see reserve).
+func (s *Server) internalError(w http.ResponseWriter, r *http.Request, err error) {
+	if r.Context().Err() != nil || errors.Is(err, context.DeadlineExceeded) || sqliteBusy(err) {
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusServiceUnavailable, "busy")
+		return
+	}
+	writeError(w, http.StatusInternalServerError, "internal error")
+}
+
+// sqliteBusy reports SQLITE_BUSY (5), SQLITE_LOCKED (6) or SQLITE_INTERRUPT
+// (9) from the driver, by its Code method, so this package needs no import
+// of the driver.
+func sqliteBusy(err error) bool {
+	var c interface{ Code() int }
+	if !errors.As(err, &c) {
+		return false
+	}
+	switch c.Code() & 0xff {
+	case 5, 6, 9:
+		return true
+	}
+	return false
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

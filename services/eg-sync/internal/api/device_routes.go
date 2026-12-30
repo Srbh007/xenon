@@ -31,7 +31,7 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	ds, err := s.Store.ListDevices(r.Context(), c.Sub)
 	if err != nil {
 		s.Log.Error("devices: list failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	out := make([]deviceJSON, 0, len(ds))
@@ -57,7 +57,7 @@ func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		s.Log.Error("devices: revoke failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -92,7 +92,7 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	found := err == nil
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.Log.Error("delete account: lookup failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	ok, err := s.Hasher.Verify(r.Context(), a.AuthHash, found, req.LoginKey)
@@ -111,7 +111,7 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		s.Log.Error("delete account: mark failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	s.clear(r, key)
