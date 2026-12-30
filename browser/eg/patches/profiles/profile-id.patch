@@ -1,0 +1,65 @@
+--- a/chrome/browser/profiles/profile_attributes_entry.cc
++++ b/chrome/browser/profiles/profile_attributes_entry.cc
+@@ -12,6 +12,7 @@
+ #include "base/notreached.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/utf_string_conversions.h"
++#include "base/uuid.h"
+ #include "build/build_config.h"
+ #include "build/chromeos_buildflags.h"
+ #include "chrome/browser/browser_process.h"
+@@ -124,6 +125,7 @@
+ const char ProfileAttributesEntry::kIsGlicEligible[] = "is_glic_eligible";
+ const char ProfileAttributesEntry::kAiSubscriptionKey[] =
+     "ai_subscription_tier";
++const char ProfileAttributesEntry::kEgProfileIdKey[] = "eg_profile_id";
+ 
+ // static
+ void ProfileAttributesEntry::RegisterLocalStatePrefs(
+@@ -195,6 +197,14 @@
+     }
+   }
+ 
++  // EG (P2-03): give every profile, new or loaded from Local State, a stable
++  // id once. Why only when missing or malformed: the id must never change,
++  // since profile metadata, link rules and the sync vault are keyed by it.
++  if (!base::Uuid::ParseLowercase(GetString(kEgProfileIdKey)).is_valid()) {
++    SetString(kEgProfileIdKey,
++              base::Uuid::GenerateRandomV4().AsLowercaseString());
++  }
++
+   if (signin_util::IsForceSigninEnabled()) {
+     if (GetSigninState() == SigninState::kNotSignedIn) {
+       SetBool(kForceSigninProfileLockedKey, true);
+@@ -517,6 +527,10 @@
+   return GetString(kSupervisedUserId);
+ }
+ 
++std::string ProfileAttributesEntry::GetEgProfileId() const {
++  return GetString(kEgProfileIdKey);
++}
++
+ bool ProfileAttributesEntry::IsEphemeral() const {
+   return GetBool(kProfileIsEphemeral);
+ }
+--- a/chrome/browser/profiles/profile_attributes_entry.h
++++ b/chrome/browser/profiles/profile_attributes_entry.h
+@@ -182,6 +182,10 @@
+   // Gets the supervised user ID of the profile's signed in account, if it's a
+   // supervised user.
+   std::string GetSupervisedUserId() const;
++  // EG (P2-03): Xenon's own id for this profile, a lowercase uuid. Made the
++  // first time the entry is initialized and never changed afterwards. Other
++  // EG code keys profile data by this id, never by the profile folder name.
++  std::string GetEgProfileId() const;
+   // Returns true if the profile is an ephemeral profile.
+   bool IsEphemeral() const;
+   // Returns true if the profile is using a default name, typically of the
+@@ -320,6 +324,7 @@
+   static const char kAccountIdKey[];
+   static const char kIsGlicEligible[];
+   static const char kAiSubscriptionKey[];
++  static const char kEgProfileIdKey[];
+ 
+  private:
+   friend class ProfileAttributesStorage;
