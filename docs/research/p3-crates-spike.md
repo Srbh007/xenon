@@ -3,7 +3,7 @@
 Spike, 30 Dec 2026, branch `p3/adblock`. No Rust on this PC; the tree was resolved from the crates.io sparse index
 (`https://index.crates.io/`) with a small resolver (normal deps, all targets, features as Brave sets them), and all
 82 `.crate` files were downloaded from `https://static.crates.io/crates/<n>/<n>-<v>.crate`, sha256-checked against
-the index `cksum` (all 82 match) and measured unpacked. Chromium's side comes from patch-context run
+the index `cksum` (79 run-time crates checked, all match; the 3 build-only ones only measured) and measured unpacked. Chromium's side comes from patch-context run
 52732849643 (Cargo.toml, Cargo.lock, gnrt_config.toml of the prepared 159.0.8154.112 tree), cross-checked with the
 `chromium/chromium` mirror at tag `159.0.8154.112` (Cargo.lock byte-identical: Helium does not touch it).
 Note: `upload-artifact@v4` drops dot-folders, so `chromium_crates_io/.cargo/*` came from the mirror only.
