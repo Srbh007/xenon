@@ -97,6 +97,13 @@ jobs:
           source.prune()
           source.apply_patches()
 
+      # Why (P3-01c): the same pinned crates a build gets, so context and apply runs see vendor/ as a build does.
+      - name: Unpack the pinned Rust crates (sha256 checked)
+        shell: pwsh
+        run: |
+          & ./xenon/scripts/vendor-eg-crates.ps1 -Src 'C:\helium-windows\build\src'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Collect the requested files
         shell: pwsh
         env:

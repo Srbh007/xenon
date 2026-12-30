@@ -72,6 +72,9 @@ jobs:
         shell: pwsh
         run: |
           Get-ChildItem -LiteralPath ./xenon/windows -Force | Move-Item -Destination $env:GITHUB_WORKSPACE
+          # Why: ./xenon is removed next, but the crate step after the patches still needs these two (P3-01c).
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\eg-rust" | Out-Null
+          Copy-Item -LiteralPath ./xenon/scripts/vendor-eg-crates.ps1, ./xenon/browser/eg/rust/crates.lock -Destination "$env:RUNNER_TEMP\eg-rust"
           Remove-Item -LiteralPath ./xenon -Recurse -Force
           if (-not (Test-Path ./build.py) -or -not (Test-Path ./helium-chromium/patches/series)) { throw 'workspace is not a helium-windows tree' }
 
@@ -174,6 +177,16 @@ jobs:
               build.prepare_source(build.parse_args())
           if __name__ == '__main__':
               main()
+
+      # Why after the patches (P3-01c): shields/rust-crates.patch adds BUILD.gn files that point at
+      # vendor/<crate> folders; the crates come from crates.io pinned by sha256, not from the repo.
+      # A stage resumed from an artifact already carries them in the saved tree.
+      - name: Unpack the pinned Rust crates (sha256 checked)
+        if: ${{ !inputs.from-artifact }}
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP\eg-rust\vendor-eg-crates.ps1" -Src 'C:\helium-windows\build\src' -Lock "$env:RUNNER_TEMP\eg-rust\crates.lock"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: ./.github/actions/stage
         id: stage

@@ -1,0 +1,203 @@
+# Purpose: P3-01a. One-off job that makes the gnrt output for our extra Rust crates (adblock-rust 0.14):
+# prepared tree as in patch-context -> pinned crates unpacked by scripts/vendor-eg-crates.ps1 ->
+# adblock + thiserror 1 added to chromium_crates_io/Cargo.toml -> gnrt vendor + gen with the tree's own
+# cargo -> artifact gnrt-gen: rust-crates.diff (everything under third_party/rust except vendor/),
+# new-vendor-dirs.txt and gnrt.log. The diff becomes browser/eg/patches/shields/rust-crates.patch.
+# Why a job: there is no Rust on the team PCs and the full tree is far too big to download.
+name: gnrt-gen
+on:
+  workflow_dispatch:
+    inputs:
+      allow-young-crates:
+        description: Let cargo pick versions younger than Chromium's 14-day publish age (adblock 0.14.0 is from 22 Dec 2026)
+        required: false
+        type: boolean
+        default: false
+      runner:
+        description: Runner image name
+        required: false
+        default: windows-2025
+
+permissions:
+  contents: read
+
+jobs:
+  gnrt-gen:
+    runs-on: ${{ inputs.runner || 'windows-2025' }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: xenon
+          persist-credentials: false
+
+      - name: Prepare Helium tree (compose series, copy Helium and EG patches)
+        shell: pwsh
+        run: |
+          # Why: gnrt must start from Chromium's own crate files, so the diff is the whole of
+          # shields/rust-crates.patch; the shields patches are left out of this run's series.
+          $series = './xenon/browser/eg/series'
+          $kept = @(Get-Content -LiteralPath $series | Where-Object { $_ -notmatch '^\s*shields/' })
+          [IO.File]::WriteAllText((Resolve-Path $series), (($kept -join "`n") + "`n"))
+          & ./xenon/scripts/prepare-build-tree.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Why: same disk, Defender and cleanup fixes as build-stage.yml and patch-context.yml.
+      - name: Put the build tree on the biggest drive
+        shell: pwsh
+        run: |
+          $drives = @(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -gt 0 })
+          $best = ($drives | Sort-Object Free -Descending | Select-Object -First 1).Name
+          if ($best -ne 'C') {
+            New-Item -ItemType Directory -Force -Path "${best}:\helium-windows" | Out-Null
+            New-Item -ItemType Junction -Path 'C:\helium-windows' -Target "${best}:\helium-windows" | Out-Null
+          } else { New-Item -ItemType Directory -Force -Path 'C:\helium-windows' | Out-Null }
+          "build tree on ${best}:"
+          Add-MpPreference -ExclusionPath "${best}:\helium-windows", 'C:\helium-windows' -ErrorAction SilentlyContinue
+          Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
+          $junk = 'C:\Android', 'C:\Program Files (x86)\Android', 'C:\ghcup', 'C:\Strawberry', 'C:\Miniconda', 'C:\selenium', 'C:\tools\php', 'C:\Program Files\MongoDB', 'C:\Program Files\PostgreSQL', 'C:\hostedtoolcache\windows\Java_Temurin-Hotspot_jdk', 'C:\hostedtoolcache\windows\Ruby', 'C:\hostedtoolcache\windows\go', 'C:\hostedtoolcache\windows\PyPy', 'C:\hostedtoolcache\windows\CodeQL'
+          foreach ($p in $junk) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue } }
+      - name: Copy helium-windows tree to C:\helium-windows
+        shell: pwsh
+        run: Get-ChildItem -LiteralPath ./xenon/windows -Force | Copy-Item -Destination 'C:\helium-windows' -Recurse -Force
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Fetch, prune and apply patches (names the first failing patch)
+        shell: python
+        working-directory: C:\helium-windows
+        run: |
+          # Why main(): helpers may use multiprocessing; on Windows workers re-run this script from the top.
+          def main():
+              import os, subprocess, sys
+              subprocess.run([sys.executable, '-m', 'pip', 'install', 'requests', 'Pillow'], check=True)
+              sys.path.insert(0, os.getcwd())
+              from scripts import DOWNLOAD_CACHE, SOURCE_TREE, source
+              from scripts.toolchain import make_tmp_paths
+              from _common import USE_REGISTRY, ExtractorEnum
+              _apply = source.patches.apply_patches
+              def _named(paths, tree, **kwargs):
+                  try:
+                      _apply(paths, tree, **kwargs)
+                  except subprocess.CalledProcessError as exc:
+                      cmd = [str(part) for part in exc.cmd]
+                      name = cmd[cmd.index('-i') + 1] if '-i' in cmd else 'unknown'
+                      print(f'::error title=Patch failed::First failing patch: {name}', flush=True)
+                      raise
+              source.patches.apply_patches = _named
+              SOURCE_TREE.mkdir(parents=True, exist_ok=True)
+              DOWNLOAD_CACHE.mkdir(parents=True, exist_ok=True)
+              make_tmp_paths()
+              source.fetch(True, False, {ExtractorEnum.SEVENZIP: USE_REGISTRY, ExtractorEnum.WINRAR: USE_REGISTRY})
+              source.prune()
+              source.apply_patches()
+          if __name__ == '__main__':
+              main()
+
+      # Why a copy: the diff must hold only what gnrt changes, and git is not available for this tree.
+      - name: Snapshot third_party/rust (without vendor/)
+        shell: pwsh
+        run: |
+          $rust = 'C:\helium-windows\build\src\third_party\rust'
+          robocopy $rust "$env:RUNNER_TEMP\before\rust" /E /XD "$rust\chromium_crates_io\vendor" /NFL /NDL /NJH /NJS /NP | Out-Null
+          if ($LASTEXITCODE -ge 8) { throw "robocopy failed: $LASTEXITCODE" }
+          Get-ChildItem -LiteralPath "$rust\chromium_crates_io\vendor" -Directory | ForEach-Object Name | Sort-Object | Set-Content "$env:RUNNER_TEMP\vendor-before.txt"
+          exit 0
+
+      - name: Unpack the pinned crates (sha256 checked)
+        shell: pwsh
+        run: |
+          & ./xenon/scripts/vendor-eg-crates.ps1 -Src 'C:\helium-windows\build\src'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Why these two lines only: adblock-cxx is first-party code (P3-02) and needs adblock and
+      # thiserror 1 visible to it; serde_json and cxx are already direct dependencies.
+      - name: Add adblock to chromium_crates_io/Cargo.toml
+        shell: pwsh
+        run: |
+          $toml = 'C:\helium-windows\build\src\third_party\rust\chromium_crates_io\Cargo.toml'
+          $text = [IO.File]::ReadAllText($toml)
+          $anchor = "[dependencies]`n"
+          if ([regex]::Matches($text, [regex]::Escape($anchor)).Count -ne 1) { throw 'expected exactly one [dependencies] line' }
+          $add = "adblock = { version = `"0.14.0`", default-features = false, features = [`"full-regex-handling`", `"debug-info`", `"css-validation`", `"single-thread`"] }`nthiserror = `"1`"`n"
+          [IO.File]::WriteAllText($toml, $text.Replace($anchor, $anchor + $add))
+
+      # Why: three crates ship no licence file gnrt can find, and thiserror 1 needs its own section
+      # (browser/eg/rust/gnrt_config.eg.toml explains each entry).
+      - name: Add Xenon gnrt config and licence files
+        shell: pwsh
+        run: |
+          $root = 'C:\helium-windows\build\src\third_party\rust'
+          $cfg = "$root\chromium_crates_io\gnrt_config.toml"
+          $text = [IO.File]::ReadAllText($cfg)
+          $old = "[crate.thiserror]`n"
+          if ([regex]::Matches($text, [regex]::Escape($old)).Count -ne 1) { throw 'expected exactly one [crate.thiserror] section' }
+          $text = $text.Replace($old, "[crate.`"thiserror@v2`"]`n")
+          # Why: Chromium keeps regex and siphasher (via phf) in the 'test' group, and gnrt makes every
+          # crate that depends on a test crate testonly too; adblock runs in the browser process.
+          foreach ($name in 'regex', 'siphasher') {
+            $sec = "[crate.$name]`ngroup = 'test'`n"
+            if ([regex]::Matches($text, [regex]::Escape($sec)).Count -ne 1) { throw "expected exactly one $name section in the test group" }
+            $text = $text.Replace($sec, "[crate.$name]`n# Xenon (P3-01a): used by adblock-rust in the browser process.`ngroup = 'safe'`n")
+          }
+          $add = [IO.File]::ReadAllText((Resolve-Path ./xenon/browser/eg/rust/gnrt_config.eg.toml))
+          [IO.File]::WriteAllText($cfg, $text.TrimEnd("`n") + "`n`n" + $add.Replace("`r`n", "`n"))
+          Copy-Item -Path ./xenon/browser/eg/rust/licenses/* -Destination $root -Recurse -Force
+
+      - name: Run gnrt vendor and gen with the tree's cargo
+        shell: pwsh
+        working-directory: C:\helium-windows\build\src
+        env:
+          # Why: use the runner's Visual Studio, not Google's hermetic toolchain (run_cargo.py).
+          DEPOT_TOOLS_WIN_TOOLCHAIN: '0'
+          # Why an input: adblock 0.14.0 is younger than the 14-day publish age; hashes stay pinned in crates.lock.
+          EG_ALLOW_YOUNG: ${{ inputs.allow-young-crates }}
+        run: |
+          # Why opt-in: Chromium's .cargo/config.toml holds back versions younger than 14 days;
+          # create_update_cl.md documents this variable as the one-off bypass. Hashes stay pinned.
+          if ($env:EG_ALLOW_YOUNG -eq 'true') { $env:CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE = 'allow' }
+          # Why: gnrt formats each BUILD.gn with `gn.bat format` from PATH (depot_tools on a dev PC);
+          # without it every file is left unformatted and unsorted. The tarball ships gn.exe.
+          $gn = 'C:\helium-windows\build\src\buildtools\win\gn.exe'
+          if (-not (Test-Path -LiteralPath $gn)) { throw "no gn.exe in the tree: $gn" }
+          $bin = "$env:RUNNER_TEMP\gnbin"
+          New-Item -ItemType Directory -Force -Path $bin | Out-Null
+          [IO.File]::WriteAllText("$bin\gn.bat", "@`"$gn`" %*`r`n")
+          $env:PATH = "$bin;$env:PATH"
+          $log = "$env:RUNNER_TEMP\gnrt.log"
+          foreach ($cmd in 'vendor', 'gen') {
+            "=== gnrt $cmd" | Tee-Object -FilePath $log -Append
+            python tools/crates/run_gnrt.py $cmd 2>&1 | Tee-Object -FilePath $log -Append
+            if ($LASTEXITCODE -ne 0) { throw "gnrt $cmd failed: $LASTEXITCODE" }
+          }
+
+      - name: Collect the diff
+        if: always()
+        shell: pwsh
+        run: |
+          $rust = 'C:\helium-windows\build\src\third_party\rust'
+          $out = "$env:RUNNER_TEMP\gnrt-gen"
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          if (Test-Path "$env:RUNNER_TEMP\gnrt.log") { Copy-Item "$env:RUNNER_TEMP\gnrt.log" $out }
+          robocopy $rust "$env:RUNNER_TEMP\after\rust" /E /XD "$rust\chromium_crates_io\vendor" /NFL /NDL /NJH /NJS /NP | Out-Null
+          if ($LASTEXITCODE -ge 8) { throw "robocopy failed: $LASTEXITCODE" }
+          $after = Get-ChildItem -LiteralPath "$rust\chromium_crates_io\vendor" -Directory | ForEach-Object Name | Sort-Object
+          $before = Get-Content "$env:RUNNER_TEMP\vendor-before.txt"
+          Compare-Object $before $after | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" } | Set-Content "$out\new-vendor-dirs.txt"
+          # Why git diff --no-index: a unified diff with new files as /dev/null hunks; paths read
+          # a/before/rust/... and b/after/rust/..., mapped to third_party/rust/ when the patch is made.
+          Push-Location $env:RUNNER_TEMP
+          git -c core.autocrlf=false diff --no-index --no-renames before/rust after/rust > "$out\rust-crates.diff"
+          Pop-Location
+          "diff bytes: $((Get-Item "$out\rust-crates.diff").Length)"
+          exit 0
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gnrt-gen
+          path: ${{ runner.temp }}/gnrt-gen
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,28 @@
+# Purpose: Xenon's additions to chromium_crates_io/gnrt_config.toml for the adblock-rust crates (P3-01a).
+# gnrt-gen.yml appends this file after renaming Chromium's [crate.thiserror] to [crate."thiserror@v2"];
+# the result lands in shields/rust-crates.patch. Entries follow Brave's gnrt_config.toml where it had one.
+
+# Why: thiserror 1 (adblock, adblock-cxx) now sits beside Chromium's thiserror 2, and a crate takes
+# either one unversioned section or versioned ones. v1's build.rs only probes for nightly features.
+[crate."thiserror@v1"]
+remove_build_rs = true
+extra_kv = { allow_unsafe = false }
+
+[crate.derive_more]
+extra_input_roots = ['../README.md']
+
+[crate.derive_more-impl]
+extra_input_roots = ['../doc', '../README.md']
+
+# Why: the crate ships no licence file; the text sits in third_party/rust/flatbuffers/v25/LICENSE.
+# Its build.rs only sets cfg(nightly) through rustc_version.
+[crate.flatbuffers]
+license_files = ['../../../flatbuffers/v25/LICENSE']
+remove_build_rs = true
+
+[crate.seahash]
+license_files = ['../../../seahash/v4/LICENSE']
+
+[crate.selectors]
+build_script_outputs = [ "ascii_case_insensitive_html_attributes.rs" ]
+license_files = ['../../../selectors/v0_32/LICENSE']
