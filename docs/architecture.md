@@ -64,6 +64,8 @@ eg chrome/
 ```
 
 ## 3. EG patches (browser/eg/patches/), one concern per patch
+
+**Rust crates for the ad blocker (P3W1-D3).** adblock-rust's 30 crates that Chromium doesn't already vendor are listed in `browser/eg/rust/crates.lock` (name, version, sha256). `scripts/vendor-eg-crates.ps1` fetches them from crates.io (or the GitHub release mirror) at prepare time, checks every hash and unpacks them into `third_party/rust/chromium_crates_io/vendor/`. gnrt's generated BUILD.gn files live in `shields/rust-crates.patch`. This is a build-time download, so it is outside the browser's runtime allowlist (§8).
 "Use existing" means we only flip an existing Chromium feature or pref default before writing new code (testing SOP ladder rung 4).
 | Patch | Feature | Touches (exact lines are found in the card) |
 |---|---|---|
