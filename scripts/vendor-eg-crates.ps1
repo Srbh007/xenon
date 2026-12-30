@@ -171,15 +171,26 @@ function Install-Crate($Crate, [string]$VendorDir) {
     $target = Join-Path $VendorDir (Get-EpochDir $Crate.Name $Crate.Version)
     $marker = Join-Path $target $MarkerName
     if ((Test-Path -LiteralPath $marker) -and ([IO.File]::ReadAllText($marker).Trim() -eq $Crate.Sha)) { return 'skipped' }
+    # Why: a folder without our marker belongs to Chromium (a later roll vendored the same crate); never overwrite it.
+    if ((Test-Path -LiteralPath $target) -and -not (Test-Path -LiteralPath $marker)) {
+        throw "vendor\$(Split-Path -Leaf $target) already exists (Chromium vendors it); drop $($Crate.Name) from crates.lock"
+    }
     $bytes = Get-Crate $Crate
     $entries = Read-CrateEntries $bytes "$($Crate.Name)-$($Crate.Version)"
     # Why a temp folder beside the target: a failed run never leaves a half-written crate in place.
     $tmp = "$target.eg-tmp"
     if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+    # Why a second guard after the name checks: Windows trims trailing dots and spaces and ignores case,
+    # so every final path must stay under $tmp and no two entries may land on the same file.
+    $root = [IO.Path]::GetFullPath($tmp).TrimEnd('\') + '\'
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     foreach ($e in $entries) {
         if (-not $e.Path) { continue }
         $out = Join-Path $tmp ($e.Path -replace '/', '\')
+        $full = [IO.Path]::GetFullPath($out)
+        if (-not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { throw "unsafe archive: $($e.Path) resolves outside the crate folder" }
+        if (-not $e.Dir -and -not $seen.Add($full)) { throw "unsafe archive: $($e.Path) collides with another entry" }
         if ($e.Dir) { New-Item -ItemType Directory -Path $out -Force | Out-Null; continue }
         New-Item -ItemType Directory -Path (Split-Path -Parent $out) -Force | Out-Null
         [IO.File]::WriteAllBytes($out, $e.Data)

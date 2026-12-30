@@ -236,4 +236,23 @@ Describe 'vendor-eg-crates edge cases' {
         Test-Path -LiteralPath (Join-Path $c.Vendor 'src\lib.rs') | Should Be $true
         Remove-TempRoot $c.Temp
     }
+    It 'refuses to replace a folder Chromium already vendors (no marker)' {
+        $c = New-Case 'fake' $good
+        New-Item -ItemType Directory -Path $c.Vendor -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $c.Vendor 'chromium.txt'), 'theirs')
+        $run = Invoke-Vendor $c
+        $run.Code | Should Be 1
+        $run.Text | Should Match 'Chromium vendors it'
+        [IO.File]::ReadAllText((Join-Path $c.Vendor 'chromium.txt')) | Should Be 'theirs'
+        Remove-TempRoot $c.Temp
+    }
+    It 'refuses two entries that differ only in case' {
+        $dup = @(@{ Name = 'fake-0.1.0/'; Type = '5' }, @{ Name = 'fake-0.1.0/a.rs'; Text = 'one' }, @{ Name = 'fake-0.1.0/A.rs'; Text = 'two' })
+        $c = New-Case 'fake' $dup
+        $run = Invoke-Vendor $c
+        $run.Code | Should Be 1
+        $run.Text | Should Match 'collides'
+        Test-Path -LiteralPath $c.Vendor | Should Be $false
+        Remove-TempRoot $c.Temp
+    }
 }
