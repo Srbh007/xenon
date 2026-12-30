@@ -11,3 +11,7 @@ passwords/password-defaults.patch
 passwords/autofill-defaults.patch
 # P2-04b: Helium's remove-autofill.patch stays (reorder-settings-menu.patch builds on it); this re-adds the Autofill and passwords section on top.
 passwords/restore-autofill-settings.patch
+# Phase 3 wave 1 (P3-01d, P3-02): gnrt output for adblock-rust's 29 crates (sources come from
+# browser/eg/rust/crates.lock via scripts/vendor-eg-crates.ps1), then Brave's adblock-cxx binding.
+shields/rust-crates.patch
+shields/adblock-cxx.patch

@@ -1,0 +1,4135 @@
+--- /dev/null
++++ b/third_party/rust/adblock/v0_14/BUILD.gn
+@@ -0,0 +1,132 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "adblock"
++  epoch = "0.14"
++  crate_type = "rlib"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/blocker.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/content_blocking.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/cosmetic_filter_cache.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/cosmetic_filter_cache_builder.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/cosmetic_filter_utils.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/data_format/mod.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/engine.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/filters/abstract_network.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/filters/cosmetic.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/filters/fb_builder.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/filters/fb_network.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/filters/fb_network_builder.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/filters/filter_data_context.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/filters/mod.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/filters/network.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/filters/network_matchers.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/filters/token_selector.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/flatbuffers/containers/fb_index.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/flatbuffers/containers/flat_map.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/flatbuffers/containers/flat_multimap.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/flatbuffers/containers/flat_serialize.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/flatbuffers/containers/flat_set.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/flatbuffers/containers/hash_index.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/flatbuffers/containers/hash_map.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/flatbuffers/containers/hash_set.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/flatbuffers/containers/mod.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/flatbuffers/containers/sorted_index.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/flatbuffers/fb_network_filter_generated.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/flatbuffers/mod.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/flatbuffers/unsafe_tools.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/lib.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/lists.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/network_filter_list.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/optimizer.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/regex_manager.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/request.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/resources/mod.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/resources/resource_assembler.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/resources/resource_storage.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/sourcemap.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/url_parser/mod.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/url_parser/parser.rs",
++    "//third_party/rust/chromium_crates_io/vendor/adblock-v0_14/src/utils.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2024"
++  cargo_pkg_authors = "Anton Lazarev <alazarev@brave.com>, Andrius Aucinas"
++  cargo_pkg_name = "adblock"
++  cargo_pkg_description = "Native Rust module for Adblock Plus syntax (e.g. EasyList, EasyPrivacy) filter parsing and matching."
++  cargo_pkg_repository = "https://github.com/brave/adblock-rust/"
++  cargo_pkg_version = "0.14.0"
++
++  allow_unsafe = true
++
++  deps = [
++    "//third_party/rust/arrayvec/v0_7:lib",
++    "//third_party/rust/base64/v0_23:lib",
++    "//third_party/rust/bitflags/v2:lib",
++    "//third_party/rust/cssparser/v0_35:lib",
++    "//third_party/rust/flatbuffers/v25:lib",
++    "//third_party/rust/idna/v1:lib",
++    "//third_party/rust/itertools/v0_14:lib",
++    "//third_party/rust/memchr/v2:lib",
++    "//third_party/rust/percent_encoding/v2:lib",
++    "//third_party/rust/precomputed_hash/v0_1:lib",
++    "//third_party/rust/regex/v1:lib",
++    "//third_party/rust/rustc_hash/v2:lib",
++    "//third_party/rust/seahash/v4:lib",
++    "//third_party/rust/selectors/v0_32:lib",
++    "//third_party/rust/serde/v1:lib",
++    "//third_party/rust/serde_json/v1:lib",
++    "//third_party/rust/thiserror/v1:lib",
++  ]
++  features = [
++    "css-validation",
++    "cssparser",
++    "debug-info",
++    "full-regex-handling",
++    "precomputed-hash",
++    "selectors",
++    "single-thread",
++  ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/adblock/v0_14/README.chromium
+@@ -0,0 +1,11 @@
++Name: adblock
++URL: https://crates.io/crates/adblock
++Version: 0.14.0
++Revision: c69c8156e8eaa3bdf66545127e3c1915fe7dd7a9
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: MPL-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/adblock-v0_14/LICENSE
++Shipped: yes
++Security Critical: yes
++
++Description: Native Rust module for Adblock Plus syntax (e.g. EasyList, EasyPrivacy) filter parsing and matching.
+--- /dev/null
++++ b/third_party/rust/arrayvec/v0_7/BUILD.gn
+@@ -0,0 +1,77 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "arrayvec"
++  epoch = "0.7"
++  crate_type = "rlib"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/arrayvec-v0_7/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/arrayvec-v0_7/src/array_string.rs",
++    "//third_party/rust/chromium_crates_io/vendor/arrayvec-v0_7/src/arrayvec.rs",
++    "//third_party/rust/chromium_crates_io/vendor/arrayvec-v0_7/src/arrayvec_impl.rs",
++    "//third_party/rust/chromium_crates_io/vendor/arrayvec-v0_7/src/char.rs",
++    "//third_party/rust/chromium_crates_io/vendor/arrayvec-v0_7/src/errors.rs",
++    "//third_party/rust/chromium_crates_io/vendor/arrayvec-v0_7/src/lib.rs",
++    "//third_party/rust/chromium_crates_io/vendor/arrayvec-v0_7/src/utils.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2018"
++  cargo_pkg_authors = "bluss"
++  cargo_pkg_name = "arrayvec"
++  cargo_pkg_description = "A vector with fixed capacity, backed by an array (it can be stored on the stack too). Implements fixed capacity ArrayVec and ArrayString."
++  cargo_pkg_repository = "https://github.com/bluss/arrayvec"
++  cargo_pkg_version = "0.7.9"
++
++  allow_unsafe = true
++
++  features = [
++    "default",
++    "std",
++  ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/arrayvec/v0_7/README.chromium
+@@ -0,0 +1,11 @@
++Name: arrayvec
++URL: https://crates.io/crates/arrayvec
++Version: 0.7.9
++Revision: f1a57539648565150cace9873f86240a7186aa0e
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: Apache-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/arrayvec-v0_7/LICENSE-APACHE
++Shipped: yes
++Security Critical: yes
++
++Description: A vector with fixed capacity, backed by an array (it can be stored on the stack too). Implements fixed capacity ArrayVec and ArrayString.
+--- a/third_party/rust/bitflags/v2/BUILD.gn
++++ b/third_party/rust/bitflags/v2/BUILD.gn
+@@ -74,6 +74,12 @@ cargo_crate("lib") {
+ 
+   allow_unsafe = false
+ 
++  deps = [ "//third_party/rust/serde_core/v1:lib" ]
++  features = [
++    "serde",
++    "serde_core",
++  ]
++
+   #####################################################################
+   # Tweaking which GN `config`s apply to this target.
+ 
+--- a/third_party/rust/chromium_crates_io/Cargo.lock
++++ b/third_party/rust/chromium_crates_io/Cargo.lock
+@@ -2,6 +2,30 @@
+ # It is not intended for manual editing.
+ version = 4
+ 
++[[package]]
++name = "adblock"
++version = "0.14.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "arrayvec",
++ "base64",
++ "bitflags",
++ "cssparser",
++ "flatbuffers",
++ "idna",
++ "itertools",
++ "memchr",
++ "percent-encoding",
++ "precomputed-hash",
++ "regex",
++ "rustc-hash",
++ "seahash",
++ "selectors",
++ "serde",
++ "serde_json",
++ "thiserror 1.0.69",
++]
++
+ [[package]]
+ name = "addr2line"
+ version = "0.25.1"
+@@ -78,6 +102,11 @@ name = "array-init"
+ version = "2.1.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ 
++[[package]]
++name = "arrayvec"
++version = "0.7.9"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
+ [[package]]
+ name = "autocfg"
+ version = "1.5.1"
+@@ -152,6 +181,9 @@ dependencies = [
+ name = "bitflags"
+ version = "2.13.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "serde_core",
++]
+ 
+ [[package]]
+ name = "build_id2"
+@@ -234,6 +266,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ name = "chromium"
+ version = "0.1.0"
+ dependencies = [
++ "adblock",
+  "antlr4rust",
+  "anyhow",
+  "base64",
+@@ -298,6 +331,7 @@ dependencies = [
+  "syn 3.0.9",
+  "temporal_capi",
+  "temporal_rs",
++ "thiserror 1.0.69",
+  "xml",
+  "zeroize",
+  "zip",
+@@ -345,7 +379,7 @@ name = "cobs"
+ version = "0.3.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ dependencies = [
+- "thiserror",
++ "thiserror 2.0.21",
+ ]
+ 
+ [[package]]
+@@ -418,6 +452,27 @@ dependencies = [
+  "cfg-if",
+ ]
+ 
++[[package]]
++name = "cssparser"
++version = "0.35.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "cssparser-macros",
++ "dtoa-short",
++ "itoa",
++ "phf",
++ "smallvec",
++]
++
++[[package]]
++name = "cssparser-macros"
++version = "0.6.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "quote",
++ "syn 2.0.119",
++]
++
+ [[package]]
+ name = "ctor"
+ version = "1.0.13"
+@@ -484,6 +539,25 @@ dependencies = [
+  "syn 3.0.9",
+ ]
+ 
++[[package]]
++name = "derive_more"
++version = "2.1.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "derive_more-impl",
++]
++
++[[package]]
++name = "derive_more-impl"
++version = "2.1.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "rustc_version",
++ "syn 2.0.119",
++]
++
+ [[package]]
+ name = "derivre"
+ version = "0.3.13"
+@@ -560,6 +634,19 @@ dependencies = [
+  "syn 3.0.9",
+ ]
+ 
++[[package]]
++name = "dtoa"
++version = "1.0.11"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
++name = "dtoa-short"
++version = "0.3.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "dtoa",
++]
++
+ [[package]]
+ name = "either"
+ version = "1.19.0"
+@@ -615,7 +702,7 @@ name = "fast_rands"
+ version = "0.16.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ dependencies = [
+- "rand_core",
++ "rand_core 0.10.1",
+  "rustversion",
+  "serde",
+ ]
+@@ -660,6 +747,15 @@ dependencies = [
+  "writeable",
+ ]
+ 
++[[package]]
++name = "flatbuffers"
++version = "25.12.19"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "bitflags",
++ "rustc_version",
++]
++
+ [[package]]
+ name = "flate2"
+ version = "1.1.10"
+@@ -1208,6 +1304,25 @@ name = "icu_time_data"
+ version = "2.4.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ 
++[[package]]
++name = "idna"
++version = "1.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "idna_adapter",
++ "smallvec",
++ "utf8_iter",
++]
++
++[[package]]
++name = "idna_adapter"
++version = "1.2.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "icu_normalizer",
++ "icu_properties",
++]
++
+ [[package]]
+ name = "image"
+ version = "0.25.10"
+@@ -1287,7 +1402,7 @@ dependencies = [
+  "jxl_transforms",
+  "num-derive",
+  "num-traits",
+- "thiserror",
++ "thiserror 2.0.21",
+ ]
+ 
+ [[package]]
+@@ -1615,6 +1730,11 @@ dependencies = [
+  "byteorder",
+ ]
+ 
++[[package]]
++name = "new_debug_unreachable"
++version = "1.0.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
+ [[package]]
+ name = "nix"
+ version = "0.31.3"
+@@ -1764,6 +1884,58 @@ dependencies = [
+  "windows-link",
+ ]
+ 
++[[package]]
++name = "percent-encoding"
++version = "2.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
++name = "phf"
++version = "0.11.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "phf_macros",
++ "phf_shared",
++]
++
++[[package]]
++name = "phf_codegen"
++version = "0.11.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "phf_generator",
++ "phf_shared",
++]
++
++[[package]]
++name = "phf_generator"
++version = "0.11.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "phf_shared",
++ "rand",
++]
++
++[[package]]
++name = "phf_macros"
++version = "0.11.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "phf_generator",
++ "phf_shared",
++ "proc-macro2",
++ "quote",
++ "syn 2.0.119",
++]
++
++[[package]]
++name = "phf_shared"
++version = "0.11.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "siphasher",
++]
++
+ [[package]]
+ name = "pin-project-lite"
+ version = "0.2.17"
+@@ -1807,6 +1979,11 @@ dependencies = [
+  "zerovec",
+ ]
+ 
++[[package]]
++name = "precomputed-hash"
++version = "0.1.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
+ [[package]]
+ name = "primal-check"
+ version = "0.3.4"
+@@ -1867,6 +2044,19 @@ name = "r-efi"
+ version = "6.0.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ 
++[[package]]
++name = "rand"
++version = "0.8.8"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "rand_core 0.6.4",
++]
++
++[[package]]
++name = "rand_core"
++version = "0.6.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
+ [[package]]
+ name = "rand_core"
+ version = "0.10.1"
+@@ -1964,6 +2154,19 @@ dependencies = [
+  "rustc-demangle",
+ ]
+ 
++[[package]]
++name = "rustc-hash"
++version = "2.1.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
++name = "rustc_version"
++version = "0.4.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "semver",
++]
++
+ [[package]]
+ name = "rustfft"
+ version = "6.4.1"
+@@ -2005,6 +2208,34 @@ name = "scratch"
+ version = "1.0.9"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ 
++[[package]]
++name = "seahash"
++version = "4.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
++name = "selectors"
++version = "0.32.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "bitflags",
++ "cssparser",
++ "derive_more",
++ "log",
++ "new_debug_unreachable",
++ "phf",
++ "phf_codegen",
++ "precomputed-hash",
++ "rustc-hash",
++ "servo_arc",
++ "smallvec",
++]
++
++[[package]]
++name = "semver"
++version = "1.0.28"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
+ [[package]]
+ name = "serde"
+ version = "1.0.229"
+@@ -2093,6 +2324,14 @@ dependencies = [
+  "syn 3.0.9",
+ ]
+ 
++[[package]]
++name = "servo_arc"
++version = "0.4.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "stable_deref_trait",
++]
++
+ [[package]]
+ name = "sfv"
+ version = "0.15.0"
+@@ -2154,7 +2393,7 @@ dependencies = [
+  "hashbrown",
+  "read-fonts",
+  "skrifa",
+- "thiserror",
++ "thiserror 2.0.21",
+  "write-fonts",
+ ]
+ 
+@@ -2445,12 +2684,30 @@ dependencies = [
+  "winapi-util",
+ ]
+ 
++[[package]]
++name = "thiserror"
++version = "1.0.69"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "thiserror-impl 1.0.69",
++]
++
+ [[package]]
+ name = "thiserror"
+ version = "2.0.21"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ dependencies = [
+- "thiserror-impl",
++ "thiserror-impl 2.0.21",
++]
++
++[[package]]
++name = "thiserror-impl"
++version = "1.0.69"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 2.0.119",
+ ]
+ 
+ [[package]]
+--- a/third_party/rust/chromium_crates_io/Cargo.toml
++++ b/third_party/rust/chromium_crates_io/Cargo.toml
+@@ -16,6 +16,8 @@ version = "0.1.0"
+ [workspace]
+ 
+ [dependencies]
++adblock = { version = "0.14.0", default-features = false, features = ["full-regex-handling", "debug-info", "css-validation", "single-thread"] }
++thiserror = "1"
+ antlr4rust = "0.5.2"
+ anyhow = "1.0.98"
+ base64 = "0.23"
+--- a/third_party/rust/chromium_crates_io/gnrt_config.toml
++++ b/third_party/rust/chromium_crates_io/gnrt_config.toml
+@@ -121,6 +121,9 @@ removed_librs_template = "removed_lib.rs.hbs"
+ remove_crates = []
+ root = "chromium"
+ 
++[crate.adblock]
++extra_kv = { allow_unsafe = true }
++
+ [crate.addr2line]
+ allow_first_party_usage = false
+ extra_kv = { allow_unsafe = true }
+@@ -160,6 +163,9 @@ allow_unsafe = true
+ [crate.array-init]
+ extra_kv = { allow_unsafe = true }
+ 
++[crate.arrayvec]
++extra_kv = { allow_unsafe = true }
++
+ [crate.autocfg.extra_kv]
+ allow_unsafe = false
+ 
+@@ -278,6 +284,12 @@ allow_unsafe = false
+ [crate.crc32fast.extra_kv]
+ allow_unsafe = true
+ 
++[crate.cssparser]
++extra_kv = { allow_unsafe = true }
++
++[crate.cssparser-macros]
++extra_kv = { allow_unsafe = false }
++
+ [crate.ctor]
+ extra_input_roots = ["../docs"]
+ extra_kv = { allow_unsafe = false }
+@@ -301,6 +313,14 @@ allow_unsafe = false
+ [crate.cxxbridge-macro.extra_kv]
+ allow_unsafe = false
+ 
++[crate.derive_more]
++extra_input_roots = ['../README.md']
++extra_kv = { allow_unsafe = false }
++
++[crate.derive_more-impl]
++extra_input_roots = ['../doc', '../README.md']
++extra_kv = { allow_unsafe = false }
++
+ [crate.derivre.extra_kv]
+ allow_unsafe = false
+ 
+@@ -332,6 +352,12 @@ multiversion_cleanup_bug = "https://crbug.com/482994758"
+ [crate.displaydoc.extra_kv]
+ allow_unsafe = false
+ 
++[crate.dtoa]
++extra_kv = { allow_unsafe = true }
++
++[crate.dtoa-short]
++extra_kv = { allow_unsafe = true }
++
+ [crate.either.extra_kv]
+ allow_unsafe = true
+ 
+@@ -374,6 +400,13 @@ allow_unsafe = false
+ [crate.fixed_decimal.extra_kv]
+ allow_unsafe = true
+ 
++# Why: the crate ships no licence file; the text sits in third_party/rust/flatbuffers/v25/LICENSE.
++# Its build.rs only sets cfg(nightly) through rustc_version.
++[crate.flatbuffers]
++license_files = ['../../../flatbuffers/v25/LICENSE']
++remove_build_rs = true
++extra_kv = { allow_unsafe = true }
++
+ [crate.flate2]
+ ban_features = [
+     # `any_zlib` feature is banned because Chromium does not use the `zlib`
+@@ -555,6 +588,12 @@ group = 'safe'
+ allow_first_party_usage = true
+ extra_kv = { allow_unsafe = false }
+ 
++[crate.idna]
++extra_kv = { allow_unsafe = true }
++
++[crate.idna_adapter]
++extra_kv = { allow_unsafe = false }
++
+ [crate.image]
+ extra_input_roots = ['../README.md']
+ extra_kv = { allow_unsafe = true }
+@@ -718,6 +757,9 @@ extra_kv = { allow_unsafe = true }
+ [crate.murmur3]
+ extra_kv = { allow_unsafe = false }
+ 
++[crate.new_debug_unreachable]
++extra_kv = { allow_unsafe = false }
++
+ [crate.nix]
+ group = 'test'
+ allow_first_party_usage = false
+@@ -781,6 +823,24 @@ extra_kv = { allow_unsafe = true }
+ [crate.parking_lot_core]
+ extra_kv = { allow_unsafe = true }
+ 
++[crate.percent-encoding]
++extra_kv = { allow_unsafe = true }
++
++[crate.phf]
++extra_kv = { allow_unsafe = false }
++
++[crate.phf_codegen]
++extra_kv = { allow_unsafe = false }
++
++[crate.phf_generator]
++extra_kv = { allow_unsafe = false }
++
++[crate.phf_macros]
++extra_kv = { allow_unsafe = false }
++
++[crate.phf_shared]
++extra_kv = { allow_unsafe = false }
++
+ [crate.png.extra_kv]
+ allow_unsafe = false
+ # Web tests (aka WPT tests, also formerly known as Layout Tests) require fast
+@@ -802,6 +862,9 @@ extra_kv = { allow_unsafe = true }
+ [crate.potential_utf.extra_kv]
+ allow_unsafe = true
+ 
++[crate.precomputed-hash]
++extra_kv = { allow_unsafe = false }
++
+ [crate.primal-check]
+ extra_kv = { allow_unsafe = false }
+ 
+@@ -827,6 +890,9 @@ cpp_api_from_rust = true
+ [crate.quote.extra_kv]
+ allow_unsafe = false
+ 
++[crate.rand]
++extra_kv = { allow_unsafe = true }
++
+ [crate.rand_core]
+ extra_kv = { allow_unsafe = false }
+ 
+@@ -842,7 +908,8 @@ extra_kv = { allow_unsafe = true }
+ extra_kv = { allow_unsafe = false }
+ 
+ [crate.regex]
+-group = 'test'
++# Xenon (P3-01a): used by adblock-rust in the browser process.
++group = 'safe'
+ allow_first_party_usage = false
+ extra_kv = { allow_unsafe = true }
+ 
+@@ -865,6 +932,12 @@ allow_unsafe = false
+ extra_kv = { allow_unsafe = true }
+ shipped = false
+ 
++[crate.rustc-hash]
++extra_kv = { allow_unsafe = false }
++
++[crate.rustc_version]
++extra_kv = { allow_unsafe = false }
++
+ [crate.rustfft]
+ extra_kv = { allow_unsafe = true }
+ 
+@@ -884,6 +957,18 @@ extra_kv = { allow_unsafe = true }
+ [crate.scopeguard]
+ extra_kv = { allow_unsafe = true }
+ 
++[crate.seahash]
++license_files = ['../../../seahash/v4/LICENSE']
++extra_kv = { allow_unsafe = true }
++
++[crate.selectors]
++build_script_outputs = [ "ascii_case_insensitive_html_attributes.rs" ]
++license_files = ['../../../selectors/v0_32/LICENSE']
++extra_kv = { allow_unsafe = true }
++
++[crate.semver]
++extra_kv = { allow_unsafe = true }
++
+ [crate.serde]
+ build_script_outputs = [ "private.rs" ]
+ extra_kv = { allow_unsafe = false }
+@@ -911,6 +996,9 @@ extra_kv = { allow_unsafe = false }
+ [crate.serial_test_derive]
+ extra_kv = { allow_unsafe = false }
+ 
++[crate.servo_arc]
++extra_kv = { allow_unsafe = true }
++
+ [crate.sfv]
+ extra_kv = { allow_unsafe = false }
+ 
+@@ -930,7 +1018,8 @@ allow_unsafe = true
+ allow_unstable_features = ["stdarch_arm_neon_intrinsics"]
+ 
+ [crate.siphasher]
+-group = 'test'
++# Xenon (P3-01a): used by adblock-rust in the browser process.
++group = 'safe'
+ allow_first_party_usage = false
+ extra_input_roots = ["../README.md"]
+ extra_kv = { allow_unsafe = true }
+@@ -1036,11 +1125,21 @@ allow_unsafe = false
+ [crate.termcolor.extra_kv]
+ allow_unsafe = false
+ 
+-[crate.thiserror]
+-build_script_outputs = [ "private.rs" ]
++[crate.thiserror-impl]
+ extra_kv = { allow_unsafe = false }
+ 
+-[crate.thiserror-impl]
++# Purpose: Xenon's additions to chromium_crates_io/gnrt_config.toml for the adblock-rust crates (P3-01a).
++# gnrt-gen.yml appends this file after renaming Chromium's [crate.thiserror] to [crate."thiserror@v2"];
++# the result lands in shields/rust-crates.patch. Entries follow Brave's gnrt_config.toml where it had one.
++
++# Why: thiserror 1 (adblock, adblock-cxx) now sits beside Chromium's thiserror 2, and a crate takes
++# either one unversioned section or versioned ones. v1's build.rs only probes for nightly features.
++[crate."thiserror@v1"]
++remove_build_rs = true
++extra_kv = { allow_unsafe = false }
++
++[crate."thiserror@v2"]
++build_script_outputs = [ "private.rs" ]
+ extra_kv = { allow_unsafe = false }
+ 
+ [crate.timezone_provider]
+--- /dev/null
++++ b/third_party/rust/cssparser/v0_35/BUILD.gn
+@@ -0,0 +1,86 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "cssparser"
++  epoch = "0.35"
++  crate_type = "rlib"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/cssparser-v0_35/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/cssparser-v0_35/src/color.rs",
++    "//third_party/rust/chromium_crates_io/vendor/cssparser-v0_35/src/cow_rc_str.rs",
++    "//third_party/rust/chromium_crates_io/vendor/cssparser-v0_35/src/from_bytes.rs",
++    "//third_party/rust/chromium_crates_io/vendor/cssparser-v0_35/src/lib.rs",
++    "//third_party/rust/chromium_crates_io/vendor/cssparser-v0_35/src/macros.rs",
++    "//third_party/rust/chromium_crates_io/vendor/cssparser-v0_35/src/nth.rs",
++    "//third_party/rust/chromium_crates_io/vendor/cssparser-v0_35/src/parser.rs",
++    "//third_party/rust/chromium_crates_io/vendor/cssparser-v0_35/src/rules_and_declarations.rs",
++    "//third_party/rust/chromium_crates_io/vendor/cssparser-v0_35/src/serializer.rs",
++    "//third_party/rust/chromium_crates_io/vendor/cssparser-v0_35/src/size_of_tests.rs",
++    "//third_party/rust/chromium_crates_io/vendor/cssparser-v0_35/src/tests.rs",
++    "//third_party/rust/chromium_crates_io/vendor/cssparser-v0_35/src/tokenizer.rs",
++    "//third_party/rust/chromium_crates_io/vendor/cssparser-v0_35/src/unicode_range.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2018"
++  cargo_pkg_authors = "Simon Sapin <simon.sapin@exyr.org>"
++  cargo_pkg_name = "cssparser"
++  cargo_pkg_description = "Rust implementation of CSS Syntax Level 3"
++  cargo_pkg_repository = "https://github.com/servo/rust-cssparser"
++  cargo_pkg_version = "0.35.0"
++
++  allow_unsafe = true
++
++  deps = [
++    "//third_party/rust/cssparser_macros/v0_6:lib",
++    "//third_party/rust/dtoa_short/v0_3:lib",
++    "//third_party/rust/itoa/v1:lib",
++    "//third_party/rust/phf/v0_11:lib",
++    "//third_party/rust/smallvec/v1:lib",
++  ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/cssparser/v0_35/README.chromium
+@@ -0,0 +1,11 @@
++Name: cssparser
++URL: https://crates.io/crates/cssparser
++Version: 0.35.0
++Revision: 3dd4f63639925438d9932dafc0d81395847f9be4
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: MPL-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/cssparser-v0_35/LICENSE
++Shipped: yes
++Security Critical: yes
++
++Description: Rust implementation of CSS Syntax Level 3
+--- /dev/null
++++ b/third_party/rust/cssparser_macros/v0_6/BUILD.gn
+@@ -0,0 +1,70 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "cssparser_macros"
++  epoch = "0.6"
++  crate_type = "proc-macro"
++  crate_root = "//third_party/rust/chromium_crates_io/vendor/cssparser-macros-v0_6/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/cssparser-macros-v0_6/lib.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2018"
++  cargo_pkg_authors = "Simon Sapin <simon.sapin@exyr.org>"
++  cargo_pkg_name = "cssparser-macros"
++  cargo_pkg_description = "Procedural macros for cssparser"
++  cargo_pkg_repository = "https://github.com/servo/rust-cssparser"
++  cargo_pkg_version = "0.6.1"
++
++  allow_unsafe = false
++
++  deps = [
++    "//third_party/rust/quote/v1:lib",
++    "//third_party/rust/syn/v2:lib",
++  ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/cssparser_macros/v0_6/README.chromium
+@@ -0,0 +1,11 @@
++Name: cssparser-macros
++URL: https://crates.io/crates/cssparser-macros
++Version: 0.6.1
++Revision: 0ebd17bcd13808f087b083f34d2f816e380b5155
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: MPL-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/cssparser-macros-v0_6/LICENSE
++Shipped: yes
++Security Critical: yes
++
++Description: Procedural macros for cssparser
+--- /dev/null
++++ b/third_party/rust/derive_more/v2/BUILD.gn
+@@ -0,0 +1,83 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "derive_more"
++  epoch = "2"
++  crate_type = "rlib"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/derive_more-v2/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-v2/src/add.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-v2/src/as.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-v2/src/as_dyn_error.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-v2/src/cmp.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-v2/src/convert.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-v2/src/fmt.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-v2/src/lib.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-v2/src/ops.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-v2/src/str.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-v2/src/try_unwrap.rs",
++  ]
++  inputs = [ "//third_party/rust/chromium_crates_io/vendor/derive_more-v2/src/../README.md" ]
++
++  build_native_rust_unit_tests = false
++  edition = "2021"
++  cargo_pkg_authors = "Jelte Fennema <github-tech@jeltef.nl>"
++  cargo_pkg_name = "derive_more"
++  cargo_pkg_description = "Adds #[derive(x)] macros for more traits"
++  cargo_pkg_repository = "https://github.com/JelteF/derive_more"
++  cargo_pkg_version = "2.1.1"
++
++  allow_unsafe = false
++
++  deps = [ "//third_party/rust/derive_more_impl/v2:lib" ]
++  features = [
++    "add",
++    "add_assign",
++    "default",
++    "std",
++  ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/derive_more/v2/README.chromium
+@@ -0,0 +1,11 @@
++Name: derive_more
++URL: https://crates.io/crates/derive_more
++Version: 2.1.1
++Revision: f7bb41ac054c060caaf5ff3212e74e42794cb4b4
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: MIT
++License File: //third_party/rust/chromium_crates_io/vendor/derive_more-v2/LICENSE
++Shipped: yes
++Security Critical: yes
++
++Description: Adds #[derive(x)] macros for more traits
+--- /dev/null
++++ b/third_party/rust/derive_more_impl/v2/BUILD.gn
+@@ -0,0 +1,138 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "derive_more_impl"
++  epoch = "2"
++  crate_type = "proc-macro"
++  crate_root = "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/as/mod.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/as/mut.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/as/ref.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/cmp/eq.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/cmp/mod.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/cmp/partial_eq.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/constructor.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/deref.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/deref_mut.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/error.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/fmt/debug.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/fmt/display.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/fmt/mod.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/fmt/parsing.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/from.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/from_str.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/index.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/index_mut.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/into.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/into_iterator.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/is_variant.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/lib.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/not_like.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/ops/add.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/ops/add_assign.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/ops/mod.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/ops/mul.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/ops/mul_assign.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/parsing.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/sum_like.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/try_from.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/try_into.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/try_unwrap.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/unwrap.rs",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/utils.rs",
++  ]
++  inputs = [
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../README.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/add.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/add_assign.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/as_mut.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/as_ref.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/constructor.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/debug.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/deref.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/deref_mut.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/display.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/eq.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/error.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/from.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/from_str.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/index.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/index_mut.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/into.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/into_iterator.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/is_variant.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/mul.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/mul_assign.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/not.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/sum.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/try_from.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/try_into.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/try_unwrap.md",
++    "//third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/src/../doc/unwrap.md",
++  ]
++
++  build_native_rust_unit_tests = false
++  edition = "2021"
++  cargo_pkg_authors = "Jelte Fennema <github-tech@jeltef.nl>"
++  cargo_pkg_name = "derive_more-impl"
++  cargo_pkg_description = "Internal implementation of `derive_more` crate"
++  cargo_pkg_repository = "https://github.com/JelteF/derive_more"
++  cargo_pkg_version = "2.1.1"
++
++  allow_unsafe = false
++
++  deps = [
++    "//third_party/rust/proc_macro2/v1:lib",
++    "//third_party/rust/quote/v1:lib",
++    "//third_party/rust/syn/v2:lib",
++  ]
++  features = [
++    "add",
++    "add_assign",
++    "default",
++  ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/derive_more_impl/v2/README.chromium
+@@ -0,0 +1,11 @@
++Name: derive_more-impl
++URL: https://crates.io/crates/derive_more-impl
++Version: 2.1.1
++Revision: f7bb41ac054c060caaf5ff3212e74e42794cb4b4
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: MIT
++License File: //third_party/rust/chromium_crates_io/vendor/derive_more-impl-v2/LICENSE
++Shipped: yes
++Security Critical: yes
++
++Description: Internal implementation of `derive_more` crate
+--- /dev/null
++++ b/third_party/rust/dtoa/v1/BUILD.gn
+@@ -0,0 +1,67 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "dtoa"
++  epoch = "1"
++  crate_type = "rlib"
++  crate_root = "//third_party/rust/chromium_crates_io/vendor/dtoa-v1/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/dtoa-v1/src/diyfp.rs",
++    "//third_party/rust/chromium_crates_io/vendor/dtoa-v1/src/dtoa.rs",
++    "//third_party/rust/chromium_crates_io/vendor/dtoa-v1/src/lib.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2021"
++  cargo_pkg_authors = "David Tolnay <dtolnay@gmail.com>"
++  cargo_pkg_name = "dtoa"
++  cargo_pkg_description = "Fast floating point primitive to string conversion"
++  cargo_pkg_repository = "https://github.com/dtolnay/dtoa"
++  cargo_pkg_version = "1.0.11"
++
++  allow_unsafe = true
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/dtoa/v1/README.chromium
+@@ -0,0 +1,11 @@
++Name: dtoa
++URL: https://crates.io/crates/dtoa
++Version: 1.0.11
++Revision: 4c30faa2d91f167d7c343d13ebc9d30730456d56
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: Apache-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/dtoa-v1/LICENSE-APACHE
++Shipped: yes
++Security Critical: yes
++
++Description: Fast floating point primitive to string conversion
+--- /dev/null
++++ b/third_party/rust/dtoa_short/v0_3/BUILD.gn
+@@ -0,0 +1,69 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "dtoa_short"
++  epoch = "0.3"
++  crate_type = "rlib"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/dtoa-short-v0_3/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/dtoa-short-v0_3/src/lib.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2015"
++  cargo_pkg_authors = "Xidorn Quan <me@upsuper.org>"
++  cargo_pkg_name = "dtoa-short"
++  cargo_pkg_description =
++      "Serialize float number and truncate to certain precision"
++  cargo_pkg_repository = "https://github.com/upsuper/dtoa-short"
++  cargo_pkg_version = "0.3.5"
++
++  allow_unsafe = true
++
++  deps = [ "//third_party/rust/dtoa/v1:lib" ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/dtoa_short/v0_3/README.chromium
+@@ -0,0 +1,11 @@
++Name: dtoa-short
++URL: https://crates.io/crates/dtoa-short
++Version: 0.3.5
++Revision: 2d905cdb8b2e08163dc0d015f529877fe657b4ef
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: MPL-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/dtoa-short-v0_3/LICENSE
++Shipped: yes
++Security Critical: yes
++
++Description: Serialize float number and truncate to certain precision
+--- /dev/null
++++ b/third_party/rust/flatbuffers/v25/BUILD.gn
+@@ -0,0 +1,86 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "flatbuffers"
++  epoch = "25"
++  crate_type = "rlib"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/flatbuffers-v25/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/flatbuffers-v25/src/array.rs",
++    "//third_party/rust/chromium_crates_io/vendor/flatbuffers-v25/src/builder.rs",
++    "//third_party/rust/chromium_crates_io/vendor/flatbuffers-v25/src/endian_scalar.rs",
++    "//third_party/rust/chromium_crates_io/vendor/flatbuffers-v25/src/follow.rs",
++    "//third_party/rust/chromium_crates_io/vendor/flatbuffers-v25/src/get_root.rs",
++    "//third_party/rust/chromium_crates_io/vendor/flatbuffers-v25/src/lib.rs",
++    "//third_party/rust/chromium_crates_io/vendor/flatbuffers-v25/src/primitives.rs",
++    "//third_party/rust/chromium_crates_io/vendor/flatbuffers-v25/src/push.rs",
++    "//third_party/rust/chromium_crates_io/vendor/flatbuffers-v25/src/table.rs",
++    "//third_party/rust/chromium_crates_io/vendor/flatbuffers-v25/src/vector.rs",
++    "//third_party/rust/chromium_crates_io/vendor/flatbuffers-v25/src/verifier.rs",
++    "//third_party/rust/chromium_crates_io/vendor/flatbuffers-v25/src/vtable.rs",
++    "//third_party/rust/chromium_crates_io/vendor/flatbuffers-v25/src/vtable_writer.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2018"
++  cargo_pkg_authors =
++      "Robert Winslow <hello@rwinslow.com>, FlatBuffers Maintainers"
++  cargo_pkg_name = "flatbuffers"
++  cargo_pkg_description = "Official FlatBuffers Rust runtime library."
++  cargo_pkg_repository = "https://github.com/google/flatbuffers"
++  cargo_pkg_version = "25.12.19"
++
++  allow_unsafe = true
++
++  deps = [ "//third_party/rust/bitflags/v2:lib" ]
++  build_deps = [ "//third_party/rust/rustc_version/v0_4:buildrs_support" ]
++  features = [
++    "default",
++    "std",
++  ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/flatbuffers/v25/LICENSE
+@@ -0,0 +1,201 @@
++                                 Apache License
++                           Version 2.0, January 2004
++                        http://www.apache.org/licenses/
++
++   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
++
++   1. Definitions.
++
++      "License" shall mean the terms and conditions for use, reproduction,
++      and distribution as defined by Sections 1 through 9 of this document.
++
++      "Licensor" shall mean the copyright owner or entity authorized by
++      the copyright owner that is granting the License.
++
++      "Legal Entity" shall mean the union of the acting entity and all
++      other entities that control, are controlled by, or are under common
++      control with that entity. For the purposes of this definition,
++      "control" means (i) the power, direct or indirect, to cause the
++      direction or management of such entity, whether by contract or
++      otherwise, or (ii) ownership of fifty percent (50%) or more of the
++      outstanding shares, or (iii) beneficial ownership of such entity.
++
++      "You" (or "Your") shall mean an individual or Legal Entity
++      exercising permissions granted by this License.
++
++      "Source" form shall mean the preferred form for making modifications,
++      including but not limited to software source code, documentation
++      source, and configuration files.
++
++      "Object" form shall mean any form resulting from mechanical
++      transformation or translation of a Source form, including but
++      not limited to compiled object code, generated documentation,
++      and conversions to other media types.
++
++      "Work" shall mean the work of authorship, whether in Source or
++      Object form, made available under the License, as indicated by a
++      copyright notice that is included in or attached to the work
++      (an example is provided in the Appendix below).
++
++      "Derivative Works" shall mean any work, whether in Source or Object
++      form, that is based on (or derived from) the Work and for which the
++      editorial revisions, annotations, elaborations, or other modifications
++      represent, as a whole, an original work of authorship. For the purposes
++      of this License, Derivative Works shall not include works that remain
++      separable from, or merely link (or bind by name) to the interfaces of,
++      the Work and Derivative Works thereof.
++
++      "Contribution" shall mean any work of authorship, including
++      the original version of the Work and any modifications or additions
++      to that Work or Derivative Works thereof, that is intentionally
++      submitted to Licensor for inclusion in the Work by the copyright owner
++      or by an individual or Legal Entity authorized to submit on behalf of
++      the copyright owner. For the purposes of this definition, "submitted"
++      means any form of electronic, verbal, or written communication sent
++      to the Licensor or its representatives, including but not limited to
++      communication on electronic mailing lists, source code control systems,
++      and issue tracking systems that are managed by, or on behalf of, the
++      Licensor for the purpose of discussing and improving the Work, but
++      excluding communication that is conspicuously marked or otherwise
++      designated in writing by the copyright owner as "Not a Contribution."
++
++      "Contributor" shall mean Licensor and any individual or Legal Entity
++      on behalf of whom a Contribution has been received by Licensor and
++      subsequently incorporated within the Work.
++
++   2. Grant of Copyright License. Subject to the terms and conditions of
++      this License, each Contributor hereby grants to You a perpetual,
++      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
++      copyright license to reproduce, prepare Derivative Works of,
++      publicly display, publicly perform, sublicense, and distribute the
++      Work and such Derivative Works in Source or Object form.
++
++   3. Grant of Patent License. Subject to the terms and conditions of
++      this License, each Contributor hereby grants to You a perpetual,
++      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
++      (except as stated in this section) patent license to make, have made,
++      use, offer to sell, sell, import, and otherwise transfer the Work,
++      where such license applies only to those patent claims licensable
++      by such Contributor that are necessarily infringed by their
++      Contribution(s) alone or by combination of their Contribution(s)
++      with the Work to which such Contribution(s) was submitted. If You
++      institute patent litigation against any entity (including a
++      cross-claim or counterclaim in a lawsuit) alleging that the Work
++      or a Contribution incorporated within the Work constitutes direct
++      or contributory patent infringement, then any patent licenses
++      granted to You under this License for that Work shall terminate
++      as of the date such litigation is filed.
++
++   4. Redistribution. You may reproduce and distribute copies of the
++      Work or Derivative Works thereof in any medium, with or without
++      modifications, and in Source or Object form, provided that You
++      meet the following conditions:
++
++      (a) You must give any other recipients of the Work or
++          Derivative Works a copy of this License; and
++
++      (b) You must cause any modified files to carry prominent notices
++          stating that You changed the files; and
++
++      (c) You must retain, in the Source form of any Derivative Works
++          that You distribute, all copyright, patent, trademark, and
++          attribution notices from the Source form of the Work,
++          excluding those notices that do not pertain to any part of
++          the Derivative Works; and
++
++      (d) If the Work includes a "NOTICE" text file as part of its
++          distribution, then any Derivative Works that You distribute must
++          include a readable copy of the attribution notices contained
++          within such NOTICE file, excluding those notices that do not
++          pertain to any part of the Derivative Works, in at least one
++          of the following places: within a NOTICE text file distributed
++          as part of the Derivative Works; within the Source form or
++          documentation, if provided along with the Derivative Works; or,
++          within a display generated by the Derivative Works, if and
++          wherever such third-party notices normally appear. The contents
++          of the NOTICE file are for informational purposes only and
++          do not modify the License. You may add Your own attribution
++          notices within Derivative Works that You distribute, alongside
++          or as an addendum to the NOTICE text from the Work, provided
++          that such additional attribution notices cannot be construed
++          as modifying the License.
++
++      You may add Your own copyright statement to Your modifications and
++      may provide additional or different license terms and conditions
++      for use, reproduction, or distribution of Your modifications, or
++      for any such Derivative Works as a whole, provided Your use,
++      reproduction, and distribution of the Work otherwise complies with
++      the conditions stated in this License.
++
++   5. Submission of Contributions. Unless You explicitly state otherwise,
++      any Contribution intentionally submitted for inclusion in the Work
++      by You to the Licensor shall be under the terms and conditions of
++      this License, without any additional terms or conditions.
++      Notwithstanding the above, nothing herein shall supersede or modify
++      the terms of any separate license agreement you may have executed
++      with Licensor regarding such Contributions.
++
++   6. Trademarks. This License does not grant permission to use the trade
++      names, trademarks, service marks, or product names of the Licensor,
++      except as required for reasonable and customary use in describing the
++      origin of the Work and reproducing the content of the NOTICE file.
++
++   7. Disclaimer of Warranty. Unless required by applicable law or
++      agreed to in writing, Licensor provides the Work (and each
++      Contributor provides its Contributions) on an "AS IS" BASIS,
++      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
++      implied, including, without limitation, any warranties or conditions
++      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
++      PARTICULAR PURPOSE. You are solely responsible for determining the
++      appropriateness of using or redistributing the Work and assume any
++      risks associated with Your exercise of permissions under this License.
++
++   8. Limitation of Liability. In no event and under no legal theory,
++      whether in tort (including negligence), contract, or otherwise,
++      unless required by applicable law (such as deliberate and grossly
++      negligent acts) or agreed to in writing, shall any Contributor be
++      liable to You for damages, including any direct, indirect, special,
++      incidental, or consequential damages of any character arising as a
++      result of this License or out of the use or inability to use the
++      Work (including but not limited to damages for loss of goodwill,
++      work stoppage, computer failure or malfunction, or any and all
++      other commercial damages or losses), even if such Contributor
++      has been advised of the possibility of such damages.
++
++   9. Accepting Warranty or Additional Liability. While redistributing
++      the Work or Derivative Works thereof, You may choose to offer,
++      and charge a fee for, acceptance of support, warranty, indemnity,
++      or other liability obligations and/or rights consistent with this
++      License. However, in accepting such obligations, You may act only
++      on Your own behalf and on Your sole responsibility, not on behalf
++      of any other Contributor, and only if You agree to indemnify,
++      defend, and hold each Contributor harmless for any liability
++      incurred by, or claims asserted against, such Contributor by reason
++      of your accepting any such warranty or additional liability.
++
++   END OF TERMS AND CONDITIONS
++
++   APPENDIX: How to apply the Apache License to your work.
++
++      To apply the Apache License to your work, attach the following
++      boilerplate notice, with the fields enclosed by brackets "{}"
++      replaced with your own identifying information. (Don't include
++      the brackets!)  The text should be enclosed in the appropriate
++      comment syntax for the file format. We also recommend that a
++      file or class name and description of purpose be included on the
++      same "printed page" as the copyright notice for easier
++      identification within third-party archives.
++
++   Copyright 2016-2017 EasyList Thailand
++
++   Licensed under the Apache License, Version 2.0 (the "License");
++   you may not use this file except in compliance with the License.
++   You may obtain a copy of the License at
++
++       http://www.apache.org/licenses/LICENSE-2.0
++
++   Unless required by applicable law or agreed to in writing, software
++   distributed under the License is distributed on an "AS IS" BASIS,
++   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++   See the License for the specific language governing permissions and
++   limitations under the License.
+--- /dev/null
++++ b/third_party/rust/flatbuffers/v25/README.chromium
+@@ -0,0 +1,11 @@
++Name: flatbuffers
++URL: https://crates.io/crates/flatbuffers
++Version: 25.12.19
++Revision: 7e163021e59cca4f8e1e35a7c828b5c6b7915953
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: Apache-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/flatbuffers-v25/../../../flatbuffers/v25/LICENSE
++Shipped: yes
++Security Critical: yes
++
++Description: Official FlatBuffers Rust runtime library.
+--- /dev/null
++++ b/third_party/rust/idna/v1/BUILD.gn
+@@ -0,0 +1,81 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "idna"
++  epoch = "1"
++  crate_type = "rlib"
++  crate_root = "//third_party/rust/chromium_crates_io/vendor/idna-v1/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/idna-v1/src/deprecated.rs",
++    "//third_party/rust/chromium_crates_io/vendor/idna-v1/src/lib.rs",
++    "//third_party/rust/chromium_crates_io/vendor/idna-v1/src/punycode.rs",
++    "//third_party/rust/chromium_crates_io/vendor/idna-v1/src/uts46.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2018"
++  cargo_pkg_authors = "The rust-url developers"
++  cargo_pkg_name = "idna"
++  cargo_pkg_description =
++      "IDNA (Internationalizing Domain Names in Applications) and Punycode."
++  cargo_pkg_repository = "https://github.com/servo/rust-url/"
++  cargo_pkg_version = "1.1.0"
++
++  allow_unsafe = true
++
++  deps = [
++    "//third_party/rust/idna_adapter/v1:lib",
++    "//third_party/rust/smallvec/v1:lib",
++    "//third_party/rust/utf8_iter/v1:lib",
++  ]
++  features = [
++    "alloc",
++    "compiled_data",
++    "default",
++    "std",
++  ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/idna/v1/README.chromium
+@@ -0,0 +1,11 @@
++Name: idna
++URL: https://crates.io/crates/idna
++Version: 1.1.0
++Revision: 91377f48bf35011d042aa5abef9e7f2a0a625aaa
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: Apache-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/idna-v1/LICENSE-APACHE
++Shipped: yes
++Security Critical: yes
++
++Description: IDNA (Internationalizing Domain Names in Applications) and Punycode.
+--- /dev/null
++++ b/third_party/rust/idna_adapter/v1/BUILD.gn
+@@ -0,0 +1,72 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "idna_adapter"
++  epoch = "1"
++  crate_type = "rlib"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/idna_adapter-v1/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/idna_adapter-v1/src/lib.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2024"
++  cargo_pkg_authors = "The rust-url developers"
++  cargo_pkg_name = "idna_adapter"
++  cargo_pkg_description = "Back end adapter for idna"
++  cargo_pkg_repository = "https://github.com/hsivonen/idna_adapter"
++  cargo_pkg_version = "1.2.2"
++
++  allow_unsafe = false
++
++  deps = [
++    "//third_party/rust/icu_normalizer/v2:lib",
++    "//third_party/rust/icu_properties/v2:lib",
++  ]
++  features = [ "compiled_data" ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/idna_adapter/v1/README.chromium
+@@ -0,0 +1,11 @@
++Name: idna_adapter
++URL: https://crates.io/crates/idna_adapter
++Version: 1.2.2
++Revision: 1d9782f32c9e29218542b4a9411a82b35ec5c8cb
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: Apache-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/idna_adapter-v1/LICENSE-APACHE
++Shipped: yes
++Security Critical: yes
++
++Description: Back end adapter for idna
+--- /dev/null
++++ b/third_party/rust/new_debug_unreachable/v1/BUILD.gn
+@@ -0,0 +1,63 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "new_debug_unreachable"
++  epoch = "1"
++  crate_type = "rlib"
++  crate_root = "//third_party/rust/chromium_crates_io/vendor/new_debug_unreachable-v1/src/lib.rs"
++  sources = [ "//third_party/rust/chromium_crates_io/vendor/new_debug_unreachable-v1/src/lib.rs" ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2021"
++  cargo_pkg_authors = "Matt Brubeck <mbrubeck@limpet.net>, Jonathan Reem <jonathan.reem@gmail.com>"
++  cargo_pkg_name = "new_debug_unreachable"
++  cargo_pkg_description = "panic in debug, intrinsics::unreachable() in release (fork of debug_unreachable)"
++  cargo_pkg_repository = "https://github.com/mbrubeck/rust-debug-unreachable"
++  cargo_pkg_version = "1.0.6"
++
++  allow_unsafe = false
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/new_debug_unreachable/v1/README.chromium
+@@ -0,0 +1,11 @@
++Name: new_debug_unreachable
++URL: https://crates.io/crates/new_debug_unreachable
++Version: 1.0.6
++Revision: 4b3fa6e0b6d728ed2018690e087a440dd29e7d06
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: MIT
++License File: //third_party/rust/chromium_crates_io/vendor/new_debug_unreachable-v1/LICENSE-MIT
++Shipped: yes
++Security Critical: yes
++
++Description: panic in debug, intrinsics::unreachable() in release (fork of debug_unreachable)
+--- /dev/null
++++ b/third_party/rust/percent_encoding/v2/BUILD.gn
+@@ -0,0 +1,72 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "percent_encoding"
++  epoch = "2"
++  crate_type = "rlib"
++  crate_root = "//third_party/rust/chromium_crates_io/vendor/percent-encoding-v2/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/percent-encoding-v2/src/ascii_set.rs",
++    "//third_party/rust/chromium_crates_io/vendor/percent-encoding-v2/src/lib.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2018"
++  cargo_pkg_authors = "The rust-url developers"
++  cargo_pkg_name = "percent-encoding"
++  cargo_pkg_description = "Percent encoding and decoding"
++  cargo_pkg_repository = "https://github.com/servo/rust-url/"
++  cargo_pkg_version = "2.3.2"
++
++  allow_unsafe = true
++
++  features = [
++    "alloc",
++    "default",
++    "std",
++  ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/percent_encoding/v2/README.chromium
+@@ -0,0 +1,11 @@
++Name: percent-encoding
++URL: https://crates.io/crates/percent-encoding
++Version: 2.3.2
++Revision: 91377f48bf35011d042aa5abef9e7f2a0a625aaa
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: Apache-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/percent-encoding-v2/LICENSE-APACHE
++Shipped: yes
++Security Critical: yes
++
++Description: Percent encoding and decoding
+--- /dev/null
++++ b/third_party/rust/phf/v0_11/BUILD.gn
+@@ -0,0 +1,82 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "phf"
++  epoch = "0.11"
++  crate_type = "rlib"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/phf-v0_11/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/phf-v0_11/src/lib.rs",
++    "//third_party/rust/chromium_crates_io/vendor/phf-v0_11/src/map.rs",
++    "//third_party/rust/chromium_crates_io/vendor/phf-v0_11/src/ordered_map.rs",
++    "//third_party/rust/chromium_crates_io/vendor/phf-v0_11/src/ordered_set.rs",
++    "//third_party/rust/chromium_crates_io/vendor/phf-v0_11/src/set.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2021"
++  cargo_pkg_authors = "Steven Fackler <sfackler@gmail.com>"
++  cargo_pkg_name = "phf"
++  cargo_pkg_description =
++      "Runtime support for perfect hash function data structures"
++  cargo_pkg_repository = "https://github.com/rust-phf/rust-phf"
++  cargo_pkg_version = "0.11.3"
++
++  allow_unsafe = false
++
++  deps = [
++    "//third_party/rust/phf_macros/v0_11:lib",
++    "//third_party/rust/phf_shared/v0_11:lib",
++  ]
++  features = [
++    "default",
++    "macros",
++    "phf_macros",
++    "std",
++  ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/phf/v0_11/README.chromium
+@@ -0,0 +1,11 @@
++Name: phf
++URL: https://crates.io/crates/phf
++Version: 0.11.3
++Revision: 9b679189639fec8d449cd2f1759fad5dc0ef38db
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: MIT
++License File: //third_party/rust/chromium_crates_io/vendor/phf-v0_11/LICENSE
++Shipped: yes
++Security Critical: yes
++
++Description: Runtime support for perfect hash function data structures
+--- /dev/null
++++ b/third_party/rust/phf_codegen/v0_11/BUILD.gn
+@@ -0,0 +1,70 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("buildrs_support") {
++  crate_name = "phf_codegen"
++  epoch = "0.11"
++  crate_type = "rlib"
++  crate_root = "//third_party/rust/chromium_crates_io/vendor/phf_codegen-v0_11/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/phf_codegen-v0_11/src/lib.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2021"
++  cargo_pkg_authors = "Steven Fackler <sfackler@gmail.com>"
++  cargo_pkg_name = "phf_codegen"
++  cargo_pkg_description = "Codegen library for PHF types"
++  cargo_pkg_repository = "https://github.com/rust-phf/rust-phf"
++  cargo_pkg_version = "0.11.3"
++
++  allow_unsafe = false
++
++  deps = [
++    "//third_party/rust/phf_generator/v0_11:lib",
++    "//third_party/rust/phf_shared/v0_11:lib",
++  ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/phf_codegen/v0_11/README.chromium
+@@ -0,0 +1,11 @@
++Name: phf_codegen
++URL: https://crates.io/crates/phf_codegen
++Version: 0.11.3
++Revision: 9b679189639fec8d449cd2f1759fad5dc0ef38db
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: MIT
++License File: //third_party/rust/chromium_crates_io/vendor/phf_codegen-v0_11/LICENSE
++Shipped: yes
++Security Critical: yes
++
++Description: Codegen library for PHF types
+--- /dev/null
++++ b/third_party/rust/phf_generator/v0_11/BUILD.gn
+@@ -0,0 +1,71 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "phf_generator"
++  epoch = "0.11"
++  crate_type = "rlib"
++  crate_root = "//third_party/rust/chromium_crates_io/vendor/phf_generator-v0_11/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/phf_generator-v0_11/src/bin/gen_hash_test.rs",
++    "//third_party/rust/chromium_crates_io/vendor/phf_generator-v0_11/src/lib.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2021"
++  cargo_pkg_authors = "Steven Fackler <sfackler@gmail.com>"
++  cargo_pkg_name = "phf_generator"
++  cargo_pkg_description = "PHF generation logic"
++  cargo_pkg_repository = "https://github.com/rust-phf/rust-phf"
++  cargo_pkg_version = "0.11.3"
++
++  allow_unsafe = false
++
++  deps = [
++    "//third_party/rust/phf_shared/v0_11:lib",
++    "//third_party/rust/rand/v0_8:lib",
++  ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/phf_generator/v0_11/README.chromium
+@@ -0,0 +1,11 @@
++Name: phf_generator
++URL: https://crates.io/crates/phf_generator
++Version: 0.11.3
++Revision: 9b679189639fec8d449cd2f1759fad5dc0ef38db
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: MIT
++License File: //third_party/rust/chromium_crates_io/vendor/phf_generator-v0_11/LICENSE
++Shipped: yes
++Security Critical: yes
++
++Description: PHF generation logic
+--- /dev/null
++++ b/third_party/rust/phf_macros/v0_11/BUILD.gn
+@@ -0,0 +1,74 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "phf_macros"
++  epoch = "0.11"
++  crate_type = "proc-macro"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/phf_macros-v0_11/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/phf_macros-v0_11/src/lib.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2021"
++  cargo_pkg_authors = "Steven Fackler <sfackler@gmail.com>"
++  cargo_pkg_name = "phf_macros"
++  cargo_pkg_description = "Macros to generate types in the phf crate"
++  cargo_pkg_repository = "https://github.com/rust-phf/rust-phf"
++  cargo_pkg_version = "0.11.3"
++
++  allow_unsafe = false
++
++  deps = [
++    "//third_party/rust/phf_generator/v0_11:lib",
++    "//third_party/rust/phf_shared/v0_11:lib",
++    "//third_party/rust/proc_macro2/v1:lib",
++    "//third_party/rust/quote/v1:lib",
++    "//third_party/rust/syn/v2:lib",
++  ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/phf_macros/v0_11/README.chromium
+@@ -0,0 +1,11 @@
++Name: phf_macros
++URL: https://crates.io/crates/phf_macros
++Version: 0.11.3
++Revision: 9b679189639fec8d449cd2f1759fad5dc0ef38db
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: MIT
++License File: //third_party/rust/chromium_crates_io/vendor/phf_macros-v0_11/LICENSE
++Shipped: yes
++Security Critical: yes
++
++Description: Macros to generate types in the phf crate
+--- /dev/null
++++ b/third_party/rust/phf_shared/v0_11/BUILD.gn
+@@ -0,0 +1,72 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "phf_shared"
++  epoch = "0.11"
++  crate_type = "rlib"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/phf_shared-v0_11/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/phf_shared-v0_11/src/lib.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2021"
++  cargo_pkg_authors = "Steven Fackler <sfackler@gmail.com>"
++  cargo_pkg_name = "phf_shared"
++  cargo_pkg_description = "Support code shared by PHF libraries"
++  cargo_pkg_repository = "https://github.com/rust-phf/rust-phf"
++  cargo_pkg_version = "0.11.3"
++
++  allow_unsafe = false
++
++  deps = [ "//third_party/rust/siphasher/v1:lib" ]
++  features = [
++    "default",
++    "std",
++  ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/phf_shared/v0_11/README.chromium
+@@ -0,0 +1,11 @@
++Name: phf_shared
++URL: https://crates.io/crates/phf_shared
++Version: 0.11.3
++Revision: 9b679189639fec8d449cd2f1759fad5dc0ef38db
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: MIT
++License File: //third_party/rust/chromium_crates_io/vendor/phf_shared-v0_11/LICENSE
++Shipped: yes
++Security Critical: yes
++
++Description: Support code shared by PHF libraries
+--- /dev/null
++++ b/third_party/rust/precomputed_hash/v0_1/BUILD.gn
+@@ -0,0 +1,64 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "precomputed_hash"
++  epoch = "0.1"
++  crate_type = "rlib"
++  crate_root = "//third_party/rust/chromium_crates_io/vendor/precomputed-hash-v0_1/src/lib.rs"
++  sources = [ "//third_party/rust/chromium_crates_io/vendor/precomputed-hash-v0_1/src/lib.rs" ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2015"
++  cargo_pkg_authors = "Emilio Cobos Álvarez <emilio@crisal.io>"
++  cargo_pkg_name = "precomputed-hash"
++  cargo_pkg_description =
++      "A library intending to be a base dependency to expose a precomputed hash"
++  cargo_pkg_repository = "https://github.com/emilio/precomputed-hash"
++  cargo_pkg_version = "0.1.1"
++
++  allow_unsafe = false
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/precomputed_hash/v0_1/README.chromium
+@@ -0,0 +1,10 @@
++Name: precomputed-hash
++URL: https://crates.io/crates/precomputed-hash
++Version: 0.1.1
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: MIT
++License File: //third_party/rust/chromium_crates_io/vendor/precomputed-hash-v0_1/LICENSE
++Shipped: yes
++Security Critical: yes
++
++Description: A library intending to be a base dependency to expose a precomputed hash
+--- /dev/null
++++ b/third_party/rust/rand/v0_8/BUILD.gn
+@@ -0,0 +1,95 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "rand"
++  epoch = "0.8"
++  crate_type = "rlib"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/distributions/bernoulli.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/distributions/distribution.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/distributions/float.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/distributions/integer.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/distributions/mod.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/distributions/other.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/distributions/slice.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/distributions/uniform.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/distributions/utils.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/distributions/weighted.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/distributions/weighted_index.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/lib.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/prelude.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/rng.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/rngs/adapter/mod.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/rngs/adapter/read.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/rngs/adapter/reseeding.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/rngs/mock.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/rngs/mod.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/rngs/small.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/rngs/std.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/rngs/thread.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/rngs/xoshiro128plusplus.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/rngs/xoshiro256plusplus.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/seq/index.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand-v0_8/src/seq/mod.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2018"
++  cargo_pkg_authors = "The Rand Project Developers, The Rust Project Developers"
++  cargo_pkg_name = "rand"
++  cargo_pkg_description =
++      "Random number generators and other randomness functionality."
++  cargo_pkg_repository = "https://github.com/rust-random/rand"
++  cargo_pkg_version = "0.8.8"
++
++  allow_unsafe = true
++
++  deps = [ "//third_party/rust/rand_core/v0_6:lib" ]
++  features = [ "small_rng" ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/rand/v0_8/README.chromium
+@@ -0,0 +1,12 @@
++Name: rand
++URL: https://crates.io/crates/rand
++Version: 0.8.8
++Revision: 572d3b0c176085c485b8fa7818a04b769097bd72
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: Apache-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/rand-v0_8/LICENSE-APACHE
++Shipped: yes
++Security Critical: yes
++
++Description: Random number generators and other randomness functionality.
++
+--- /dev/null
++++ b/third_party/rust/rand_core/v0_6/BUILD.gn
+@@ -0,0 +1,72 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "rand_core"
++  epoch = "0.6"
++  crate_type = "rlib"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/rand_core-v0_6/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/rand_core-v0_6/src/block.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand_core-v0_6/src/error.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand_core-v0_6/src/impls.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand_core-v0_6/src/le.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand_core-v0_6/src/lib.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rand_core-v0_6/src/os.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2018"
++  cargo_pkg_authors = "The Rand Project Developers, The Rust Project Developers"
++  cargo_pkg_name = "rand_core"
++  cargo_pkg_description =
++      "Core random number generator traits and tools for implementation."
++  cargo_pkg_repository = "https://github.com/rust-random/rand"
++  cargo_pkg_version = "0.6.4"
++
++  allow_unsafe = false
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/rand_core/v0_6/README.chromium
+@@ -0,0 +1,12 @@
++Name: rand_core
++URL: https://crates.io/crates/rand_core
++Version: 0.6.4
++Revision: 89a1336b934c68ddce548127c6f8afd910b35a18
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: Apache-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/rand_core-v0_6/LICENSE-APACHE
++Shipped: yes
++Security Critical: yes
++
++Description: Core random number generator traits and tools for implementation.
++
+--- a/third_party/rust/regex/v1/BUILD.gn
++++ b/third_party/rust/regex/v1/BUILD.gn
+@@ -71,7 +71,6 @@ cargo_crate("lib") {
+   # //third_party/rust/chromium_crates_io/Cargo.toml to use
+   # it from first-party code.
+   visibility = [ "//third_party/rust/*" ]
+-  testonly = true
+ 
+   #####################################################################
+   # Tweaking which GN `config`s apply to this target.
+--- /dev/null
++++ b/third_party/rust/rustc_hash/v2/BUILD.gn
+@@ -0,0 +1,74 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "rustc_hash"
++  epoch = "2"
++  crate_type = "rlib"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/rustc-hash-v2/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/rustc-hash-v2/src/lib.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rustc-hash-v2/src/random_state.rs",
++    "//third_party/rust/chromium_crates_io/vendor/rustc-hash-v2/src/seeded_state.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2021"
++  cargo_pkg_authors = "The Rust Project Developers"
++  cargo_pkg_name = "rustc-hash"
++  cargo_pkg_description =
++      "A speedy, non-cryptographic hashing algorithm used by rustc"
++  cargo_pkg_repository = "https://github.com/rust-lang/rustc-hash"
++  cargo_pkg_version = "2.1.5"
++
++  allow_unsafe = false
++
++  features = [
++    "default",
++    "std",
++  ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/rustc_hash/v2/README.chromium
+@@ -0,0 +1,11 @@
++Name: rustc-hash
++URL: https://crates.io/crates/rustc-hash
++Version: 2.1.5
++Revision: 10a4c073f35fa1d18d7b9d7b4389ecd92d4a9225
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: Apache-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/rustc-hash-v2/LICENSE-APACHE
++Shipped: yes
++Security Critical: yes
++
++Description: A speedy, non-cryptographic hashing algorithm used by rustc
+--- /dev/null
++++ b/third_party/rust/rustc_version/v0_4/BUILD.gn
+@@ -0,0 +1,65 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("buildrs_support") {
++  crate_name = "rustc_version"
++  epoch = "0.4"
++  crate_type = "rlib"
++  crate_root = "//third_party/rust/chromium_crates_io/vendor/rustc_version-v0_4/src/lib.rs"
++  sources = [ "//third_party/rust/chromium_crates_io/vendor/rustc_version-v0_4/src/lib.rs" ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2018"
++  cargo_pkg_name = "rustc_version"
++  cargo_pkg_description =
++      "A library for querying the version of a installed rustc compiler"
++  cargo_pkg_repository = "https://github.com/djc/rustc-version-rs"
++  cargo_pkg_version = "0.4.1"
++
++  allow_unsafe = false
++
++  deps = [ "//third_party/rust/semver/v1:lib" ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/rustc_version/v0_4/README.chromium
+@@ -0,0 +1,11 @@
++Name: rustc_version
++URL: https://crates.io/crates/rustc_version
++Version: 0.4.1
++Revision: eeca449cca83e24150e46739e797aa82e9142809
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: Apache-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/rustc_version-v0_4/LICENSE-APACHE
++Shipped: yes
++Security Critical: yes
++
++Description: A library for querying the version of a installed rustc compiler
+--- /dev/null
++++ b/third_party/rust/seahash/v4/BUILD.gn
+@@ -0,0 +1,74 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "seahash"
++  epoch = "4"
++  crate_type = "rlib"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/seahash-v4/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/seahash-v4/src/buffer.rs",
++    "//third_party/rust/chromium_crates_io/vendor/seahash-v4/src/helper.rs",
++    "//third_party/rust/chromium_crates_io/vendor/seahash-v4/src/impl_std.rs",
++    "//third_party/rust/chromium_crates_io/vendor/seahash-v4/src/lib.rs",
++    "//third_party/rust/chromium_crates_io/vendor/seahash-v4/src/reference.rs",
++    "//third_party/rust/chromium_crates_io/vendor/seahash-v4/src/stream.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2015"
++  cargo_pkg_authors =
++      "ticki <ticki@users.noreply.github.com>, Tom Almeida <tom@tommoa.me>"
++  cargo_pkg_name = "seahash"
++  cargo_pkg_description = "A blazingly fast, portable hash function with proven statistical guarantees."
++  cargo_pkg_repository = "https://gitlab.redox-os.org/redox-os/seahash"
++  cargo_pkg_version = "4.1.0"
++
++  allow_unsafe = true
++
++  features = [ "default" ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/seahash/v4/LICENSE
+@@ -0,0 +1,19 @@
++MIT License
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.
+--- /dev/null
++++ b/third_party/rust/seahash/v4/README.chromium
+@@ -0,0 +1,11 @@
++Name: seahash
++URL: https://crates.io/crates/seahash
++Version: 4.1.0
++Revision: 94b632aeac099031c373599313d5b5f0acbbaec0
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: MIT
++License File: //third_party/rust/chromium_crates_io/vendor/seahash-v4/../../../seahash/v4/LICENSE
++Shipped: yes
++Security Critical: yes
++
++Description: A blazingly fast, portable hash function with proven statistical guarantees.
+--- /dev/null
++++ b/third_party/rust/selectors/v0_32/BUILD.gn
+@@ -0,0 +1,104 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "selectors"
++  epoch = "0.32"
++  crate_type = "rlib"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/attr.rs",
++    "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/bloom.rs",
++    "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/build.rs",
++    "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/builder.rs",
++    "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/context.rs",
++    "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/kleene_value.rs",
++    "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/lib.rs",
++    "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/matching.rs",
++    "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/nth_index_cache.rs",
++    "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/parser.rs",
++    "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/relative_selector/cache.rs",
++    "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/relative_selector/filter.rs",
++    "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/relative_selector/mod.rs",
++    "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/sink.rs",
++    "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/tree.rs",
++    "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/visitor.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2021"
++  cargo_pkg_authors = "The Servo Project Developers"
++  cargo_pkg_name = "selectors"
++  cargo_pkg_description = "CSS Selectors matching for Rust"
++  cargo_pkg_repository = "https://github.com/servo/stylo"
++  cargo_pkg_version = "0.32.0"
++
++  allow_unsafe = true
++
++  deps = [
++    "//third_party/rust/bitflags/v2:lib",
++    "//third_party/rust/cssparser/v0_35:lib",
++    "//third_party/rust/derive_more/v2:lib",
++    "//third_party/rust/log/v0_4:lib",
++    "//third_party/rust/new_debug_unreachable/v1:lib",
++    "//third_party/rust/phf/v0_11:lib",
++    "//third_party/rust/precomputed_hash/v0_1:lib",
++    "//third_party/rust/rustc_hash/v2:lib",
++    "//third_party/rust/servo_arc/v0_4:lib",
++    "//third_party/rust/smallvec/v1:lib",
++  ]
++  aliased_deps = {
++    debug_unreachable = "//third_party/rust/new_debug_unreachable/v1:lib"
++  }
++  build_deps = [ "//third_party/rust/phf_codegen/v0_11:buildrs_support" ]
++  build_root =
++      "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/build.rs"
++  build_sources = [
++    "//third_party/rust/chromium_crates_io/vendor/selectors-v0_32/build.rs",
++  ]
++  build_script_outputs = [ "ascii_case_insensitive_html_attributes.rs" ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/selectors/v0_32/LICENSE
+@@ -0,0 +1,373 @@
++Mozilla Public License Version 2.0
++==================================
++
++1. Definitions
++--------------
++
++1.1. "Contributor"
++    means each individual or legal entity that creates, contributes to
++    the creation of, or owns Covered Software.
++
++1.2. "Contributor Version"
++    means the combination of the Contributions of others (if any) used
++    by a Contributor and that particular Contributor's Contribution.
++
++1.3. "Contribution"
++    means Covered Software of a particular Contributor.
++
++1.4. "Covered Software"
++    means Source Code Form to which the initial Contributor has attached
++    the notice in Exhibit A, the Executable Form of such Source Code
++    Form, and Modifications of such Source Code Form, in each case
++    including portions thereof.
++
++1.5. "Incompatible With Secondary Licenses"
++    means
++
++    (a) that the initial Contributor has attached the notice described
++        in Exhibit B to the Covered Software; or
++
++    (b) that the Covered Software was made available under the terms of
++        version 1.1 or earlier of the License, but not also under the
++        terms of a Secondary License.
++
++1.6. "Executable Form"
++    means any form of the work other than Source Code Form.
++
++1.7. "Larger Work"
++    means a work that combines Covered Software with other material, in
++    a separate file or files, that is not Covered Software.
++
++1.8. "License"
++    means this document.
++
++1.9. "Licensable"
++    means having the right to grant, to the maximum extent possible,
++    whether at the time of the initial grant or subsequently, any and
++    all of the rights conveyed by this License.
++
++1.10. "Modifications"
++    means any of the following:
++
++    (a) any file in Source Code Form that results from an addition to,
++        deletion from, or modification of the contents of Covered
++        Software; or
++
++    (b) any new file in Source Code Form that contains any Covered
++        Software.
++
++1.11. "Patent Claims" of a Contributor
++    means any patent claim(s), including without limitation, method,
++    process, and apparatus claims, in any patent Licensable by such
++    Contributor that would be infringed, but for the grant of the
++    License, by the making, using, selling, offering for sale, having
++    made, import, or transfer of either its Contributions or its
++    Contributor Version.
++
++1.12. "Secondary License"
++    means either the GNU General Public License, Version 2.0, the GNU
++    Lesser General Public License, Version 2.1, the GNU Affero General
++    Public License, Version 3.0, or any later versions of those
++    licenses.
++
++1.13. "Source Code Form"
++    means the form of the work preferred for making modifications.
++
++1.14. "You" (or "Your")
++    means an individual or a legal entity exercising rights under this
++    License. For legal entities, "You" includes any entity that
++    controls, is controlled by, or is under common control with You. For
++    purposes of this definition, "control" means (a) the power, direct
++    or indirect, to cause the direction or management of such entity,
++    whether by contract or otherwise, or (b) ownership of more than
++    fifty percent (50%) of the outstanding shares or beneficial
++    ownership of such entity.
++
++2. License Grants and Conditions
++--------------------------------
++
++2.1. Grants
++
++Each Contributor hereby grants You a world-wide, royalty-free,
++non-exclusive license:
++
++(a) under intellectual property rights (other than patent or trademark)
++    Licensable by such Contributor to use, reproduce, make available,
++    modify, display, perform, distribute, and otherwise exploit its
++    Contributions, either on an unmodified basis, with Modifications, or
++    as part of a Larger Work; and
++
++(b) under Patent Claims of such Contributor to make, use, sell, offer
++    for sale, have made, import, and otherwise transfer either its
++    Contributions or its Contributor Version.
++
++2.2. Effective Date
++
++The licenses granted in Section 2.1 with respect to any Contribution
++become effective for each Contribution on the date the Contributor first
++distributes such Contribution.
++
++2.3. Limitations on Grant Scope
++
++The licenses granted in this Section 2 are the only rights granted under
++this License. No additional rights or licenses will be implied from the
++distribution or licensing of Covered Software under this License.
++Notwithstanding Section 2.1(b) above, no patent license is granted by a
++Contributor:
++
++(a) for any code that a Contributor has removed from Covered Software;
++    or
++
++(b) for infringements caused by: (i) Your and any other third party's
++    modifications of Covered Software, or (ii) the combination of its
++    Contributions with other software (except as part of its Contributor
++    Version); or
++
++(c) under Patent Claims infringed by Covered Software in the absence of
++    its Contributions.
++
++This License does not grant any rights in the trademarks, service marks,
++or logos of any Contributor (except as may be necessary to comply with
++the notice requirements in Section 3.4).
++
++2.4. Subsequent Licenses
++
++No Contributor makes additional grants as a result of Your choice to
++distribute the Covered Software under a subsequent version of this
++License (see Section 10.2) or under the terms of a Secondary License (if
++permitted under the terms of Section 3.3).
++
++2.5. Representation
++
++Each Contributor represents that the Contributor believes its
++Contributions are its original creation(s) or it has sufficient rights
++to grant the rights to its Contributions conveyed by this License.
++
++2.6. Fair Use
++
++This License is not intended to limit any rights You have under
++applicable copyright doctrines of fair use, fair dealing, or other
++equivalents.
++
++2.7. Conditions
++
++Sections 3.1, 3.2, 3.3, and 3.4 are conditions of the licenses granted
++in Section 2.1.
++
++3. Responsibilities
++-------------------
++
++3.1. Distribution of Source Form
++
++All distribution of Covered Software in Source Code Form, including any
++Modifications that You create or to which You contribute, must be under
++the terms of this License. You must inform recipients that the Source
++Code Form of the Covered Software is governed by the terms of this
++License, and how they can obtain a copy of this License. You may not
++attempt to alter or restrict the recipients' rights in the Source Code
++Form.
++
++3.2. Distribution of Executable Form
++
++If You distribute Covered Software in Executable Form then:
++
++(a) such Covered Software must also be made available in Source Code
++    Form, as described in Section 3.1, and You must inform recipients of
++    the Executable Form how they can obtain a copy of such Source Code
++    Form by reasonable means in a timely manner, at a charge no more
++    than the cost of distribution to the recipient; and
++
++(b) You may distribute such Executable Form under the terms of this
++    License, or sublicense it under different terms, provided that the
++    license for the Executable Form does not attempt to limit or alter
++    the recipients' rights in the Source Code Form under this License.
++
++3.3. Distribution of a Larger Work
++
++You may create and distribute a Larger Work under terms of Your choice,
++provided that You also comply with the requirements of this License for
++the Covered Software. If the Larger Work is a combination of Covered
++Software with a work governed by one or more Secondary Licenses, and the
++Covered Software is not Incompatible With Secondary Licenses, this
++License permits You to additionally distribute such Covered Software
++under the terms of such Secondary License(s), so that the recipient of
++the Larger Work may, at their option, further distribute the Covered
++Software under the terms of either this License or such Secondary
++License(s).
++
++3.4. Notices
++
++You may not remove or alter the substance of any license notices
++(including copyright notices, patent notices, disclaimers of warranty,
++or limitations of liability) contained within the Source Code Form of
++the Covered Software, except that You may alter any license notices to
++the extent required to remedy known factual inaccuracies.
++
++3.5. Application of Additional Terms
++
++You may choose to offer, and to charge a fee for, warranty, support,
++indemnity or liability obligations to one or more recipients of Covered
++Software. However, You may do so only on Your own behalf, and not on
++behalf of any Contributor. You must make it absolutely clear that any
++such warranty, support, indemnity, or liability obligation is offered by
++You alone, and You hereby agree to indemnify every Contributor for any
++liability incurred by such Contributor as a result of warranty, support,
++indemnity or liability terms You offer. You may include additional
++disclaimers of warranty and limitations of liability specific to any
++jurisdiction.
++
++4. Inability to Comply Due to Statute or Regulation
++---------------------------------------------------
++
++If it is impossible for You to comply with any of the terms of this
++License with respect to some or all of the Covered Software due to
++statute, judicial order, or regulation then You must: (a) comply with
++the terms of this License to the maximum extent possible; and (b)
++describe the limitations and the code they affect. Such description must
++be placed in a text file included with all distributions of the Covered
++Software under this License. Except to the extent prohibited by statute
++or regulation, such description must be sufficiently detailed for a
++recipient of ordinary skill to be able to understand it.
++
++5. Termination
++--------------
++
++5.1. The rights granted under this License will terminate automatically
++if You fail to comply with any of its terms. However, if You become
++compliant, then the rights granted under this License from a particular
++Contributor are reinstated (a) provisionally, unless and until such
++Contributor explicitly and finally terminates Your grants, and (b) on an
++ongoing basis, if such Contributor fails to notify You of the
++non-compliance by some reasonable means prior to 60 days after You have
++come back into compliance. Moreover, Your grants from a particular
++Contributor are reinstated on an ongoing basis if such Contributor
++notifies You of the non-compliance by some reasonable means, this is the
++first time You have received notice of non-compliance with this License
++from such Contributor, and You become compliant prior to 30 days after
++Your receipt of the notice.
++
++5.2. If You initiate litigation against any entity by asserting a patent
++infringement claim (excluding declaratory judgment actions,
++counter-claims, and cross-claims) alleging that a Contributor Version
++directly or indirectly infringes any patent, then the rights granted to
++You by any and all Contributors for the Covered Software under Section
++2.1 of this License shall terminate.
++
++5.3. In the event of termination under Sections 5.1 or 5.2 above, all
++end user license agreements (excluding distributors and resellers) which
++have been validly granted by You or Your distributors under this License
++prior to termination shall survive termination.
++
++************************************************************************
++*                                                                      *
++*  6. Disclaimer of Warranty                                           *
++*  -------------------------                                           *
++*                                                                      *
++*  Covered Software is provided under this License on an "as is"       *
++*  basis, without warranty of any kind, either expressed, implied, or  *
++*  statutory, including, without limitation, warranties that the       *
++*  Covered Software is free of defects, merchantable, fit for a        *
++*  particular purpose or non-infringing. The entire risk as to the     *
++*  quality and performance of the Covered Software is with You.        *
++*  Should any Covered Software prove defective in any respect, You     *
++*  (not any Contributor) assume the cost of any necessary servicing,   *
++*  repair, or correction. This disclaimer of warranty constitutes an   *
++*  essential part of this License. No use of any Covered Software is   *
++*  authorized under this License except under this disclaimer.         *
++*                                                                      *
++************************************************************************
++
++************************************************************************
++*                                                                      *
++*  7. Limitation of Liability                                          *
++*  --------------------------                                          *
++*                                                                      *
++*  Under no circumstances and under no legal theory, whether tort      *
++*  (including negligence), contract, or otherwise, shall any           *
++*  Contributor, or anyone who distributes Covered Software as          *
++*  permitted above, be liable to You for any direct, indirect,         *
++*  special, incidental, or consequential damages of any character      *
++*  including, without limitation, damages for lost profits, loss of    *
++*  goodwill, work stoppage, computer failure or malfunction, or any    *
++*  and all other commercial damages or losses, even if such party      *
++*  shall have been informed of the possibility of such damages. This   *
++*  limitation of liability shall not apply to liability for death or   *
++*  personal injury resulting from such party's negligence to the       *
++*  extent applicable law prohibits such limitation. Some               *
++*  jurisdictions do not allow the exclusion or limitation of           *
++*  incidental or consequential damages, so this exclusion and          *
++*  limitation may not apply to You.                                    *
++*                                                                      *
++************************************************************************
++
++8. Litigation
++-------------
++
++Any litigation relating to this License may be brought only in the
++courts of a jurisdiction where the defendant maintains its principal
++place of business and such litigation shall be governed by laws of that
++jurisdiction, without reference to its conflict-of-law provisions.
++Nothing in this Section shall prevent a party's ability to bring
++cross-claims or counter-claims.
++
++9. Miscellaneous
++----------------
++
++This License represents the complete agreement concerning the subject
++matter hereof. If any provision of this License is held to be
++unenforceable, such provision shall be reformed only to the extent
++necessary to make it enforceable. Any law or regulation which provides
++that the language of a contract shall be construed against the drafter
++shall not be used to construe this License against a Contributor.
++
++10. Versions of the License
++---------------------------
++
++10.1. New Versions
++
++Mozilla Foundation is the license steward. Except as provided in Section
++10.3, no one other than the license steward has the right to modify or
++publish new versions of this License. Each version will be given a
++distinguishing version number.
++
++10.2. Effect of New Versions
++
++You may distribute the Covered Software under the terms of the version
++of the License under which You originally received the Covered Software,
++or under the terms of any subsequent version published by the license
++steward.
++
++10.3. Modified Versions
++
++If you create software not governed by this License, and you want to
++create a new license for such software, you may create and use a
++modified version of this License if you rename the license and remove
++any references to the name of the license steward (except to note that
++such modified license differs from this License).
++
++10.4. Distributing Source Code Form that is Incompatible With Secondary
++Licenses
++
++If You choose to distribute Source Code Form that is Incompatible With
++Secondary Licenses under the terms of this version of the License, the
++notice described in Exhibit B of this License must be attached.
++
++Exhibit A - Source Code Form License Notice
++-------------------------------------------
++
++  This Source Code Form is subject to the terms of the Mozilla Public
++  License, v. 2.0. If a copy of the MPL was not distributed with this
++  file, You can obtain one at https://mozilla.org/MPL/2.0/.
++
++If it is not possible or desirable to put the notice in a particular
++file, then You may include the notice in a location (such as a LICENSE
++file in a relevant directory) where a recipient would be likely to look
++for such a notice.
++
++You may add additional accurate notices of copyright ownership.
++
++Exhibit B - "Incompatible With Secondary Licenses" Notice
++---------------------------------------------------------
++
++  This Source Code Form is "Incompatible With Secondary Licenses", as
++  defined by the Mozilla Public License, v. 2.0.
+--- /dev/null
++++ b/third_party/rust/selectors/v0_32/README.chromium
+@@ -0,0 +1,11 @@
++Name: selectors
++URL: https://crates.io/crates/selectors
++Version: 0.32.0
++Revision: 4ba7bdb4040a909bf3d6e326b229602c93014618
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: MPL-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/selectors-v0_32/../../../selectors/v0_32/LICENSE
++Shipped: yes
++Security Critical: yes
++
++Description: CSS Selectors matching for Rust
+--- /dev/null
++++ b/third_party/rust/semver/v1/BUILD.gn
+@@ -0,0 +1,79 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "semver"
++  epoch = "1"
++  crate_type = "rlib"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/semver-v1/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/semver-v1/src/display.rs",
++    "//third_party/rust/chromium_crates_io/vendor/semver-v1/src/error.rs",
++    "//third_party/rust/chromium_crates_io/vendor/semver-v1/src/eval.rs",
++    "//third_party/rust/chromium_crates_io/vendor/semver-v1/src/identifier.rs",
++    "//third_party/rust/chromium_crates_io/vendor/semver-v1/src/impls.rs",
++    "//third_party/rust/chromium_crates_io/vendor/semver-v1/src/lib.rs",
++    "//third_party/rust/chromium_crates_io/vendor/semver-v1/src/parse.rs",
++    "//third_party/rust/chromium_crates_io/vendor/semver-v1/src/serde.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2021"
++  cargo_pkg_authors = "David Tolnay <dtolnay@gmail.com>"
++  cargo_pkg_name = "semver"
++  cargo_pkg_description =
++      "Parser and evaluator for Cargo's flavor of Semantic Versioning"
++  cargo_pkg_repository = "https://github.com/dtolnay/semver"
++  cargo_pkg_version = "1.0.28"
++
++  allow_unsafe = true
++
++  features = [
++    "default",
++    "std",
++  ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/semver/v1/README.chromium
+@@ -0,0 +1,11 @@
++Name: semver
++URL: https://crates.io/crates/semver
++Version: 1.0.28
++Revision: 7625c7aa3f0e8ba21e099d1765bcebcb72aa8816
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: Apache-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/semver-v1/LICENSE-APACHE
++Shipped: yes
++Security Critical: yes
++
++Description: Parser and evaluator for Cargo's flavor of Semantic Versioning
+--- /dev/null
++++ b/third_party/rust/servo_arc/v0_4/BUILD.gn
+@@ -0,0 +1,71 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "servo_arc"
++  epoch = "0.4"
++  crate_type = "rlib"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/servo_arc-v0_4/lib.rs"
++  sources =
++      [ "//third_party/rust/chromium_crates_io/vendor/servo_arc-v0_4/lib.rs" ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2021"
++  cargo_pkg_authors = "The Servo Project Developers"
++  cargo_pkg_name = "servo_arc"
++  cargo_pkg_description = "A fork of std::sync::Arc with some extra functionality and without weak references"
++  cargo_pkg_repository = "https://github.com/servo/stylo"
++  cargo_pkg_version = "0.4.3"
++
++  allow_unsafe = true
++
++  deps = [ "//third_party/rust/stable_deref_trait/v1:lib" ]
++  features = [
++    "default",
++    "track_alloc_size",
++  ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/servo_arc/v0_4/README.chromium
+@@ -0,0 +1,11 @@
++Name: servo_arc
++URL: https://crates.io/crates/servo_arc
++Version: 0.4.3
++Revision: f319793c6989dba83994fbd10d560b21ad4a0c85
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: Apache-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/servo_arc-v0_4/LICENSE-APACHE
++Shipped: yes
++Security Critical: yes
++
++Description: A fork of std::sync::Arc with some extra functionality and without weak references
+--- a/third_party/rust/siphasher/v1/BUILD.gn
++++ b/third_party/rust/siphasher/v1/BUILD.gn
+@@ -34,11 +34,15 @@ cargo_crate("lib") {
+ 
+   allow_unsafe = true
+ 
++  features = [
++    "default",
++    "std",
++  ]
++
+   # Only for usage from third-party crates. Add the crate to
+   # //third_party/rust/chromium_crates_io/Cargo.toml to use
+   # it from first-party code.
+   visibility = [ "//third_party/rust/*" ]
+-  testonly = true
+ 
+   #####################################################################
+   # Tweaking which GN `config`s apply to this target.
+--- a/third_party/rust/stable_deref_trait/v1/BUILD.gn
++++ b/third_party/rust/stable_deref_trait/v1/BUILD.gn
+@@ -26,7 +26,11 @@ cargo_crate("lib") {
+ 
+   allow_unsafe = true
+ 
+-  features = [ "alloc" ]
++  features = [
++    "alloc",
++    "default",
++    "std",
++  ]
+ 
+   # Only for usage from third-party crates. Add the crate to
+   # //third_party/rust/chromium_crates_io/Cargo.toml to use
+--- /dev/null
++++ b/third_party/rust/thiserror/v1/BUILD.gn
+@@ -0,0 +1,66 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "thiserror"
++  epoch = "1"
++  crate_type = "rlib"
++  crate_root =
++      "//third_party/rust/chromium_crates_io/vendor/thiserror-v1/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/thiserror-v1/src/aserror.rs",
++    "//third_party/rust/chromium_crates_io/vendor/thiserror-v1/src/display.rs",
++    "//third_party/rust/chromium_crates_io/vendor/thiserror-v1/src/lib.rs",
++    "//third_party/rust/chromium_crates_io/vendor/thiserror-v1/src/provide.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2021"
++  cargo_pkg_authors = "David Tolnay <dtolnay@gmail.com>"
++  cargo_pkg_name = "thiserror"
++  cargo_pkg_description = "derive(Error)"
++  cargo_pkg_repository = "https://github.com/dtolnay/thiserror"
++  cargo_pkg_version = "1.0.69"
++
++  allow_unsafe = false
++
++  deps = [ "//third_party/rust/thiserror_impl/v1:lib" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/thiserror/v1/README.chromium
+@@ -0,0 +1,11 @@
++Name: thiserror
++URL: https://crates.io/crates/thiserror
++Version: 1.0.69
++Revision: 41938bd3a03a70d34ed8e53d99c89c770c7c9c41
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: Apache-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/thiserror-v1/LICENSE-APACHE
++Shipped: yes
++Security Critical: yes
++
++Description: derive(Error)
+--- /dev/null
++++ b/third_party/rust/thiserror_impl/v1/BUILD.gn
+@@ -0,0 +1,80 @@
++# Copyright 2023 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# @generated from third_party/rust/chromium_crates_io/BUILD.gn.hbs by
++# tools/crates/gnrt.
++# Do not edit!
++
++import("//build/rust/cargo_crate.gni")
++
++cargo_crate("lib") {
++  crate_name = "thiserror_impl"
++  epoch = "1"
++  crate_type = "proc-macro"
++  crate_root = "//third_party/rust/chromium_crates_io/vendor/thiserror-impl-v1/src/lib.rs"
++  sources = [
++    "//third_party/rust/chromium_crates_io/vendor/thiserror-impl-v1/src/ast.rs",
++    "//third_party/rust/chromium_crates_io/vendor/thiserror-impl-v1/src/attr.rs",
++    "//third_party/rust/chromium_crates_io/vendor/thiserror-impl-v1/src/expand.rs",
++    "//third_party/rust/chromium_crates_io/vendor/thiserror-impl-v1/src/fmt.rs",
++    "//third_party/rust/chromium_crates_io/vendor/thiserror-impl-v1/src/generics.rs",
++    "//third_party/rust/chromium_crates_io/vendor/thiserror-impl-v1/src/lib.rs",
++    "//third_party/rust/chromium_crates_io/vendor/thiserror-impl-v1/src/prop.rs",
++    "//third_party/rust/chromium_crates_io/vendor/thiserror-impl-v1/src/scan_expr.rs",
++    "//third_party/rust/chromium_crates_io/vendor/thiserror-impl-v1/src/span.rs",
++    "//third_party/rust/chromium_crates_io/vendor/thiserror-impl-v1/src/valid.rs",
++  ]
++  inputs = []
++
++  build_native_rust_unit_tests = false
++  edition = "2021"
++  cargo_pkg_authors = "David Tolnay <dtolnay@gmail.com>"
++  cargo_pkg_name = "thiserror-impl"
++  cargo_pkg_description = "Implementation detail of the `thiserror` crate"
++  cargo_pkg_repository = "https://github.com/dtolnay/thiserror"
++  cargo_pkg_version = "1.0.69"
++
++  allow_unsafe = false
++
++  deps = [
++    "//third_party/rust/proc_macro2/v1:lib",
++    "//third_party/rust/quote/v1:lib",
++    "//third_party/rust/syn/v2:lib",
++  ]
++
++  # Only for usage from third-party crates. Add the crate to
++  # //third_party/rust/chromium_crates_io/Cargo.toml to use
++  # it from first-party code.
++  visibility = [ "//third_party/rust/*" ]
++
++  #####################################################################
++  # Tweaking which GN `config`s apply to this target.
++
++  # Config changes that apply to all `//third_party/rust` crates.
++  _configs_to_remove = [
++    # We don't need code coverage data for any `chromium_crates_io` crates.
++    "//build/config/coverage:default_coverage",
++
++    # This is third-party code, so remove `chromium_code` config.  We are not
++    # at the same time adding `//build/config/compiler:no_chromium_code`,
++    # because 1) we don't want to pull how warnings are handled by that config
++    # and 2) that config doesn't have any non-warnings-related stuff.
++    "//build/config/compiler:chromium_code",
++  ]
++  _configs_to_add = []
++
++  # Changing (if needed) which configs apply to this specific crate (based on
++  # `extra_kv.configs_to_remove` and `extra_kv.configs_to_add` from
++  # `gnrt_config.toml`).
++  _configs_to_remove += []
++  _configs_to_add += []
++
++  # Applying config changes.
++  library_configs -= _configs_to_remove
++  library_configs += _configs_to_add
++  executable_configs -= _configs_to_remove
++  executable_configs += _configs_to_add
++  proc_macro_configs -= _configs_to_remove
++  proc_macro_configs += _configs_to_add
++}
+--- /dev/null
++++ b/third_party/rust/thiserror_impl/v1/README.chromium
+@@ -0,0 +1,11 @@
++Name: thiserror-impl
++URL: https://crates.io/crates/thiserror-impl
++Version: 1.0.69
++Revision: 41938bd3a03a70d34ed8e53d99c89c770c7c9c41
++Update Mechanism: Manual (https://crbug.com/449898466)
++License: Apache-2.0
++License File: //third_party/rust/chromium_crates_io/vendor/thiserror-impl-v1/LICENSE-APACHE
++Shipped: yes
++Security Critical: yes
++
++Description: Implementation detail of the `thiserror` crate

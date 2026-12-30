@@ -39,6 +39,11 @@ jobs:
       - name: Prepare Helium tree (compose series, copy Helium and EG patches)
         shell: pwsh
         run: |
+          # Why: gnrt must start from Chromium's own crate files, so the diff is the whole of
+          # shields/rust-crates.patch; the shields patches are left out of this run's series.
+          $series = './xenon/browser/eg/series'
+          $kept = @(Get-Content -LiteralPath $series | Where-Object { $_ -notmatch '^\s*shields/' })
+          [IO.File]::WriteAllText((Resolve-Path $series), (($kept -join "`n") + "`n"))
           & ./xenon/scripts/prepare-build-tree.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
