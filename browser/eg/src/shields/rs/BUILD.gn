@@ -1,0 +1,41 @@
+# Copyright (c) 2023 The Brave Authors. All rights reserved.
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this file,
+# You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Modified for Xenon (Electro Global, 2026): moved from
+# brave/components/brave_shields/core/common/adblock/ to chrome/browser/eg/shields/.
+
+import("//build/rust/rust_static_library.gni")
+
+# adblock-cxx: Brave's cxx binding for adblock-rust 0.14 (P3-02). C++ includes
+# "chrome/browser/eg/shields/rs/src/lib.rs.h".
+rust_static_library("rust_lib") {
+  crate_root = "src/lib.rs"
+  allow_unsafe = true
+  edition = "2021"
+  sources = [
+    "src/convert.rs",
+    "src/engine.rs",
+    "src/filter_set.rs",
+    "src/lib.rs",
+    "src/resource_storage.rs",
+    "src/result.rs",
+  ]
+
+  visibility = [
+    "//chrome/browser/eg/shields:*",
+    "//chrome/browser/eg/shields/resolver",
+  ]
+
+  cxx_bindings = [ "src/lib.rs" ]
+
+  # Why no "single_thread_optimizations" feature here: it only switched on
+  # adblock's "single-thread" feature, which chromium_crates_io/Cargo.toml sets
+  # (shields/rust-crates.patch). The "ios" feature is never used.
+  deps = [
+    "//third_party/rust/adblock/v0_14:lib",
+    "//third_party/rust/serde_json/v1:lib",
+    "//third_party/rust/thiserror/v1:lib",
+  ]
+}

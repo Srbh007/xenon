@@ -1,0 +1,10 @@
+# Xenon ad blocker (P3). Purpose: one target the browser depends on, so a main
+# build compiles adblock-rust, its cxx binding and the domain resolver.
+
+# Why a group with both: the Rust bridge calls resolve_domain_position() from
+# resolver/, and resolver/ includes the bridge's generated header, so the two
+# always go together. The EgAdBlockService (P3-03) will replace this group.
+group("adblock") {
+  public_deps = [ "//chrome/browser/eg/shields/rs:rust_lib" ]
+  deps = [ "//chrome/browser/eg/shields/resolver" ]
+}
