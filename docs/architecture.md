@@ -115,6 +115,9 @@ Helium features we keep and have confirmed in its series: MRU tab cycling (`heli
 | **FilterList** | `id`, `url` (https, eg-services only), `enabled`, `sha256`, `last_updated`, `size_kb` | Local State → `eg.filters.lists` | A wrong sha256 keeps the old list |
 | **SyncState** (local) | `account_id`, `device_id`, `wrapped_kek` (OSCrypt/DPAPI-encrypted), `refresh_token` (OSCrypt) | Local State → `eg.sync.state` | Never stored in plain text. Rollback/fork detection uses Helium's per-profile checkpoint pref (`helium.private_sync.checkpoint`) |
 | PasswordForm | Chromium's own | Login Data (Windows-encrypted) | Unchanged except defaults (§3) |
+| **ThemeSettings** | `mode` (system, light, dark), `density` (comfortable, compact), `radius` (normal, ...), `font_scale` (int %, 100), `accent` (hex) | Local State → `eg.theme.*` (mode, density, radius, font_scale); profile prefs → `eg.theme.accent`, `eg.toolbar.buttons` | Enum values stored as strings. Colours come from design/tokens.json through `eg::AddEgColorMixer` (`kColorEg*` ids); the runtime accent reaches the mixer in P2-16 |
+
+`eg_profile_id` lives in the profile attributes in Local State (`eg_profile_id`, set once in `ProfileAttributesEntry::Initialize` when missing or invalid). Copying a profile folder to another PC doesn't carry it: on a new PC the id comes back through sync (P4-12) or the .egbak restore (P4-15).
 
 ### 4.2 On the sync server (eg-sync, SQLite)
 | Table | Columns | Index and rules |
@@ -149,7 +152,7 @@ Helium features we keep and have confirmed in its series: MRU tab cycling (`heli
 | `chrome://eg-welcome` | `eg.mojom.WelcomePageHandler` | Import from Chrome |
 | `chrome://eg-account` | `eg.mojom.AccountPageHandler` | Log in / back up now |
 | `chrome://settings/eg` | `eg.mojom.SettingsEgHandler` | (links to the pages above + Appearance) |
-Each card lists its handler's methods. Each page makes one handler call on load (rule W2).
+Each card lists its handler's methods. Each page makes one handler call on load (rule W2). The interfaces live in `browser/eg/src/webui/eg_pages.mojom` (module `eg.mojom`, one Factory, Handler and Page interface per page; added in P2 W2); P2 W3 cards extend them.
 
 ### 5.2 eg-sync API (behind the nginx edge on 443, JSON, base path `/v1`)
 | Method + path | Auth | Request | Response | Errors |
