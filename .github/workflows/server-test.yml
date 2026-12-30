@@ -1,0 +1,33 @@
+# Purpose: test the eg-sync Go server on every change to it (P4 W1, decision P4W1-D2).
+# Why CI and not only the PC: -race needs cgo, which the Windows PC doesn't have set up.
+name: server-test
+on:
+  push:
+    paths: ['services/eg-sync/**', '.github/workflows/server-test.yml']
+  pull_request:
+    paths: ['services/eg-sync/**', '.github/workflows/server-test.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: services/eg-sync
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/eg-sync/go.mod
+          cache-dependency-path: services/eg-sync/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: tests with the race detector
+        run: go test -race -count=1 ./...

@@ -44,7 +44,7 @@ eg chrome/
 │        └─ filters/              default filter-list manifest
 ├─ windows/                       from helium-windows: build scripts, installer, signing.py, updater
 ├─ services/
-│  ├─ eg-sync/                    Go: cmd/server, internal/{auth,store,api}, migrations/ (no crypto package: the server never decrypts)
+│  ├─ eg-sync/                    Go: cmd/server, internal/{config,auth,store,api}, internal/store/migrations/ (no crypto package: the server never decrypts)
 │  ├─ eg-services/                self-hosted copy of helium-services (AGPL-3.0)
 │  └─ eg-config/                  OUR files for eg-services: compose.eg.yml (override), .env.example, EG-NOTES.md; Phase 4 adds nginx.conf.j2
 ├─ infra/
@@ -127,6 +127,7 @@ Helium features we keep and have confirmed in its series: MRU tab cycling (`heli
 | `vaults` | `uuid` TEXT PK (= `eg_profile_id`), `account_id` TEXT FK NOT NULL, `name` TEXT NOT NULL, `wrapped_vault_key` BLOB NOT NULL (vault key wrapped by the KEK on the PC), `created_at` INT NOT NULL | idx (account_id). One vault per profile |
 | `vault_objects` | `vault_uuid` TEXT FK NOT NULL, `id` TEXT NOT NULL (≤ 64 B), `revision` TEXT NOT NULL (≤ 4096 B, server-made, opaque), `data` BLOB NOT NULL (≤ 16 MB, already encrypted by Helium's vault cryptographer), `retention_epoch` INT NULL, `updated_at` INT NOT NULL | PK (vault_uuid, id). Every conditional write runs in **one SQLite transaction** (compare-and-set), so the head object can never fork |
 | `vault_collect` | `vault_uuid` TEXT PK, `min_epoch` INT NOT NULL | Objects whose `retention_epoch` < `min_epoch` are deleted by the maintenance job |
+| `schema_migrations` | `version` INT PK, `applied_at` INT NOT NULL | One row per embedded migration file (`services/eg-sync/internal/store/migrations/`) |
 
 **Objects, not blobs.** Helium's vault is an encrypted journal of immutable, content-addressed commits plus one head object that is replaced by a conditional write. It encrypts every object itself and catches rollback and fork against a local checkpoint. So the server stores opaque objects with revisions; it never chunks, merges or reads data.
 
@@ -153,11 +154,11 @@ Each card lists its handler's methods. Each page makes one handler call on load 
 ### 5.2 eg-sync API (behind the nginx edge on 443, JSON, base path `/v1`)
 | Method + path | Auth | Request | Response | Errors |
 |---|---|---|---|---|
-| `GET /health` | none | — | `{status, version}` | — |
-| `POST /v1/auth/register` | invite code tied to the email | `{email, invite, login_key, kdf_salt, kdf_params, wrapped_data_key}` | `{account_id}` | 400, 403 bad invite, 429 |
-| `POST /v1/auth/prelogin` | none | `{email}` | `{kdf_salt, kdf_params}`; for an unknown email, salt = HMAC(`EG_SYNC_PRELOGIN_SECRET`, email) with the same params, so repeat answers match | 429 |
+| `GET /health` | none | — | `{status, version}` | 503 `{status: "degraded"}` when the database is unreachable |
+| `POST /v1/auth/register` | invite code tied to the email | `{email, invite, login_key, kdf_salt, kdf_params, wrapped_data_key, recovery_login_key, recovery_wrapped_data_key}` | 200 `{account_id}` | 400, 403 bad invite (also for an email already registered, so the answer doesn't reveal accounts), 429 |
+| `POST /v1/auth/prelogin` | none | `{email}` | `{kdf_salt, kdf_params}`; for an unknown email, salt = HMAC(`EG_SYNC_PRELOGIN_SECRET`, email) cut to 16 bytes, with the default params, so repeat answers match | 400 malformed email, 429 |
 | `POST /v1/auth/login` | none | `{email, login_key, device_name, platform}` | `{access_token (15 min), refresh_token (30 days), device_id, wrapped_data_key}` | 401 (the same message and timing for an unknown email: a dummy Argon2 verify runs), 429 with `Retry-After` (backoff per IP + email, `login_attempts`) |
-| `POST /v1/auth/refresh` | refresh token | `{refresh_token}` | a new pair (rotation; reuse revokes the family) | 401, 429 |
+| `POST /v1/auth/refresh` | refresh token | `{refresh_token}` | `{access_token, refresh_token}` (rotation; reuse revokes the family) | 401, 429 |
 | `POST /v1/auth/rewrap` | access + current `login_key` | `{login_key, new_login_key, new_kdf_salt, new_kdf_params, new_wrapped_data_key}` | 204 (passphrase change); revokes every other device's token family, since a passphrase change often means a device was lost | 401, 429 |
 | `POST /v1/auth/recover` | `recovery_login_key` | `{email, recovery_login_key, new_login_key, new_kdf_salt, new_kdf_params, new_wrapped_data_key}` | 204; revokes all token families | 401 (dummy verify for unknown email), 429 (3 tries / hour per IP + email) |
 | `GET /v1/vaults` | access | — | `[{uuid, name, wrapped_vault_key, created_at}]` | 401 |
@@ -168,6 +169,8 @@ Each card lists its handler's methods. Each page makes one handler call on load 
 | `GET /v1/devices` | access | — | `[{id, name, platform, last_seen, current}]` | 401 |
 | `DELETE /v1/devices/{id}` | access | — | 204 (revokes its tokens) | 401, 404 |
 | `DELETE /v1/account` | access + `login_key` again | `{login_key}` | 204 (live data deleted within 24 h; encrypted backups expire within 30 days) | 401, 429 |
+
+**Encodings and limits (P4 W1, 30 Dec).** Byte fields in JSON (`login_key`, salts, wrapped keys) are standard base64. `kdf_salt` is 16 bytes. `kdf_params` is a JSON object of at most 1 KiB, stored compactly and returned unchanged; the browser always uses the default `{"alg":"argon2id","m":65536,"t":3,"p":1}`, so real accounts can't be told apart from unknown emails by their params. JSON bodies are capped at 64 KiB (413) and unknown fields are rejected. Every error is JSON. Refresh tokens are `<uuid>.<256-bit secret>`; only the SHA-256 is stored. After rewrap or recover, other devices' access tokens stay valid until they expire (at most 15 min); their refresh tokens are revoked at once.
 
 ### 5.3 eg-services (helium-services, run unchanged; its own nginx is the TLS edge)
 helium-services' nginx terminates TLS on 80/443 with acme.sh (Let's Encrypt) and routes to its containers. We change nothing inside `services/eg-services/`; our settings live in `services/eg-config/` (compose override, env, notes), so a re-sync never deletes them (W1-D3, 30 Dec 2026).
@@ -225,7 +228,8 @@ Phase 4: eg-sync gets its server block through our own copy of `nginx.conf.j2` i
 | `EG_SYNC_PORT` | eg-sync (internal, behind nginx) | 8081 |
 | `EG_SYNC_DB_PATH` | eg-sync | /data/eg-sync.db |
 | `EG_SYNC_JWT_SECRET` | eg-sync | (secret, 64 random bytes) |
-| `EG_SYNC_PRELOGIN_SECRET` | eg-sync | (secret, 32 random bytes) |
+| `EG_SYNC_PRELOGIN_SECRET` | eg-sync | (secret, 32 random bytes; must differ from the JWT secret) |
+| `EG_SYNC_TRUSTED_PROXY` | eg-sync | the nginx edge's address (for example 172.18.0.0/16). Only requests from it may set the client IP through `X-Forwarded-For`; empty means the socket address is used |
 | `EG_BACKUP_REMOTE` | server maintenance | an off-server backup target (rclone remote name), chosen with the VPS (Q8) |
 | `EG_BACKUP_REMOTE_SECRET` | server maintenance | (secret; write-only credentials for that target) |
 | `EG_FEED_BASE` | release workflow, updater | https://<gh-owner>.github.io/xenon |
