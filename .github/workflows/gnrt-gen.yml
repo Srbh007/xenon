@@ -135,6 +135,13 @@ jobs:
           $old = "[crate.thiserror]`n"
           if ([regex]::Matches($text, [regex]::Escape($old)).Count -ne 1) { throw 'expected exactly one [crate.thiserror] section' }
           $text = $text.Replace($old, "[crate.`"thiserror@v2`"]`n")
+          # Why: Chromium keeps regex and siphasher (via phf) in the 'test' group, and gnrt makes every
+          # crate that depends on a test crate testonly too; adblock runs in the browser process.
+          foreach ($name in 'regex', 'siphasher') {
+            $sec = "[crate.$name]`ngroup = 'test'`n"
+            if ([regex]::Matches($text, [regex]::Escape($sec)).Count -ne 1) { throw "expected exactly one $name section in the test group" }
+            $text = $text.Replace($sec, "[crate.$name]`n# Xenon (P3-01a): used by adblock-rust in the browser process.`ngroup = 'safe'`n")
+          }
           $add = [IO.File]::ReadAllText((Resolve-Path ./xenon/browser/eg/rust/gnrt_config.eg.toml))
           [IO.File]::WriteAllText($cfg, $text.TrimEnd("`n") + "`n`n" + $add.Replace("`r`n", "`n"))
           Copy-Item -Path ./xenon/browser/eg/rust/licenses/* -Destination $root -Recurse -Force
