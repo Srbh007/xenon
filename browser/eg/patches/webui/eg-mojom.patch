@@ -1,0 +1,188 @@
+--- a/chrome/browser/ui/webui/BUILD.gn
++++ b/chrome/browser/ui/webui/BUILD.gn
+@@ -51,6 +51,7 @@
+     "//chrome/browser/actor/ui:actor_overlay",
+     "//chrome/browser/browser_actuator/internals",
+     "//chrome/browser/contextual_tasks:ui",
++    "//chrome/browser/eg/webui:mojo_bindings",
+     "//chrome/browser/glic",
+     "//chrome/browser/ui/webui/about",
+     "//chrome/browser/ui/webui/accessibility",
+--- /dev/null
++++ b/chrome/browser/eg/webui/BUILD.gn
+@@ -0,0 +1,12 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++import("//mojo/public/tools/bindings/mojom.gni")
++
++# Mojo bindings (C++ and WebUI TypeScript) for the Phase 2 EG pages.
++mojom("mojo_bindings") {
++  sources = [ "eg_pages.mojom" ]
++  public_deps = [ "//mojo/public/mojom/base" ]
++  webui_module_path = "/"
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/eg_pages.mojom
+@@ -0,0 +1,160 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Mojo interfaces for the Phase 2 EG pages (docs/architecture.md section 5.1):
++// chrome://eg-profiles, chrome://eg-welcome and chrome://settings/eg.
++// Rule W2: each page makes one Get*() call on load; later changes arrive as
++// events on its Page interface, never by polling.
++
++module eg.mojom;
++
++import "mojo/public/mojom/base/time.mojom";
++
++// ---- chrome://eg-profiles --------------------------------------------------
++
++// EgProfileMeta (architecture section 4.1) plus what the page shows.
++struct ProfileInfo {
++  // Lowercase uuid; never changes for the life of the profile.
++  string eg_profile_id;
++  string name;
++  // "#RRGGBB".
++  string color;
++  // At most 32 characters; empty means no group.
++  string group;
++  // Index into the 40 profile icons.
++  uint8 icon;
++  bool lock_with_hello;
++  bool open_at_startup;
++  // Search engine id; empty means the browser default.
++  string default_search;
++  // True for the profile that owns this page.
++  bool is_current;
++};
++
++// LinkRule (architecture section 4.1).
++struct LinkRule {
++  // Lowercase uuid.
++  string id;
++  // For example "*.electroglobal.in".
++  string pattern;
++  string eg_profile_id;
++  bool enabled;
++  mojo_base.mojom.JSTime created_at;
++};
++
++struct ProfilesPageData {
++  array<ProfileInfo> profiles;
++  array<LinkRule> link_rules;
++};
++
++interface ProfilesPageHandlerFactory {
++  CreateProfilesPageHandler(pending_remote<ProfilesPage> page,
++                            pending_receiver<ProfilesPageHandler> handler);
++};
++
++// Browser side of chrome://eg-profiles.
++interface ProfilesPageHandler {
++  // The one call on load.
++  GetPageData() => (ProfilesPageData data);
++  // Main action: opens (or focuses) a window of that profile.
++  OpenProfile(string eg_profile_id);
++  // Saves colour, group, icon, lock, startup and search. The id and name in
++  // `info` pick the profile and are not changed; is_current is ignored.
++  UpdateProfile(ProfileInfo info) => (bool success);
++  // Replaces every link rule (at most 200). False if any rule is invalid;
++  // then nothing is saved.
++  SetLinkRules(array<LinkRule> rules) => (bool success);
++};
++
++// Page side of chrome://eg-profiles.
++interface ProfilesPage {
++  // A profile or rule was added, changed or removed anywhere.
++  OnPageDataChanged(ProfilesPageData data);
++};
++
++// ---- chrome://eg-welcome ---------------------------------------------------
++
++// One Chrome profile found on this PC.
++struct ChromeProfileSource {
++  // Opaque id from the importer; passed back to ImportChromeProfiles().
++  string source_id;
++  string name;
++};
++
++interface WelcomePageHandlerFactory {
++  CreateWelcomePageHandler(pending_remote<WelcomePage> page,
++                           pending_receiver<WelcomePageHandler> handler);
++};
++
++// Browser side of chrome://eg-welcome.
++interface WelcomePageHandler {
++  // The one call on load.
++  GetChromeProfiles() => (array<ChromeProfileSource> sources);
++  // Main action: imports each chosen Chrome profile into a new Xenon profile.
++  // Progress arrives on WelcomePage.
++  ImportChromeProfiles(array<string> source_ids);
++  // Marks onboarding done so the page is not shown again.
++  FinishWelcome();
++};
++
++// Page side of chrome://eg-welcome.
++interface WelcomePage {
++  OnImportProgress(string source_id, uint8 percent);
++  OnImportFinished(string source_id, bool success);
++};
++
++// ---- chrome://settings/eg --------------------------------------------------
++
++// Values match the eg.theme.mode pref strings.
++enum ThemeMode {
++  kSystem,
++  kLight,
++  kDark,
++};
++
++// Values match the eg.theme.density pref strings.
++enum ThemeDensity {
++  kComfortable,
++  kCompact,
++};
++
++// Values match the eg.theme.radius pref strings.
++enum ThemeRadius {
++  kNormal,
++  kSharp,
++  kRound,
++};
++
++// The eg.theme.* and eg.toolbar.buttons prefs.
++struct ThemeSettings {
++  ThemeMode mode;
++  // "#RRGGBB"; this profile's accent.
++  string accent;
++  ThemeDensity density;
++  ThemeRadius radius;
++  // Percent, 90 to 130.
++  uint8 font_scale;
++  // Toolbar button ids, in order.
++  array<string> toolbar_buttons;
++};
++
++interface SettingsEgHandlerFactory {
++  CreateSettingsEgHandler(pending_remote<SettingsEgPage> page,
++                          pending_receiver<SettingsEgHandler> handler);
++};
++
++// Browser side of the EG section and Appearance in chrome://settings.
++interface SettingsEgHandler {
++  // The one call on load.
++  GetThemeSettings() => (ThemeSettings settings);
++  // Applies at once to every page and the toolbar. False (nothing saved) if
++  // a value is out of range.
++  SetThemeSettings(ThemeSettings settings) => (bool success);
++};
++
++// Page side of the EG settings section.
++interface SettingsEgPage {
++  // The look changed in another window or profile.
++  OnThemeSettingsChanged(ThemeSettings settings);
++};

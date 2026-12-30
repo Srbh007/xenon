@@ -1,0 +1,170 @@
+--- a/chrome/browser/prefs/BUILD.gn
++++ b/chrome/browser/prefs/BUILD.gn
+@@ -72,6 +72,7 @@
+     "//chrome/browser/component_updater",
+     "//chrome/browser/context_hub",
+     "//chrome/browser/devtools",
++    "//chrome/browser/eg/prefs",
+     "//chrome/browser/engagement",
+     "//chrome/browser/external_protocol",
+     "//chrome/browser/first_run",
+--- a/chrome/browser/prefs/browser_prefs.cc
++++ b/chrome/browser/prefs/browser_prefs.cc
+@@ -33,6 +33,7 @@
+ #include "chrome/browser/contextual_cueing/prefs.h"
+ #include "chrome/browser/crash_upload_list/helium_crash_reporting.h"
+ #include "chrome/browser/download/download_prefs.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
+ #include "chrome/browser/engagement/important_sites_util.h"
+ #include "chrome/browser/enterprise/util/managed_browser_utils.h"
+ #include "chrome/browser/external_protocol/external_protocol_handler.h"
+@@ -1795,6 +1796,8 @@
+   breadcrumbs::RegisterPrefs(registry);
+   browser_shutdown::RegisterPrefs(registry);
+   BrowserProcessImpl::RegisterPrefs(registry);
++  // EG (P2-01): Xenon browser-wide prefs (profiles, link rules, theme).
++  eg::prefs::RegisterLocalStatePrefs(registry);
+   registry->RegisterIntegerPref(
+       prefs::kHeliumCrashReportingMode,
+       static_cast<int>(helium::CrashReportingMode::kAsk));
+@@ -2123,6 +2126,8 @@
+   AimEligibilityService::RegisterProfilePrefs(registry);
+   AnnouncementNotificationService::RegisterProfilePrefs(registry);
+   autofill::prefs::RegisterProfilePrefs(registry);
++  // EG (P2-01): Xenon per-profile prefs (accent, toolbar buttons).
++  eg::prefs::RegisterProfilePrefs(registry);
+   browsing_data::prefs::RegisterBrowserUserPrefs(registry);
+   capture_policy::RegisterProfilePrefs(registry);
+   certificate_transparency::prefs::RegisterPrefs(registry);
+--- /dev/null
++++ b/chrome/browser/eg/prefs/BUILD.gn
+@@ -0,0 +1,17 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# Xenon (EG) pref names and registration. Depends only on //components so
++# anything in chrome/browser can use the names without a dependency cycle.
++source_set("prefs") {
++  sources = [
++    "eg_prefs.cc",
++    "eg_prefs.h",
++  ]
++  deps = [
++    "//base",
++    "//components/pref_registry",
++    "//components/prefs",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/prefs/eg_prefs.cc
+@@ -0,0 +1,38 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++
++#include <utility>
++
++#include "base/values.h"
++#include "components/pref_registry/pref_registry_syncable.h"
++#include "components/prefs/pref_registry_simple.h"
++
++namespace eg::prefs {
++
++void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
++  // Why Local State: profile metadata, link rules and the look are shared by
++  // every profile and must be readable before any profile is loaded.
++  registry->RegisterDictionaryPref(kProfiles);
++  registry->RegisterListPref(kLinkRules);
++  registry->RegisterStringPref(kThemeMode, kThemeModeSystem);
++  registry->RegisterStringPref(kThemeDensity, kThemeDensityComfortable);
++  registry->RegisterStringPref(kThemeRadius, kThemeRadiusNormal);
++  registry->RegisterIntegerPref(kThemeFontScale, kThemeFontScaleDefault);
++}
++
++void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
++  // Why not syncable: Xenon syncs through eg-sync (eg.sync.enabled_types),
++  // never through Chrome Sync flags.
++  registry->RegisterStringPref(kThemeAccent, kThemeAccentDefault);
++  base::ListValue toolbar_buttons;
++  toolbar_buttons.Append("ram_meter");
++  toolbar_buttons.Append("shields");
++  toolbar_buttons.Append("profiles");
++  toolbar_buttons.Append("downloads");
++  registry->RegisterListPref(kToolbarButtons, std::move(toolbar_buttons));
++}
++
++}  // namespace eg::prefs
+--- /dev/null
++++ b/chrome/browser/eg/prefs/eg_prefs.h
+@@ -0,0 +1,68 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) preferences for Phase 2: profiles, link rules, theme, toolbar.
++// Names and defaults come from docs/architecture.md section 6.1 only; a new
++// pref is added there first. Later phases add their prefs here too.
++
++#ifndef CHROME_BROWSER_EG_PREFS_EG_PREFS_H_
++#define CHROME_BROWSER_EG_PREFS_EG_PREFS_H_
++
++class PrefRegistrySimple;
++
++namespace user_prefs {
++class PrefRegistrySyncable;
++}  // namespace user_prefs
++
++namespace eg::prefs {
++
++// Local State.
++// Dict keyed by eg_profile_id: one EgProfileMeta dict per profile (colour,
++// group, icon, lock_with_hello, open_at_startup, default_search). Keyed by
++// the id, never by the profile folder, so a restore can match profiles.
++inline constexpr char kProfiles[] = "eg.profiles";
++// List of LinkRule dicts (id, pattern, eg_profile_id, enabled, created_at).
++inline constexpr char kLinkRules[] = "eg.link_rules";
++// "light", "dark" or "system".
++inline constexpr char kThemeMode[] = "eg.theme.mode";
++// "compact" or "comfortable".
++inline constexpr char kThemeDensity[] = "eg.theme.density";
++// "sharp", "normal" or "round".
++inline constexpr char kThemeRadius[] = "eg.theme.radius";
++// Percent, 90 to 130.
++inline constexpr char kThemeFontScale[] = "eg.theme.font_scale";
++
++// Profile prefs.
++// Accent colour as "#RRGGBB".
++inline constexpr char kThemeAccent[] = "eg.theme.accent";
++// Toolbar button ids, in order.
++inline constexpr char kToolbarButtons[] = "eg.toolbar.buttons";
++
++// Enum values, stored as strings so the EG pages and Local State stay
++// readable and a future value never shifts an old one.
++inline constexpr char kThemeModeLight[] = "light";
++inline constexpr char kThemeModeDark[] = "dark";
++inline constexpr char kThemeModeSystem[] = "system";
++inline constexpr char kThemeDensityCompact[] = "compact";
++inline constexpr char kThemeDensityComfortable[] = "comfortable";
++inline constexpr char kThemeRadiusSharp[] = "sharp";
++inline constexpr char kThemeRadiusNormal[] = "normal";
++inline constexpr char kThemeRadiusRound[] = "round";
++
++inline constexpr int kThemeFontScaleMin = 90;
++inline constexpr int kThemeFontScaleMax = 130;
++inline constexpr int kThemeFontScaleDefault = 100;
++
++// design/tokens.json color.light.accent; eg_color_tokens.h kLightAccent.
++inline constexpr char kThemeAccentDefault[] = "#0E7C66";
++
++// Called from RegisterLocalState() in chrome/browser/prefs/browser_prefs.cc.
++void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
++
++// Called from RegisterProfilePrefs() in chrome/browser/prefs/browser_prefs.cc.
++void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
++
++}  // namespace eg::prefs
++
++#endif  // CHROME_BROWSER_EG_PREFS_EG_PREFS_H_

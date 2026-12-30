@@ -1,0 +1,12 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+import("//mojo/public/tools/bindings/mojom.gni")
+
+# Mojo bindings (C++ and WebUI TypeScript) for the Phase 2 EG pages.
+mojom("mojo_bindings") {
+  sources = [ "eg_pages.mojom" ]
+  public_deps = [ "//mojo/public/mojom/base" ]
+  webui_module_path = "/"
+}

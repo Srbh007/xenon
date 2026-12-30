@@ -11,3 +11,9 @@ passwords/password-defaults.patch
 passwords/autofill-defaults.patch
 # P2-04b: Helium's remove-autofill.patch stays (reorder-settings-menu.patch builds on it); this re-adds the Autofill and passwords section on top.
 passwords/restore-autofill-settings.patch
+# Phase 2 wave 2 (P2-01, P2-02, P2-03, P2-05). New C++ in browser/eg/src/** reaches the tree as
+# new-file hunks inside these patches (src/X -> chrome/browser/eg/X); prepare-build-tree copies patches only.
+core/eg-prefs.patch
+webui/eg-mojom.patch
+profiles/profile-id.patch
+ui/theme-tokens.patch
