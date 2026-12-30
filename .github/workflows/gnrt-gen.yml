@@ -6,6 +6,11 @@
 # Why a job: there is no Rust on the team PCs and the full tree is far too big to download.
 name: gnrt-gen
 on:
+  # Why push too: GitHub dispatches only workflows that exist on main, and this one starts on
+  # p3/adblock. Only a change to this file on that branch starts it; drop the trigger at merge.
+  push:
+    branches: [p3/adblock]
+    paths: [.github/workflows/gnrt-gen.yml]
   workflow_dispatch:
     inputs:
       allow-young-crates:
@@ -23,7 +28,7 @@ permissions:
 
 jobs:
   gnrt-gen:
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ inputs.runner || 'windows-2025' }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
@@ -125,7 +130,8 @@ jobs:
         env:
           # Why: use the runner's Visual Studio, not Google's hermetic toolchain (run_cargo.py).
           DEPOT_TOOLS_WIN_TOOLCHAIN: '0'
-          EG_ALLOW_YOUNG: ${{ inputs.allow-young-crates }}
+          # Why push means allow: the bootstrap push run exists to get adblock 0.14.0, which is younger.
+          EG_ALLOW_YOUNG: ${{ inputs.allow-young-crates || github.event_name == 'push' }}
         run: |
           # Why opt-in: Chromium's .cargo/config.toml holds back versions younger than 14 days;
           # create_update_cl.md documents this variable as the one-off bypass. Hashes stay pinned.
