@@ -1,0 +1,1017 @@
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -256,6 +256,9 @@ source_set("browser_process_impl") {
+     public_deps +=
+         [ "//chrome/browser/win/isolated_browser:isolated_browser_support" ]
+   }
++
++  # Xenon (P3-02): the ad-block engine is browser-wide; this edge makes every build compile it.
++  deps = [ "//chrome/browser/eg/shields:adblock" ]
+ }
+ 
+ source_set("browser_process_platform_part") {
+--- /dev/null
++++ b/chrome/browser/eg/shields/BUILD.gn
+@@ -0,0 +1,10 @@
++# Xenon ad blocker (P3). Purpose: one target the browser depends on, so a main
++# build compiles adblock-rust, its cxx binding and the domain resolver.
++
++# Why a group with both: the Rust bridge calls resolve_domain_position() from
++# resolver/, and resolver/ includes the bridge's generated header, so the two
++# always go together. The EgAdBlockService (P3-03) will replace this group.
++group("adblock") {
++  public_deps = [ "//chrome/browser/eg/shields/rs:rust_lib" ]
++  deps = [ "//chrome/browser/eg/shields/resolver" ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/shields/resolver/BUILD.gn
+@@ -0,0 +1,21 @@
++# Copyright (c) 2023 The Brave Authors. All rights reserved.
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this file,
++# You can obtain one at https://mozilla.org/MPL/2.0/.
++#
++# Modified for Xenon (Electro Global, 2026): moved from
++# brave/components/brave_shields/core/common/adblock/ to chrome/browser/eg/shields/.
++
++static_library("resolver") {
++  sources = [
++    "adblock_domain_resolver.cc",
++    "adblock_domain_resolver.h",
++  ]
++
++  visibility = [ "//chrome/browser/eg/shields:*" ]
++
++  deps = [
++    "//chrome/browser/eg/shields/rs:rust_lib",
++    "//net",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/shields/resolver/adblock_domain_resolver.cc
+@@ -0,0 +1,36 @@
++/* Copyright (c) 2022 The Brave Authors. All rights reserved.
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
++ * You can obtain one at https://mozilla.org/MPL/2.0/.
++ *
++ * Modified for Xenon (Electro Global, 2026): moved from
++ * brave/components/brave_shields/core/common/adblock/ to chrome/browser/eg/shields/.
++ */
++
++#include "chrome/browser/eg/shields/resolver/adblock_domain_resolver.h"
++
++#include <string>
++
++#include "chrome/browser/eg/shields/rs/src/lib.rs.h"
++#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
++
++namespace adblock {
++
++// Extracts the start and end characters of a domain from a hostname.
++// Required for correct functionality of adblock-rust.
++DomainPosition resolve_domain_position(const std::string& host) {
++  const auto domain = net::registry_controlled_domains::GetDomainAndRegistry(
++      host, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
++  const size_t match = host.rfind(domain);
++  DomainPosition position;
++  if (match != std::string::npos) {
++    position.start = match;
++    position.end = match + domain.length();
++  } else {
++    position.start = 0;
++    position.end = host.length();
++  }
++  return position;
++}
++
++}  // namespace adblock
+--- /dev/null
++++ b/chrome/browser/eg/shields/resolver/adblock_domain_resolver.h
+@@ -0,0 +1,25 @@
++/* Copyright (c) 2022 The Brave Authors. All rights reserved.
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
++ * You can obtain one at https://mozilla.org/MPL/2.0/.
++ *
++ * Modified for Xenon (Electro Global, 2026): moved from
++ * brave/components/brave_shields/core/common/adblock/ to chrome/browser/eg/shields/.
++ */
++
++#ifndef CHROME_BROWSER_EG_SHIELDS_RESOLVER_ADBLOCK_DOMAIN_RESOLVER_H_
++#define CHROME_BROWSER_EG_SHIELDS_RESOLVER_ADBLOCK_DOMAIN_RESOLVER_H_
++
++#include <stdint.h>
++
++#include <string>
++
++namespace adblock {
++
++struct DomainPosition;
++
++DomainPosition resolve_domain_position(const std::string& host);
++
++}  // namespace adblock
++
++#endif  // CHROME_BROWSER_EG_SHIELDS_RESOLVER_ADBLOCK_DOMAIN_RESOLVER_H_
+--- /dev/null
++++ b/chrome/browser/eg/shields/rs/BUILD.gn
+@@ -0,0 +1,41 @@
++# Copyright (c) 2023 The Brave Authors. All rights reserved.
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this file,
++# You can obtain one at https://mozilla.org/MPL/2.0/.
++#
++# Modified for Xenon (Electro Global, 2026): moved from
++# brave/components/brave_shields/core/common/adblock/ to chrome/browser/eg/shields/.
++
++import("//build/rust/rust_static_library.gni")
++
++# adblock-cxx: Brave's cxx binding for adblock-rust 0.14 (P3-02). C++ includes
++# "chrome/browser/eg/shields/rs/src/lib.rs.h".
++rust_static_library("rust_lib") {
++  crate_root = "src/lib.rs"
++  allow_unsafe = true
++  edition = "2021"
++  sources = [
++    "src/convert.rs",
++    "src/engine.rs",
++    "src/filter_set.rs",
++    "src/lib.rs",
++    "src/resource_storage.rs",
++    "src/result.rs",
++  ]
++
++  visibility = [
++    "//chrome/browser/eg/shields:*",
++    "//chrome/browser/eg/shields/resolver",
++  ]
++
++  cxx_bindings = [ "src/lib.rs" ]
++
++  # Why no "single_thread_optimizations" feature here: it only switched on
++  # adblock's "single-thread" feature, which chromium_crates_io/Cargo.toml sets
++  # (shields/rust-crates.patch). The "ios" feature is never used.
++  deps = [
++    "//third_party/rust/adblock/v0_14:lib",
++    "//third_party/rust/serde_json/v1:lib",
++    "//third_party/rust/thiserror/v1:lib",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/shields/rs/src/convert.rs
+@@ -0,0 +1,137 @@
++/* Copyright (c) 2023 The Brave Authors. All rights reserved.
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
++ * You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++use std::time::Duration;
++
++use crate::ffi::{
++    AddedFiltersRecord, BlockerResult, DebugInfo, FilterListMetadata, FilterRuleInfo,
++    OptionalString, OptionalU16, RegexDebugEntry, RegexDiscardPolicy, SourceInfo,
++};
++use adblock::blocker::BlockerResult as InnerBlockerResult;
++use adblock::engine::{
++    EngineDebugInfo as InnerEngineDebugInfo, RegexDebugEntry as InnerRegexDebugEntry,
++    RegexDiscardPolicy as InnerRegexDiscardPolicy, SourceInfo as InnerSourceInfo,
++};
++use adblock::lists::{
++    AddedFiltersRecord as InnerAddedFiltersRecord, ExpiresInterval,
++    FilterListMetadata as InnerFilterListMetadata,
++};
++
++use adblock::sourcemap::FilterRuleDebugInfo as InnerFilterRuleDebugInfo;
++use cxx::UniquePtr;
++
++impl From<Option<String>> for OptionalString {
++    fn from(value: Option<String>) -> Self {
++        match value {
++            None => Self { has_value: false, value: String::new() },
++            Some(value) => Self { has_value: true, value },
++        }
++    }
++}
++
++impl From<Option<u16>> for OptionalU16 {
++    fn from(value: Option<u16>) -> Self {
++        match value {
++            None => Self { has_value: false, value: 0 },
++            Some(value) => Self { has_value: true, value },
++        }
++    }
++}
++
++impl From<InnerRegexDebugEntry> for RegexDebugEntry {
++    fn from(entry: InnerRegexDebugEntry) -> Self {
++        Self {
++            id: entry.id,
++            regex: OptionalString::from(entry.regex),
++            unused_secs: entry.last_used.elapsed().as_secs(),
++            usage_count: entry.usage_count,
++        }
++    }
++}
++
++impl From<InnerSourceInfo> for SourceInfo {
++    fn from(info: InnerSourceInfo) -> Self {
++        Self {
++            title: OptionalString::from(info.title),
++            homepage: OptionalString::from(info.homepage),
++            network_filter_count: info.network_filter_count as usize,
++            cosmetic_filter_count: info.cosmetic_filter_count as usize,
++            parse_error: info.parse_error as usize,
++            invalid_lines: info.invalid_lines,
++        }
++    }
++}
++
++impl From<InnerEngineDebugInfo> for DebugInfo {
++    fn from(info: InnerEngineDebugInfo) -> Self {
++        Self {
++            regex_data: info.regex_debug_info.regex_data.into_iter().map(|e| e.into()).collect(),
++            compiled_regex_count: info.regex_debug_info.compiled_regex_count,
++            flatbuffer_size: info.flatbuffer_size,
++            source_info: info.source_info.into_iter().map(|e| e.into()).collect(),
++        }
++    }
++}
++
++// Converts `Option<FilterRuleDebugInfo>` into a `UniquePtr<FilterRuleInfo>`.
++fn to_filter_rule_info(
++    info: Option<InnerFilterRuleDebugInfo>,
++    source_titles: &[String],
++) -> UniquePtr<FilterRuleInfo> {
++    // `None` unless the engine was built in debug mode.
++    let Some(info) = info else {
++        return UniquePtr::null();
++    };
++    let Some(raw_line) = info.raw_line else {
++        return UniquePtr::null();
++    };
++
++    let mut filter_rule_info =
++        FilterRuleInfo { raw_line, source_index: -1, line_number: -1, list_title: String::new() };
++    if let Some(source_location) = info.source_location {
++        filter_rule_info.source_index = i32::try_from(source_location.source_index).unwrap_or(-1);
++        filter_rule_info.line_number = i32::try_from(source_location.line_number).unwrap_or(-1);
++        filter_rule_info.list_title =
++            source_titles.get(source_location.source_index as usize).cloned().unwrap_or_default();
++    }
++    UniquePtr::new(filter_rule_info)
++}
++
++pub fn to_blocker_result(result: InnerBlockerResult, source_titles: &[String]) -> BlockerResult {
++    BlockerResult {
++        matched: result.should_block(),
++        important: result.important,
++        has_exception: result.exception.is_some(),
++        filter: to_filter_rule_info(result.filter, source_titles),
++        exception: to_filter_rule_info(result.exception, source_titles),
++        redirect: result.redirect.into(),
++        rewritten_url: result.rewritten_url.into(),
++    }
++}
++
++impl From<&RegexDiscardPolicy> for InnerRegexDiscardPolicy {
++    fn from(policy: &RegexDiscardPolicy) -> Self {
++        Self {
++            cleanup_interval: Duration::from_secs(policy.cleanup_interval_secs),
++            discard_unused_time: Duration::from_secs(policy.discard_unused_secs),
++        }
++    }
++}
++
++impl From<InnerFilterListMetadata> for FilterListMetadata {
++    fn from(metadata: InnerFilterListMetadata) -> Self {
++        let expires_hours = OptionalU16::from(metadata.expires.map(|interval| match interval {
++            ExpiresInterval::Hours(hours) => hours,
++            ExpiresInterval::Days(days) => days as u16 * 24,
++        }));
++        Self { homepage: metadata.homepage.into(), title: metadata.title.into(), expires_hours }
++    }
++}
++
++impl From<InnerAddedFiltersRecord> for AddedFiltersRecord {
++    fn from(record: InnerAddedFiltersRecord) -> Self {
++        Self { source_index: record.source_index, metadata: record.metadata.into() }
++    }
++}
+--- /dev/null
++++ b/chrome/browser/eg/shields/rs/src/engine.rs
+@@ -0,0 +1,245 @@
++/* Copyright (c) 2023 The Brave Authors. All rights reserved.
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
++ * You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++use std::collections::HashSet;
++use std::str::Utf8Error;
++
++use crate::resource_storage::BraveCoreResourceStorage;
++use adblock::lists::FilterSet as InnerFilterSet;
++use adblock::url_parser::ResolvesDomain;
++use adblock::Engine as InnerEngine;
++use cxx::{let_cxx_string, CxxString, CxxVector};
++
++use crate::convert::to_blocker_result;
++use crate::ffi::{
++    resolve_domain_position, BlockerResult, BoxEngineResult, ContentBlockingRulesResult, DebugInfo,
++    FilterListMetadata, RegexDiscardPolicy, VecStringResult,
++};
++use crate::filter_set::FilterSet;
++use crate::result::InternalError;
++
++#[cfg(feature = "ios")]
++use crate::ffi::ContentBlockingRules;
++
++pub struct Engine {
++    engine: InnerEngine,
++    /// Indexed by `source_index`; empty unless built from a debug `FilterSet`.
++    source_titles: Vec<String>,
++}
++
++impl Default for Box<Engine> {
++    fn default() -> Self {
++        new_engine()
++    }
++}
++
++fn wrap_engine(engine: InnerEngine, debug: bool) -> Box<Engine> {
++    let source_titles = if debug {
++        engine
++            .get_debug_info()
++            .source_info
++            .into_iter()
++            .map(|source| source.title.unwrap_or_default())
++            .collect()
++    } else {
++        Vec::new()
++    };
++    Box::new(Engine { engine, source_titles })
++}
++
++pub fn new_engine() -> Box<Engine> {
++    wrap_engine(InnerEngine::default(), false)
++}
++
++pub fn engine_with_rules(rules: &CxxVector<u8>) -> BoxEngineResult {
++    || -> Result<Box<Engine>, InternalError> {
++        let mut filter_set = InnerFilterSet::new(false);
++        filter_set.add_filter_list(
++            std::str::from_utf8(rules.as_slice())?.to_string(),
++            Default::default(),
++        );
++        Ok(wrap_engine(InnerEngine::new_with_filter_set(filter_set), false))
++    }()
++    .into()
++}
++
++/// Creates a new engine with rules from a given filter set.
++pub fn engine_from_filter_set(filter_set: Box<FilterSet>) -> BoxEngineResult {
++    || -> Result<Box<Engine>, InternalError> {
++        let debug = filter_set.debug;
++        Ok(wrap_engine(InnerEngine::new_with_filter_set(filter_set.inner), debug))
++    }()
++    .into()
++}
++
++struct DomainResolver;
++
++impl ResolvesDomain for DomainResolver {
++    fn get_host_domain(&self, host: &str) -> (usize, usize) {
++        let_cxx_string!(host_cxx_string = host);
++        let position = resolve_domain_position(&host_cxx_string);
++        (position.start as usize, position.end as usize)
++    }
++}
++
++pub fn set_domain_resolver() -> bool {
++    adblock::url_parser::set_domain_resolver(Box::new(DomainResolver)).is_ok()
++}
++
++pub fn read_list_metadata(list: &CxxVector<u8>) -> FilterListMetadata {
++    std::str::from_utf8(list.as_slice())
++        .map(|list| adblock::lists::read_list_metadata(list).into())
++        .unwrap_or_default()
++}
++
++#[cfg(feature = "ios")]
++pub fn convert_rules_to_content_blocking(rules: &CxxString) -> ContentBlockingRulesResult {
++    || -> Result<ContentBlockingRules, InternalError> {
++        use adblock::lists::{ParseOptions, RuleTypes};
++
++        /// This value corresponds to `maxRuleCount` here:
++        /// https://github.com/WebKit/WebKit/blob/4a2df13be2253f64d8da58b794d74347a3742652/Source/WebCore/contentextensions/ContentExtensionParser.cpp#L299
++        const MAX_CB_LIST_SIZE: usize = 150000;
++
++        let mut filter_set = InnerFilterSet::new(true);
++        filter_set.add_filter_list(
++            rules.to_str()?.to_string(),
++            ParseOptions { rule_types: RuleTypes::NetworkOnly, ..Default::default() },
++        );
++
++        // `unwrap` is safe here because `into_content_blocking` only panics if
++        // the `FilterSet` was not created in debug mode
++        let (mut cb_rules, _) = filter_set.into_content_blocking().unwrap();
++        let rules_len = cb_rules.len();
++        let truncated = if rules_len > MAX_CB_LIST_SIZE {
++            // Note that the last rule is always the first-party document
++            // exception rule, which we want to keep. Otherwise, we
++            // can arbitrarily truncate rules before that to ensure
++            // that the list can actually compile.
++            cb_rules.swap(rules_len - 1, MAX_CB_LIST_SIZE - 1);
++            cb_rules.truncate(MAX_CB_LIST_SIZE);
++            true
++        } else {
++            false
++        };
++        Ok(ContentBlockingRules { rules_json: serde_json::to_string(&cb_rules)?, truncated })
++    }()
++    .into()
++}
++
++#[cfg(not(feature = "ios"))]
++pub fn convert_rules_to_content_blocking(_rules: &CxxString) -> ContentBlockingRulesResult {
++    panic!("convert_rules_to_content_blocking can only be called on iOS");
++}
++
++fn convert_cxx_string_vector_to_string_collection<C>(
++    value: &CxxVector<CxxString>,
++) -> Result<C, Utf8Error>
++where
++    C: FromIterator<String>,
++{
++    value.iter().map(|s| s.to_str().map(|t| t.to_string())).collect()
++}
++
++impl Engine {
++    pub fn matches(
++        &self,
++        url: &CxxString,
++        hostname: &CxxString,
++        initiator_hostname: &CxxString,
++        request_type: &CxxString,
++        third_party_request: bool,
++        method: &CxxString,
++        previously_matched_rule: bool,
++        force_check_exceptions: bool,
++    ) -> BlockerResult {
++        // The following strings are guaranteed to be
++        // UTF-8, so unwrapping directly should be okay.
++        let result = self.engine.check_network_request_subset(
++            &adblock::request::Request::new_preparsed(
++                url.to_str().unwrap(),
++                hostname.to_str().unwrap(),
++                initiator_hostname.to_str().unwrap(),
++                request_type.to_str().unwrap(),
++                third_party_request,
++                method.to_str().unwrap_or_default(),
++            ),
++            previously_matched_rule,
++            force_check_exceptions,
++        );
++        to_blocker_result(result, &self.source_titles)
++    }
++
++    pub fn get_csp_directives(
++        &self,
++        url: &CxxString,
++        hostname: &CxxString,
++        source_hostname: &CxxString,
++        request_type: &CxxString,
++        third_party_request: bool,
++        method: &CxxString,
++    ) -> String {
++        // The following strings are also UTF-8.
++        self.engine
++            .get_csp_directives(&adblock::request::Request::new_preparsed(
++                url.to_str().unwrap(),
++                hostname.to_str().unwrap(),
++                source_hostname.to_str().unwrap(),
++                request_type.to_str().unwrap(),
++                third_party_request,
++                method.to_str().unwrap_or_default(),
++            ))
++            .unwrap_or_default()
++    }
++
++    /// A 0-length vector will be returned if there was any issue during
++    /// serialization. Be sure to handle that case.
++    pub fn serialize(&self) -> Vec<u8> {
++        self.engine.serialize()
++    }
++
++    pub fn deserialize(&mut self, serialized: &CxxVector<u8>) -> bool {
++        // DAT files are never loaded in debug mode, empty titles.
++        self.source_titles.clear();
++        self.engine.deserialize(serialized.as_slice()).is_ok()
++    }
++
++    pub fn use_resource_storage(&mut self, storage: &BraveCoreResourceStorage) {
++        self.engine.use_resource_storage(storage.clone());
++    }
++
++    pub fn url_cosmetic_resources(&self, url: &CxxString) -> String {
++        let resources = self.engine.url_cosmetic_resources(url.to_str().unwrap());
++        serde_json::to_string(&resources).unwrap()
++    }
++
++    pub fn hidden_class_id_selectors(
++        &self,
++        classes: &CxxVector<CxxString>,
++        ids: &CxxVector<CxxString>,
++        exceptions: &CxxVector<CxxString>,
++    ) -> VecStringResult {
++        || -> Result<Vec<String>, InternalError> {
++            let classes: Vec<String> = convert_cxx_string_vector_to_string_collection(classes)?;
++            let ids: Vec<String> = convert_cxx_string_vector_to_string_collection(ids)?;
++            let exceptions: HashSet<String> =
++                convert_cxx_string_vector_to_string_collection(exceptions)?;
++            Ok(self.engine.hidden_class_id_selectors(&classes, &ids, &exceptions))
++        }()
++        .into()
++    }
++
++    pub fn get_debug_info(&self) -> DebugInfo {
++        self.engine.get_debug_info().into()
++    }
++
++    pub fn discard_regex(&mut self, regex_id: u64) {
++        self.engine.discard_regex(regex_id)
++    }
++
++    pub fn set_regex_discard_policy(&mut self, new_discard_policy: &RegexDiscardPolicy) {
++        self.engine.set_regex_discard_policy(new_discard_policy.into())
++    }
++}
+--- /dev/null
++++ b/chrome/browser/eg/shields/rs/src/filter_set.rs
+@@ -0,0 +1,51 @@
++/* Copyright (c) 2023 The Brave Authors. All rights reserved.
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
++ * You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++use adblock::{lists::ParseOptions, resources::PermissionMask, FilterSet as InnerFilterSet};
++use cxx::CxxVector;
++
++use crate::ffi::{AddFilterListResult, AddedFiltersRecord};
++use crate::result::InternalError;
++
++pub struct FilterSet {
++    pub(crate) inner: InnerFilterSet,
++    pub(crate) debug: bool,
++}
++
++impl Default for Box<FilterSet> {
++    fn default() -> Self {
++        new_filter_set(false)
++    }
++}
++
++pub fn new_filter_set(debug: bool) -> Box<FilterSet> {
++    Box::new(FilterSet { inner: InnerFilterSet::new(debug), debug })
++}
++
++impl FilterSet {
++    pub fn add_filter_list(&mut self, rules: &CxxVector<u8>) -> AddFilterListResult {
++        self.add_filter_list_with_permissions(rules, 0)
++    }
++
++    pub fn add_filter_list_with_permissions(
++        &mut self,
++        rules: &CxxVector<u8>,
++        permission_mask: u8,
++    ) -> AddFilterListResult {
++        || -> Result<AddedFiltersRecord, InternalError> {
++            Ok(self
++                .inner
++                .add_filter_list(
++                    std::str::from_utf8(rules.as_slice())?.to_string(),
++                    ParseOptions {
++                        permissions: PermissionMask::from_bits(permission_mask),
++                        ..Default::default()
++                    },
++                )
++                .into())
++        }()
++        .into()
++    }
++}
+--- /dev/null
++++ b/chrome/browser/eg/shields/rs/src/lib.rs
+@@ -0,0 +1,254 @@
++/* Copyright (c) 2023 The Brave Authors. All rights reserved.
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
++ * You can obtain one at https://mozilla.org/MPL/2.0/.
++ *
++ * Modified for Xenon (Electro Global, 2026): moved from
++ * brave/components/brave_shields/core/common/adblock/ to chrome/browser/eg/shields/.
++ */
++
++//! This crate provides a cxx-based FFI for the
++//! [adblock-rust](https://github.com/brave/adblock-rust) library.
++
++mod convert;
++mod engine;
++mod filter_set;
++mod resource_storage;
++mod result;
++
++use engine::*;
++use filter_set::*;
++use resource_storage::*;
++
++#[allow(unsafe_op_in_unsafe_fn)]
++#[cxx::bridge(namespace = adblock)]
++mod ffi {
++    extern "Rust" {
++        type FilterSet;
++        fn new_filter_set(debug: bool) -> Box<FilterSet>;
++        fn add_filter_list(&mut self, rules: &CxxVector<u8>) -> AddFilterListResult;
++        fn add_filter_list_with_permissions(
++            &mut self,
++            rules: &CxxVector<u8>,
++            permission_mask: u8,
++        ) -> AddFilterListResult;
++    }
++    extern "Rust" {
++        type BraveCoreResourceStorage;
++        fn new_resource_storage(resources_json: &CxxString) -> Box<BraveCoreResourceStorage>;
++        fn new_empty_resource_storage() -> Box<BraveCoreResourceStorage>;
++        fn clone_resource_storage(
++            storage: &BraveCoreResourceStorage,
++        ) -> Box<BraveCoreResourceStorage>;
++        fn extend_resource_storage(
++            storage: &BraveCoreResourceStorage,
++            additional_resources_json: &str,
++        ) -> Box<BraveCoreResourceStorage>;
++        fn has_resource_for_testing(storage: &BraveCoreResourceStorage, name: &CxxString) -> bool;
++    }
++    extern "Rust" {
++        type Engine;
++        /// Creates a new engine with no rules.
++        fn new_engine() -> Box<Engine>;
++        /// Creates a new engine with rules from a given filter list.
++        /// Deprecated: Use engine_from_filter_set instead.
++        fn engine_with_rules(rules: &CxxVector<u8>) -> BoxEngineResult;
++        /// Creates a new engine with rules from a given filter set.
++        fn engine_from_filter_set(filter_set: Box<FilterSet>) -> BoxEngineResult;
++
++        /// Configures the adblock domain resolver to the call
++        /// `resolve_domain_position` implemented in adblock_domain_resolver.cc.
++        fn set_domain_resolver() -> bool;
++
++        /// Extracts the homepage and title from the metadata contained in a
++        /// filter list.
++        fn read_list_metadata(list: &CxxVector<u8>) -> FilterListMetadata;
++
++        /// Checks if a given request should be blocked and returns an
++        /// evaluation result struct with information on a matching rule
++        /// and actions.
++        fn matches(
++            &self,
++            url: &CxxString,
++            hostname: &CxxString,
++            initiator_hostname: &CxxString,
++            request_type: &CxxString,
++            third_party_request: bool,
++            method: &CxxString,
++            previously_matched_rule: bool,
++            force_check_exceptions: bool,
++        ) -> BlockerResult;
++        /// Returns additional CSP directives to be added to a web response,
++        /// if applicable to the request.
++        fn get_csp_directives(
++            &self,
++            url: &CxxString,
++            hostname: &CxxString,
++            source_hostname: &CxxString,
++            request_type: &CxxString,
++            third_party_request: bool,
++            method: &CxxString,
++        ) -> String;
++        pub fn serialize(&self) -> Vec<u8>;
++        /// Deserializes and loads a binary-serialized Engine.
++        fn deserialize(&mut self, serialized: &CxxVector<u8>) -> bool;
++        /// Loads resources from a ResourceStorage instance into the engine.
++        fn use_resource_storage(&mut self, storage: &BraveCoreResourceStorage);
++        /// Returns JSON-serialized cosmetic filter resources for a given url.
++        fn url_cosmetic_resources(&self, url: &CxxString) -> String;
++
++        /// Returns list of CSS selectors that require a generic CSS hide rule,
++        /// from a given set of classes, ids and exceptions.
++        fn hidden_class_id_selectors(
++            &self,
++            classes: &CxxVector<CxxString>,
++            ids: &CxxVector<CxxString>,
++            exceptions: &CxxVector<CxxString>,
++        ) -> VecStringResult;
++        /// Returns the blocker debug info containing regex info.
++        fn get_debug_info(&self) -> DebugInfo;
++        /// Removes a regex entry by the id.
++        fn discard_regex(&mut self, regex_id: u64);
++        /// Sets a discard policy for the regex manager.
++        fn set_regex_discard_policy(&mut self, new_discard_policy: &RegexDiscardPolicy);
++
++        /// Converts a list in adblock syntax to its corresponding iOS
++        /// content-blocking syntax. `truncated` will be set to indicate
++        /// whether or not some rules had to be removed to avoid iOS's
++        /// maximum rule count limit.
++        fn convert_rules_to_content_blocking(rules: &CxxString) -> ContentBlockingRulesResult;
++    }
++
++    unsafe extern "C++" {
++        include!(
++            "chrome/browser/eg/shields/resolver/adblock_domain_resolver.h"
++        );
++
++        /// Wrapper function for
++        /// net::registry_controlled_domains::GetDomainAndRegistry
++        /// implemented in Chromium.
++        fn resolve_domain_position(host: &CxxString) -> DomainPosition;
++    }
++
++    struct DomainPosition {
++        start: u32,
++        end: u32,
++    }
++
++    struct BlockerResult {
++        matched: bool,
++        important: bool,
++        has_exception: bool,
++        redirect: OptionalString,
++        rewritten_url: OptionalString,
++        filter: UniquePtr<FilterRuleInfo>,
++        exception: UniquePtr<FilterRuleInfo>,
++    }
++
++    // Represents `Option<adblock::sourcemap::FilterRuleDebugInfo>` since cxx
++    // does not support optional fields in shared structs.
++    #[derive(Default)]
++    struct FilterRuleInfo {
++        raw_line: String,
++        source_index: i32,  // -1 if not available
++        line_number: i32,   // -1 if not available
++        list_title: String, // empty if not available
++    }
++
++    struct RegexDebugEntry {
++        id: u64,
++        regex: OptionalString,
++        unused_secs: u64,
++        usage_count: usize,
++    }
++
++    struct SourceInfo {
++        title: OptionalString,
++        homepage: OptionalString,
++        network_filter_count: usize,
++        cosmetic_filter_count: usize,
++        parse_error: usize,
++        invalid_lines: Vec<String>,
++    }
++
++    struct DebugInfo {
++        regex_data: Vec<RegexDebugEntry>,
++        compiled_regex_count: usize,
++        flatbuffer_size: usize,
++        source_info: Vec<SourceInfo>,
++    }
++
++    struct RegexDiscardPolicy {
++        cleanup_interval_secs: u64,
++        discard_unused_secs: u64,
++    }
++
++    #[derive(Default)]
++    struct FilterListMetadata {
++        homepage: OptionalString,
++        title: OptionalString,
++        expires_hours: OptionalU16,
++    }
++
++    #[derive(Default)]
++    struct AddedFiltersRecord {
++        source_index: usize,
++        metadata: FilterListMetadata,
++    }
++
++    #[derive(Default)]
++    struct ContentBlockingRules {
++        rules_json: String,
++        truncated: bool,
++    }
++
++    enum ResultKind {
++        Success,
++        JsonError,
++        Utf8Error,
++        AdblockError,
++    }
++
++    // The following structs are not generic because generic type parameters are
++    // not yet supported in cxx.
++    // Created custom Result structs because cxx auto converts Result<T> to
++    // std::exception, and exceptions are not allowed in Chromium.
++
++    struct ContentBlockingRulesResult {
++        value: ContentBlockingRules,
++        result_kind: ResultKind,
++        error_message: String,
++    }
++
++    struct VecStringResult {
++        value: Vec<String>,
++        result_kind: ResultKind,
++        error_message: String,
++    }
++
++    struct BoxEngineResult {
++        value: Box<Engine>,
++        result_kind: ResultKind,
++        error_message: String,
++    }
++
++    struct AddFilterListResult {
++        value: AddedFiltersRecord,
++        result_kind: ResultKind,
++        error_message: String,
++    }
++
++    // Created custom Option struct because automatic conversion of Option<T>
++    // is not yet supported in cxx.
++    #[derive(Default)]
++    struct OptionalString {
++        has_value: bool,
++        value: String,
++    }
++
++    #[derive(Default)]
++    struct OptionalU16 {
++        has_value: bool,
++        value: u16,
++    }
++}
+--- /dev/null
++++ b/chrome/browser/eg/shields/rs/src/resource_storage.rs
+@@ -0,0 +1,66 @@
++/* Copyright (c) 2025 The Brave Authors. All rights reserved.
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
++ * You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++use adblock::resources::{InMemoryResourceStorage, Resource, ResourceImpl, ResourceStorageBackend};
++use cxx::CxxString;
++use std::sync::Arc;
++
++/// A wrapper around the inner storage to share ownership of the inner storage.
++#[derive(Clone)]
++pub struct BraveCoreResourceStorage {
++    shared_storage: Arc<InMemoryResourceStorage>,
++}
++
++impl ResourceStorageBackend for BraveCoreResourceStorage {
++    fn get_resource(&self, resource_ident: &str) -> Option<ResourceImpl> {
++        self.shared_storage.get_resource(resource_ident)
++    }
++}
++
++/// Creates a new ResourceStorage from JSON string.
++pub fn new_resource_storage(resources_json: &CxxString) -> Box<BraveCoreResourceStorage> {
++    let resources = serde_json::from_str::<Vec<Resource>>(resources_json.to_str().unwrap_or("[]"))
++        .unwrap_or_default();
++    let in_memory_storage = InMemoryResourceStorage::from_resources(resources);
++    let shared_storage = Arc::new(in_memory_storage);
++    Box::new(BraveCoreResourceStorage { shared_storage })
++}
++
++/// Creates a new empty ResourceStorage.
++pub fn new_empty_resource_storage() -> Box<BraveCoreResourceStorage> {
++    let in_memory_storage = InMemoryResourceStorage::from_resources(vec![]);
++    let shared_storage = Arc::new(in_memory_storage);
++    Box::new(BraveCoreResourceStorage { shared_storage })
++}
++
++/// Clones a BraveCoreResourceStorage.
++/// Clones only the Arc-based wrapper, the inner storage remains shared.
++pub fn clone_resource_storage(storage: &BraveCoreResourceStorage) -> Box<BraveCoreResourceStorage> {
++    Box::new(storage.clone())
++}
++
++/// Clones and extends a storage with additional resources.
++pub fn extend_resource_storage(
++    storage: &BraveCoreResourceStorage,
++    additional_resources_json: &str,
++) -> Box<BraveCoreResourceStorage> {
++    if let Ok(additional_resources) =
++        serde_json::from_str::<Vec<Resource>>(additional_resources_json)
++    {
++        if !additional_resources.is_empty() {
++            let mut inner_storage = storage.shared_storage.as_ref().clone();
++
++            for resource in additional_resources {
++                let _ = inner_storage.add_resource(resource);
++            }
++            return Box::new(BraveCoreResourceStorage { shared_storage: Arc::new(inner_storage) });
++        }
++    }
++    clone_resource_storage(storage)
++}
++
++pub fn has_resource_for_testing(storage: &BraveCoreResourceStorage, name: &CxxString) -> bool {
++    storage.get_resource(name.to_str().unwrap_or("")).is_some()
++}
+--- /dev/null
++++ b/chrome/browser/eg/shields/rs/src/result.rs
+@@ -0,0 +1,86 @@
++/* Copyright (c) 2023 The Brave Authors. All rights reserved.
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
++ * You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++use std::str::Utf8Error;
++
++use adblock::resources::AddResourceError;
++use thiserror::Error;
++
++use crate::engine::Engine;
++use crate::ffi::*;
++
++#[derive(Debug, Error)]
++pub(crate) enum InternalError {
++    #[error("json error: {0}")]
++    Json(#[from] serde_json::Error),
++    #[error("utf-8 encoding error: {0}")]
++    Utf8(#[from] Utf8Error),
++    #[error("{0}")]
++    AddResource(#[from] AddResourceError),
++}
++
++impl From<&InternalError> for ResultKind {
++    fn from(error: &InternalError) -> Self {
++        match error {
++            InternalError::Json(_) => Self::JsonError,
++            InternalError::Utf8(_) => Self::Utf8Error,
++            InternalError::AddResource(_) => Self::AdblockError,
++        }
++    }
++}
++
++/// This is an intermediate "result" type.
++///
++/// The purpose of this is to streamline conversions of typical Rust results to
++/// final cxx-compatible structures that are to be consumed by callers.
++/// The PreResult is generic to make conversions from Rust results easy
++/// (via implementation of the From<Result<T, InternalError>> trait). Since cxx
++/// does not support generics, this PreResult to converted to a similar final
++/// structure that is not generic.
++///
++/// The typical chain of conversion for "result" types is as follows:
++/// Result<T, InternalError> to PreResult<T> to
++/// TResult (i.e. StringResult defined in the ffi module).
++struct PreResult<T: Default> {
++    value: T,
++    result_kind: ResultKind,
++    error_message: String,
++}
++
++/// Implements the From<PreResult<T>> trait for a given final ffi result type.
++macro_rules! impl_result_from_trait {
++    ($result_type:ty, $value_type:ty) => {
++        impl From<Result<$value_type, InternalError>> for $result_type {
++            fn from(result: Result<$value_type, InternalError>) -> Self {
++                let PreResult { value, result_kind, error_message } = PreResult::from(result);
++                Self { value, result_kind, error_message }
++            }
++        }
++    };
++}
++
++impl<T> From<Result<T, InternalError>> for PreResult<T>
++where
++    T: Default,
++{
++    fn from(result: Result<T, InternalError>) -> Self {
++        match result {
++            Ok(value) => {
++                Self { value, result_kind: ResultKind::Success, error_message: String::new() }
++            }
++            Err(e) => Self {
++                value: Default::default(),
++                result_kind: (&e).into(),
++                error_message: e.to_string(),
++            },
++        }
++    }
++}
++
++impl_result_from_trait!(VecStringResult, Vec<String>);
++impl_result_from_trait!(BoxEngineResult, Box<Engine>);
++impl_result_from_trait!(AddFilterListResult, AddedFiltersRecord);
++#[cfg(feature = "ios")]
++impl_result_from_trait!(ContentBlockingRulesResult, ContentBlockingRules);

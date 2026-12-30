@@ -124,6 +124,21 @@ jobs:
           $add = "adblock = { version = `"0.14.0`", default-features = false, features = [`"full-regex-handling`", `"debug-info`", `"css-validation`", `"single-thread`"] }`nthiserror = `"1`"`n"
           [IO.File]::WriteAllText($toml, $text.Replace($anchor, $anchor + $add))
 
+      # Why: three crates ship no licence file gnrt can find, and thiserror 1 needs its own section
+      # (browser/eg/rust/gnrt_config.eg.toml explains each entry).
+      - name: Add Xenon gnrt config and licence files
+        shell: pwsh
+        run: |
+          $root = 'C:\helium-windows\build\src\third_party\rust'
+          $cfg = "$root\chromium_crates_io\gnrt_config.toml"
+          $text = [IO.File]::ReadAllText($cfg)
+          $old = "[crate.thiserror]`n"
+          if ([regex]::Matches($text, [regex]::Escape($old)).Count -ne 1) { throw 'expected exactly one [crate.thiserror] section' }
+          $text = $text.Replace($old, "[crate.`"thiserror@v2`"]`n")
+          $add = [IO.File]::ReadAllText((Resolve-Path ./xenon/browser/eg/rust/gnrt_config.eg.toml))
+          [IO.File]::WriteAllText($cfg, $text.TrimEnd("`n") + "`n`n" + $add.Replace("`r`n", "`n"))
+          Copy-Item -Path ./xenon/browser/eg/rust/licenses/* -Destination $root -Recurse -Force
+
       - name: Run gnrt vendor and gen with the tree's cargo
         shell: pwsh
         working-directory: C:\helium-windows\build\src
