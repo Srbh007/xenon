@@ -50,9 +50,11 @@ func (s *Server) handleRewrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := auth.AttemptKey(s.PreloginSecret, scopeRewrap, s.clientKey(r), c.Sub)
-	if !s.reserve(w, r, key, auth.LoginBackoff) {
+	release, reserved := s.reserve(w, r, key, auth.LoginBackoff)
+	if !reserved {
 		return
 	}
+	defer release()
 	a, err := s.Store.AccountByID(r.Context(), c.Sub)
 	found := err == nil
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -93,9 +95,11 @@ func (s *Server) handleRecover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := auth.AttemptKey(s.PreloginSecret, scopeRecover, s.clientKey(r), email)
-	if !s.reserve(w, r, key, auth.RecoverLimit) {
+	release, reserved := s.reserve(w, r, key, auth.RecoverLimit)
+	if !reserved {
 		return
 	}
+	defer release()
 	a, err := s.Store.AccountByEmail(r.Context(), email)
 	found := err == nil
 	if err != nil && !errors.Is(err, store.ErrNotFound) {

@@ -162,13 +162,15 @@ Each card lists its handler's methods. Each page makes one handler call on load 
 | `POST /v1/auth/rewrap` | access + current `login_key` | `{login_key, new_login_key, new_kdf_salt, new_kdf_params, new_wrapped_data_key}` | 204 (passphrase change); revokes every other device's token family, since a passphrase change often means a device was lost | 401, 429 |
 | `POST /v1/auth/recover` | `recovery_login_key` | `{email, recovery_login_key, new_login_key, new_kdf_salt, new_kdf_params, new_wrapped_data_key}` | 204; revokes all token families | 401 (dummy verify for unknown email), 429 (3 tries / hour per IP + email) |
 | `GET /v1/vaults` | access | — | `[{uuid, name, wrapped_vault_key, created_at}]` | 401 |
-| `POST /v1/vaults` | access | `{uuid, name, wrapped_vault_key}` | 201 | 401, 409 exists |
-| `GET /v1/vaults/{uuid}/objects/{id}` | access | `?max_bytes=` | bytes, `ETag: <revision>` | 401, 404, 413 over max_bytes |
-| `PUT /v1/vaults/{uuid}/objects/{id}` | access | bytes + `If-None-Match: *` (must be absent) **or** `If-Match: <revision>`; optional `X-Retention-Epoch` | `{revision}` | 401, 412 condition failed (Helium's kConflict), 413 over 16 MB, 507 over quota |
-| `POST /v1/vaults/{uuid}/collect` | access | `{min_epoch}` | 204 | 401 |
+| `POST /v1/vaults` | access | `{uuid (lowercase), name, wrapped_vault_key (optional)}` | 201 new, 200 when this account already owns the uuid (Helium's create is idempotent by vault uuid); both carry the vault JSON | 400, 401, 409 owned by another account |
+| `GET /v1/vaults/{uuid}/objects/{id}` | access | `?max_bytes=` (optional; default and cap 16 MiB) | bytes, `ETag: "<revision>"` (quoted) | 400, 401, 404 (also for a vault of another account), 413 over max_bytes |
+| `PUT /v1/vaults/{uuid}/objects/{id}` | access | bytes + `If-None-Match: *` (must be absent) **or** `If-Match: <revision>` (quoted or bare); optional `X-Retention-Epoch` | `{revision}` (128 random bits, base64url) | 400 both headers, 401, 404, 412 condition failed (Helium's kConflict), 413 over 16 MiB, 428 neither header, 507 over quota (only writes that grow usage) |
+| `POST /v1/vaults/{uuid}/collect` | access | `{min_epoch}` | 204; the highest `min_epoch` sent is kept | 400, 401, 404 |
+
+Object ids are 1-64 bytes of `[A-Za-z0-9._-]` and revisions 1-4096 bytes (Helium `sync_vault_limits.h`). Helium stores the vault key envelope as an ordinary object (`helium-vault-key-envelope-v1`), so `wrapped_vault_key` on create may be empty.
 | `GET /v1/devices` | access | — | `[{id, name, platform, last_seen, current}]` | 401 |
 | `DELETE /v1/devices/{id}` | access | — | 204 (revokes its tokens) | 401, 404 |
-| `DELETE /v1/account` | access + `login_key` again | `{login_key}` | 204 (live data deleted within 24 h; encrypted backups expire within 30 days) | 401, 429 |
+| `DELETE /v1/account` | access + `login_key` again | `{login_key}` | 204 (live data deleted within 24 h; encrypted backups expire within 30 days) | 400, 401, 429 |
 
 **Encodings and limits (P4 W1, 30 Dec).** Byte fields in JSON (`login_key`, salts, wrapped keys) are standard base64. `kdf_salt` is 16 bytes. `kdf_params` is a JSON object of at most 1 KiB, stored compactly and returned unchanged; the browser always uses the default `{"alg":"argon2id","m":65536,"t":3,"p":1}`, so real accounts can't be told apart from unknown emails by their params. JSON bodies are capped at 64 KiB (413) and unknown fields are rejected. Every error is JSON. Refresh tokens are `<uuid>.<256-bit secret>`; only the SHA-256 is stored. After rewrap or recover, other devices' access tokens stay valid until they expire (at most 15 min); their refresh tokens are revoked at once.
 
@@ -231,7 +233,7 @@ Phase 4: eg-sync gets its server block through our own copy of `nginx.conf.j2` i
 | `EG_SYNC_PRELOGIN_SECRET` | eg-sync | (secret, 32 random bytes; must differ from the JWT secret) |
 | `EG_SYNC_TRUSTED_PROXY` | eg-sync | the nginx edge's address (for example 172.18.0.0/16). Only requests from it may set the client IP through `X-Forwarded-For`; empty means the socket address is used |
 | `EG_BACKUP_REMOTE` | server maintenance | an off-server backup target (rclone remote name), chosen with the VPS (Q8) |
-| `EG_BACKUP_REMOTE_SECRET` | server maintenance | (secret; write-only credentials for that target) |
+| `EG_BACKUP_REMOTE_SECRET` | server maintenance | (secret; write-only credentials for that target, given to rclone as `RCLONE_CONFIG_*` in `maintenance.env`; remote copies expire by a lifecycle rule on the bucket, since write-only keys can't delete) |
 | `EG_FEED_BASE` | release workflow, updater | https://<gh-owner>.github.io/xenon |
 | `EG_SERVER_HOST` | infra/server/deploy.sh | the VPS host name (Q8) |
 | `EG_CRASH_HOST` | crash reports (F63), allowlist | crash.example.com (only used if the user turns crash reports on) |

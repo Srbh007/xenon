@@ -388,31 +388,53 @@ func (s *Store) ReplaceKeys(ctx context.Context, accountID string, k NewKeys, ke
 	})
 }
 
-// ReserveAttempt is the backoff gate for key, in one IMMEDIATE transaction
-// (_txlock=immediate) so parallel requests are serialised: if key is still
-// waiting it returns the wait and ok=false; otherwise it books this attempt
-// as a failure now (failures+1, next_allowed_at from policy) and returns
-// ok=true. The caller clears the row on success.
+// ReserveAttempt is ReserveAttemptBooked without the booking, for callers
+// that never need to undo it.
 func (s *Store) ReserveAttempt(ctx context.Context, key string, now int64, policy func(failures int) (wait time.Duration, newFailures int)) (time.Duration, bool, error) {
+	_, wait, ok, err := s.ReserveAttemptBooked(ctx, key, now, policy)
+	return wait, ok, err
+}
+
+// Booking is what ReserveAttemptBooked wrote, so ReleaseAttempt can put the
+// row back exactly as it was.
+type Booking struct {
+	Key          string
+	Existed      bool
+	PrevFailures int
+	PrevNext     int64
+	Failures     int
+	Next         int64
+}
+
+// ReserveAttemptBooked is the backoff gate for key, in one IMMEDIATE
+// transaction (_txlock=immediate) so parallel requests are serialised: if
+// key is still waiting it returns the wait and ok=false; otherwise it books
+// this attempt as a failure now (failures+1, next_allowed_at from policy)
+// and returns ok=true with the booking. The caller clears the row on
+// success, or releases the booking when the server (not the guess) failed.
+func (s *Store) ReserveAttemptBooked(ctx context.Context, key string, now int64, policy func(failures int) (wait time.Duration, newFailures int)) (Booking, time.Duration, bool, error) {
 	var (
+		b    = Booking{Key: key}
 		wait time.Duration
 		ok   bool
 	)
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		var failures int
-		var next int64
-		err := tx.QueryRowContext(ctx, `SELECT failures, next_allowed_at FROM login_attempts WHERE key = ?`, key).Scan(&failures, &next)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		err := tx.QueryRowContext(ctx, `SELECT failures, next_allowed_at FROM login_attempts WHERE key = ?`, key).Scan(&b.PrevFailures, &b.PrevNext)
+		switch {
+		case err == nil:
+			b.Existed = true
+		case !errors.Is(err, sql.ErrNoRows):
 			return fmt.Errorf("load attempts: %w", err)
 		}
-		if now < next {
-			wait = time.Duration(next-now) * time.Second
+		if now < b.PrevNext {
+			wait = time.Duration(b.PrevNext-now) * time.Second
 			return nil
 		}
-		d, stored := policy(failures + 1)
+		d, stored := policy(b.PrevFailures + 1)
+		b.Failures, b.Next = stored, now+int64(d/time.Second)
 		_, err = tx.ExecContext(ctx, `INSERT INTO login_attempts (key, failures, next_allowed_at) VALUES (?, ?, ?)
 			ON CONFLICT(key) DO UPDATE SET failures = excluded.failures, next_allowed_at = excluded.next_allowed_at`,
-			key, stored, now+int64(d/time.Second))
+			key, b.Failures, b.Next)
 		if err != nil {
 			return fmt.Errorf("save attempts: %w", err)
 		}
@@ -420,9 +442,29 @@ func (s *Store) ReserveAttempt(ctx context.Context, key string, now int64, polic
 		return nil
 	})
 	if err != nil {
-		return 0, false, err
+		return Booking{}, 0, false, err
 	}
-	return wait, ok, nil
+	return b, wait, ok, nil
+}
+
+// ReleaseAttempt undoes b when the request failed on the server's side (503
+// busy, 500) before a guess was checked, so an overloaded server doesn't
+// push honest users into backoff (W1 handoff item 1). It is a
+// compare-and-set: if another request booked the key since, the row is left
+// alone, because undoing that request's booking would hand out a free try.
+func (s *Store) ReleaseAttempt(ctx context.Context, b Booking) error {
+	var err error
+	if b.Existed {
+		_, err = s.db.ExecContext(ctx, `UPDATE login_attempts SET failures = ?, next_allowed_at = ?
+			WHERE key = ? AND failures = ? AND next_allowed_at = ?`, b.PrevFailures, b.PrevNext, b.Key, b.Failures, b.Next)
+	} else {
+		_, err = s.db.ExecContext(ctx, `DELETE FROM login_attempts WHERE key = ? AND failures = ? AND next_allowed_at = ?`,
+			b.Key, b.Failures, b.Next)
+	}
+	if err != nil {
+		return fmt.Errorf("release attempt: %w", err)
+	}
+	return nil
 }
 
 // PruneAttempts deletes rows whose wait ended before cutoff. They no longer

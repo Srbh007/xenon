@@ -56,6 +56,10 @@ func TestParseProxies(t *testing.T) {
 		{"172.18.0.0/16", []string{"172.18.0.0/16"}},
 		{" 10.0.0.1 , 2001:db8::/32,", []string{"10.0.0.1/32", "2001:db8::/32"}},
 		{"10.1.2.3/8", []string{"10.0.0.0/8"}},
+		// W1 handoff item 5: IPv4-mapped entries are unmapped.
+		{"::ffff:10.0.0.0/104", []string{"10.0.0.0/8"}},
+		{"::ffff:172.31.250.2", []string{"172.31.250.2/32"}},
+		{"::ffff:172.31.250.2/128", []string{"172.31.250.2/32"}},
 	}
 	for _, tc := range tests {
 		got, err := ParseProxies(tc.in)
@@ -69,6 +73,14 @@ func TestParseProxies(t *testing.T) {
 			if got[i].String() != tc.want[i] {
 				t.Fatalf("%q: got %v, want %v", tc.in, got, tc.want)
 			}
+		}
+	}
+}
+
+func TestParseProxiesRejectsShortMappedPrefix(t *testing.T) {
+	for _, in := range []string{"::ffff:0.0.0.0/95", "::ffff:10.0.0.0/64", "not-an-ip"} {
+		if _, err := ParseProxies(in); err == nil {
+			t.Fatalf("%q: want an error", in)
 		}
 	}
 }

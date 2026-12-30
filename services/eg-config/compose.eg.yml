@@ -1,4 +1,5 @@
-# Purpose: EG override for helium-services (W1-D3): memory limits, log rotation, nginx healthcheck.
+# Purpose: EG override for helium-services (W1-D3): memory limits, log rotation, nginx healthcheck,
+# and (P4-10) our nginx.conf.j2 copy plus the eg-sync server and its maintenance job.
 # Usage (from services/eg-config):
 #   docker compose -f ../eg-services/compose.yml -f compose.eg.yml --env-file .env up -d
 # Why no paths here: relative paths in every -f file resolve against the folder of the FIRST
@@ -12,12 +13,44 @@ x-logging: &logging
     max-size: "10m"
     max-file: "3"
 
-# Limits total 960 MB, leaving half of a 2 GB VPS for the OS and image builds.
+# Limits total 960 MB for helium-services, leaving half of a 2 GB VPS for the OS and image builds;
+# eg-sync adds 256 MB (profile "sync", only once the sync domain exists).
 services:
   nginx:
     # Why the largest: tmpfs /tmp and /dev/shm (dictionaries, bangs) count against this limit.
     mem_limit: 512m
     logging: *logging
+    # Our copy of nginx.conf.j2 (architecture §5.3) over the vendored one. The wrapper fills the
+    # eg-sync host name, or drops the EG-SYNC block when EG_SYNC_DOMAIN is empty, then runs the
+    # upstream entrypoint unchanged except for the template path (/tmp is the tmpfs; the root
+    # filesystem stays read-only). "$$" is a literal "$" for the shell, not compose interpolation.
+    volumes:
+      - ../eg-config/nginx.conf.j2:/nginx.conf.j2:ro
+      # Same /tmp as upstream, size written as an integer: current compose drops upstream's
+      # "5.12e+8" (docker compose config shows "tmpfs: {}"), which leaves /tmp unbounded.
+      - type: tmpfs
+        target: /tmp
+        tmpfs: { size: 536870912 }
+    environment:
+      - EG_SYNC_DOMAIN=${EG_SYNC_DOMAIN:-}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        case "$$EG_SYNC_DOMAIN" in
+          "") sed '/# EG-SYNC BEGIN/,/# EG-SYNC END/d' /nginx.conf.j2 > /tmp/eg-nginx.conf.j2 ;;
+          *[!A-Za-z0-9.-]*) echo "EG_SYNC_DOMAIN has unexpected characters" >&2; exit 1 ;;
+          *) sed "s/{{ eg_sync_hostname }}/$$EG_SYNC_DOMAIN/g" /nginx.conf.j2 > /tmp/eg-nginx.conf.j2 ;;
+        esac
+        sed 's#/nginx.conf.j2#/tmp/eg-nginx.conf.j2#' /entrypoint.sh > /tmp/eg-entrypoint.sh
+        exec sh /tmp/eg-entrypoint.sh
+    # Why a second network: eg-sync is reachable only from nginx, on a fixed IPv4 address that
+    # eg-sync trusts for X-Forwarded-For (EG_SYNC_TRUSTED_PROXY). "default" must be listed again,
+    # or the override would drop nginx from it.
+    networks:
+      default: {}
+      eg_sync:
+        ipv4_address: 172.31.250.2
     # Why port 80: it answers 204 on any host name and does not depend on certificate validity.
     # nginx only starts once a certificate exists, so "healthy" still implies the cert step ran.
     healthcheck:
@@ -42,3 +75,86 @@ services:
   acme.sh:
     mem_limit: 64m
     logging: *logging
+
+  # eg-sync (P4-10). Profile "sync": helium-services' own deploy (infra/server/deploy.sh) neither
+  # builds nor starts it; infra/server/eg-sync/deploy.sh does, with --profile sync.
+  eg-sync:
+    profiles: ["sync"]
+    build:
+      context: ../eg-sync
+      target: server
+    # Why "localhost/" and pull_policy never: the image is only ever built here, and a pull must
+    # never fetch a same-named image from a public registry.
+    image: localhost/xenon-eg-sync:current
+    pull_policy: never
+    restart: unless-stopped
+    read_only: true
+    init: true
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging: *logging
+    # Secrets (EG_SYNC_JWT_SECRET, EG_SYNC_PRELOGIN_SECRET) live in services/eg-sync/.env (chmod 600).
+    # required: false keeps `docker compose config` working where the file doesn't exist (CI, the
+    # helium-services deploy); eg-sync itself refuses to start without its secrets.
+    env_file:
+      - path: ../eg-sync/.env
+        required: false
+    # Fixed here, so the nginx block and the trusted proxy always agree with the network.
+    environment:
+      - EG_SYNC_PORT=8081
+      - EG_SYNC_DB_PATH=/data/eg-sync.db
+      - EG_SYNC_TRUSTED_PROXY=172.31.250.2/32
+    volumes:
+      - eg_sync_data:/data
+    # Only nginx can reach it; no published port.
+    networks:
+      - eg_sync
+    healthcheck:
+      test: ["CMD", "/server", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # Daily job (architecture §7), run by cron: docker compose --profile sync run --rm eg-sync-maintenance
+  eg-sync-maintenance:
+    profiles: ["sync"]
+    build:
+      context: ../eg-sync
+      target: maintenance
+    image: localhost/xenon-eg-sync-maintenance:current
+    pull_policy: never
+    read_only: true
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging: *logging
+    # Its own file (template: services/eg-sync/maintenance.env.example): EG_BACKUP_REMOTE and
+    # rclone's RCLONE_CONFIG_<REMOTE>_* (write-only credentials). Never the server's JWT secrets.
+    env_file:
+      - path: ../eg-sync/maintenance.env
+        required: false
+    environment:
+      - EG_SYNC_DB_PATH=/data/eg-sync.db
+    volumes:
+      - eg_sync_data:/data
+      - type: tmpfs
+        target: /tmp
+        tmpfs: { size: 67108864 }
+    # Why the default network: the off-server copy needs the internet; eg-sync's network has none.
+    networks:
+      - default
+
+networks:
+  eg_sync:
+    internal: true
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+
+volumes:
+  eg_sync_data: {}
