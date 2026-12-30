@@ -88,6 +88,20 @@ func (h *Hasher) acquire(ctx context.Context) error {
 
 func (h *Hasher) release() { <-h.slots }
 
+// Occupy takes every hashing slot until the returned func is called, so
+// Hash and Verify wait and then fail with ErrBusy. Tests use it to drive
+// the 503 path; the server never calls it.
+func (h *Hasher) Occupy() func() {
+	for i := 0; i < cap(h.slots); i++ {
+		h.slots <- struct{}{}
+	}
+	return func() {
+		for i := 0; i < cap(h.slots); i++ {
+			<-h.slots
+		}
+	}
+}
+
 // Hash returns a PHC string: $argon2id$v=19$m=..,t=..,p=..$salt$hash.
 func (h *Hasher) Hash(ctx context.Context, secret []byte) (string, error) {
 	salt := make([]byte, saltLen)

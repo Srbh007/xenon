@@ -1,11 +1,22 @@
-# Purpose: test the eg-sync Go server on every change to it (P4 W1, decision P4W1-D2).
-# Why CI and not only the PC: -race needs cgo, which the Windows PC doesn't have set up.
+# Purpose: test the eg-sync Go server and its deploy files on every change to them (P4 W1 decision
+# P4W1-D2; P4 W2 adds the deploy job).
+# Why CI and not only the PC: -race needs cgo, which the Windows PC doesn't have set up, and the
+# PC has no Docker for the compose and nginx checks.
+# Actions are pinned by commit SHA (W1 handoff item 4); the tag is kept in the comment.
 name: server-test
 on:
   push:
-    paths: ['services/eg-sync/**', '.github/workflows/server-test.yml']
+    paths:
+      - 'services/eg-sync/**'
+      - 'services/eg-config/**'
+      - 'infra/server/eg-sync/**'
+      - '.github/workflows/server-test.yml'
   pull_request:
-    paths: ['services/eg-sync/**', '.github/workflows/server-test.yml']
+    paths:
+      - 'services/eg-sync/**'
+      - 'services/eg-config/**'
+      - 'infra/server/eg-sync/**'
+      - '.github/workflows/server-test.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,8 +28,10 @@ jobs:
       run:
         working-directory: services/eg-sync
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: services/eg-sync/go.mod
           cache-dependency-path: services/eg-sync/go.sum
@@ -31,3 +44,68 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: tests with the race detector
         run: go test -race -count=1 ./...
+
+  # Deploy files: compose override renders, nginx accepts our nginx.conf.j2 copy (with and
+  # without the eg-sync block), the images build, and the server image starts read-only and
+  # answers its healthcheck. Dummy values only; nothing is pushed or deployed.
+  deploy-config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: deploy script syntax and dry run
+        run: |
+          bash -n infra/server/deploy.sh
+          bash -n infra/server/eg-sync/deploy.sh
+          EG_SERVER_HOST=ci@example.invalid bash infra/server/eg-sync/deploy.sh --dry-run > /dev/null
+      - name: docker compose config
+        working-directory: services/eg-services
+        run: |
+          for domain in "" sync.example.com; do
+            EG_SYNC_DOMAIN="$domain" docker compose -f compose.yml -f ../eg-config/compose.eg.yml \
+              --env-file ../eg-config/.env.example --profile sync config -q
+          done
+      - name: nginx -t on the rendered config
+        env:
+          # Same image as services/eg-services/svc/nginx/Dockerfile.
+          NGINX_IMAGE: nginx:1.31-alpine3.24-slim@sha256:c293b28729906d97fa5302fce3bd79bd27a3ea9a5d9604e21c6ff0ebf14549fc
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/nginx"; mkdir -p "$work/certs"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+            -subj "/CN=svc.example.com" -keyout "$work/certs/private.key" -out "$work/certs/fullchain.pem"
+          tpl=services/eg-config/nginx.conf.j2
+          # The same two renderings as the entrypoint wrapper in compose.eg.yml, then upstream's sed.
+          sed "s/{{ eg_sync_hostname }}/sync.example.com/g" "$tpl" > "$work/with-sync.j2"
+          sed '/# EG-SYNC BEGIN/,/# EG-SYNC END/d' "$tpl" > "$work/without-sync.j2"
+          grep -q 'server_name sync.example.com;' "$work/with-sync.j2"
+          if grep -q 'eg-sync:8081' "$work/without-sync.j2"; then echo "EG-SYNC block not removed" >&2; exit 1; fi
+          for f in with-sync without-sync; do
+            sed "s/{{ services_hostname }}/svc.example.com/" "$work/$f.j2" > "$work/$f.conf"
+            docker run --rm -v "$work:/work:ro" -v "$work/certs:/certs:ro" \
+              --add-host ext_proxy:127.0.0.1 --add-host ext_proxy_backup:127.0.0.1 \
+              --add-host ubo_proxy:127.0.0.1 --add-host components.helium.computer:127.0.0.1 \
+              "$NGINX_IMAGE" nginx -t -c "/work/$f.conf"
+          done
+      - name: build images
+        working-directory: services/eg-sync
+        run: |
+          docker build --target server -t eg-sync-ci:server .
+          docker build --target maintenance -t eg-sync-ci:maintenance .
+      - name: server image starts read-only and is healthy
+        run: |
+          set -euo pipefail
+          docker run -d --name eg-sync-ci --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+            -e EG_SYNC_JWT_SECRET="ci-jwt-secret-0123456789abcdef0123456789abcdef" \
+            -e EG_SYNC_PRELOGIN_SECRET="ci-prelogin-secret-0123456789abcdef0123" \
+            -v eg-sync-ci-data:/data eg-sync-ci:server
+          for i in $(seq 1 20); do
+            if docker exec eg-sync-ci /server healthcheck; then break; fi
+            sleep 1
+          done
+          docker exec eg-sync-ci /server healthcheck
+          docker run --rm --read-only -v eg-sync-ci-data:/data --tmpfs /tmp eg-sync-ci:maintenance -only backup
+          docker logs eg-sync-ci | tail -5
+          docker rm -f eg-sync-ci

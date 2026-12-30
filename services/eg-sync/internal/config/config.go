@@ -105,6 +105,16 @@ func ParseProxies(v string) ([]netip.Prefix, error) {
 			continue
 		}
 		if p, err := netip.ParsePrefix(part); err == nil {
+			// Client addresses are unmapped before the check (parseAddr),
+			// so an IPv4-mapped prefix like ::ffff:10.0.0.0/104 would never
+			// match. Unmap it to 10.0.0.0/8; a mapped prefix shorter than
+			// /96 also covers real IPv6 space and is refused as a typo.
+			if p.Addr().Is4In6() {
+				if p.Bits() < 96 {
+					return nil, fmt.Errorf("EG_SYNC_TRUSTED_PROXY entry %q is an IPv4-mapped prefix shorter than /96; write the IPv4 CIDR instead", part)
+				}
+				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+			}
 			out = append(out, p.Masked())
 			continue
 		}
