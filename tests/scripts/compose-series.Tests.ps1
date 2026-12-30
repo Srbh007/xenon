@@ -11,8 +11,9 @@ Describe 'compose-series' {
         $eg = Join-Path $t 'browser\eg\series'
         $first = @(Get-Content (Join-Path $t 'browser\helium\patches\series') | Where-Object { $_ -and $_ -notmatch '#' })[0].Trim()
         # Why: these tests check compose logic, not today's EG patch list, so the temp copy starts with
-        # no EG patches and the expected count follows Helium's own series (it changes on every sync).
+        # no EG patches and no removals, and the expected count follows Helium's own series (it changes on every sync).
         Set-Content -LiteralPath $eg -Value '# EG patch series (empty in tests)' -Encoding ASCII
+        Set-Content -LiteralPath $remove -Value '# removals (empty in tests)' -Encoding ASCII
         $n = @(Get-Content (Join-Path $t 'browser\helium\patches\series') | ForEach-Object { ($_ -replace '#.*$', '').Trim() } | Where-Object { $_ }).Count
     }
     AfterEach { Remove-TempRoot $t }
