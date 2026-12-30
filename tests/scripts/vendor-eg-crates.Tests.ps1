@@ -155,3 +155,85 @@ Describe 'vendor-eg-crates mirror fallback' {
     }
     Remove-TempRoot $c.Temp
 }
+
+Describe 'vendor-eg-crates edge cases' {
+    $env:EG_CRATES_MIRROR = ''
+    It 'leaves no partial or temp folder when a later entry is unsafe' {
+        $c = New-Case 'fake' ($good + @(@{ Name = 'fake-0.1.0/../evil.txt'; Text = 'x' }))
+        (Invoke-Vendor $c).Code | Should Be 1
+        Test-Path -LiteralPath $c.Vendor | Should Be $false
+        Test-Path -LiteralPath ($c.Vendor + '.eg-tmp') | Should Be $false
+        Remove-TempRoot $c.Temp
+    }
+    It 'refuses backslash traversal and drive paths' {
+        foreach ($name in 'fake-0.1.0\..\..\evil.txt', 'C:\eg-evil.txt', '\eg-evil.txt') {
+            $c = New-Case 'fake' @(@{ Name = $name; Text = 'x' })
+            $run = Invoke-Vendor $c
+            $run.Code | Should Be 1
+            $run.Text | Should Match 'unsafe archive'
+            Remove-TempRoot $c.Temp
+        }
+    }
+    It 'checks the GNU long name, not only the header name' {
+        # The L record carries the real path of the entry that follows it.
+        $c = New-Case 'fake' @(@{ Name = '././@LongLink'; Type = '0'; Text = 'fake-0.1.0/../../evil.txt' }, @{ Name = 'fake-0.1.0/ok.rs'; Text = 'x' })
+        $file = Join-Path $c.Reg 'fake\fake-0.1.0.crate'
+        $gz = New-Object IO.Compression.GZipStream((New-Object IO.MemoryStream -ArgumentList @(, [IO.File]::ReadAllBytes($file))), [IO.Compression.CompressionMode]::Decompress)
+        $ms = New-Object IO.MemoryStream; $gz.CopyTo($ms); $gz.Dispose()
+        $tar = $ms.ToArray()
+        # Turn the first header into type L and redo its checksum.
+        $tar[156] = [byte][char]'L'
+        for ($i = 148; $i -lt 156; $i++) { $tar[$i] = 32 }
+        $sum = 0; for ($i = 0; $i -lt 512; $i++) { $sum += $tar[$i] }
+        $b = [Text.Encoding]::ASCII.GetBytes([Convert]::ToString($sum, 8).PadLeft(6, '0')); [Array]::Copy($b, 0, $tar, 148, 6); $tar[154] = 0
+        $out = New-Object IO.MemoryStream
+        $z = New-Object IO.Compression.GZipStream($out, [IO.Compression.CompressionMode]::Compress); $z.Write($tar, 0, $tar.Length); $z.Dispose()
+        [IO.File]::WriteAllBytes($file, $out.ToArray())
+        $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLower()
+        [IO.File]::WriteAllText($c.Lock, "fake 0.1.0 $sha`n")
+        $run = Invoke-Vendor $c
+        $run.Code | Should Be 1
+        $run.Text | Should Match 'parent'
+        Test-Path -LiteralPath $c.Vendor | Should Be $false
+        Remove-TempRoot $c.Temp
+    }
+    It 'writes nothing outside the crate folder for a dot-dot with a trailing space' {
+        $c = New-Case 'fake' @(@{ Name = 'fake-0.1.0/.. /.. /evil.txt'; Text = 'x' })
+        Invoke-Vendor $c | Out-Null
+        $outside = @(Get-ChildItem -LiteralPath $c.Temp -Recurse -Force -Filter 'evil.txt' | Where-Object { -not $_.FullName.Contains('\fake-v0_1\') })
+        $outside.Count | Should Be 0
+        Remove-TempRoot $c.Temp
+    }
+    It 'refuses every kind of malformed lock line' {
+        $c = New-Case 'fake' $good
+        $h = 'a' * 64
+        foreach ($line in "fake 0.1.0", "fake 0.1.0 $h extra", "../fake 0.1.0 $h", "fake 0.1 $h", "fake 0.1.0 $('a' * 63)", "fake 0.1.0/.. $h") {
+            [IO.File]::WriteAllText($c.Lock, "$line`n")
+            $run = Invoke-Vendor $c
+            $run.Code | Should Be 1
+            $run.Text | Should Match 'bad lock line 1'
+        }
+        Remove-TempRoot $c.Temp
+    }
+    It 'refuses a lock file with no crates' {
+        $c = New-Case 'fake' $good
+        [IO.File]::WriteAllText($c.Lock, "# only comments`n")
+        $run = Invoke-Vendor $c
+        $run.Code | Should Be 1
+        $run.Text | Should Match 'no crates'
+        Remove-TempRoot $c.Temp
+    }
+    It 'uses the mirror when the registry file has the wrong hash' {
+        $c = New-Case 'fake' $good
+        $mirror = Join-Path $c.Temp 'mirror'
+        New-Item -ItemType Directory -Path $mirror -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $c.Reg 'fake\fake-0.1.0.crate') -Destination $mirror
+        [IO.File]::WriteAllText((Join-Path $c.Reg 'fake\fake-0.1.0.crate'), 'tampered')
+        $env:EG_CRATES_MIRROR = 'file:///' + ($mirror -replace '\\', '/') + '/'
+        $run = Invoke-Vendor $c
+        $env:EG_CRATES_MIRROR = ''
+        $run.Code | Should Be 0
+        Test-Path -LiteralPath (Join-Path $c.Vendor 'src\lib.rs') | Should Be $true
+        Remove-TempRoot $c.Temp
+    }
+}
