@@ -1,0 +1,9 @@
+# Purpose: keep pinned GitHub actions and the eg-sync Go modules up to date (P4 W1 handoff item 4).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: gomod
+    directory: /services/eg-sync
+    schedule: { interval: weekly }

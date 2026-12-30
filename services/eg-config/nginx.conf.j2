@@ -1,0 +1,253 @@
+# Purpose: EG copy of helium-services' nginx.conf.j2 (architecture.md §5.3, P4-10).
+# compose.eg.yml mounts it over the vendored /nginx.conf.j2. Everything above the
+# EG-SYNC block is upstream's file unchanged; upstream-watch diffs it on every sync.
+# Our only addition is the eg-sync server block between the EG-SYNC markers. The
+# nginx entrypoint in compose.eg.yml fills {{ eg_sync_hostname }} from EG_SYNC_DOMAIN,
+# or deletes the block when EG_SYNC_DOMAIN is empty (sync not set up yet).
+user nginx;
+worker_processes auto;
+daemon off;
+
+error_log /dev/null crit;
+pid /tmp/nginx.pid;
+
+worker_rlimit_nofile 65536; 
+
+events {
+    worker_connections 10240;
+}
+
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+
+    access_log off;
+    error_log /dev/null crit;
+
+    server_tokens off;
+    client_max_body_size 64k;
+
+    sendfile on;
+    tcp_nopush on;
+
+    ssl_protocols TLSv1.3;
+    ssl_ecdh_curve X25519MLKEM768:SecP384r1MLKEM1024/secp384r1/X25519:prime256v1;
+    ssl_prefer_server_ciphers on;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    gzip on;
+    gzip_vary on;
+    gzip_static on;
+    gzip_types text/plain application/json "application/xml; charset=utf-8" "application/json; charset=utf-8";
+
+    keepalive_timeout 20s;
+
+    client_body_temp_path /tmp/client_temp;
+    proxy_temp_path       /tmp/proxy_temp_path;
+    fastcgi_temp_path     /tmp/fastcgi_temp;
+    uwsgi_temp_path       /tmp/uwsgi_temp;
+    scgi_temp_path        /tmp/scgi_temp;
+    proxy_cache_path      /tmp/ubo_cache levels=1:2 keys_zone=ubo:512k;
+
+    # HTTP fallback
+    server {
+        listen [::]:80 ipv6only=off default_server;
+        server_name _;
+
+        location = /connectivitycheck {
+            return 204;
+        }
+
+        location /.well-known/acme-challenge/ {
+            root /var/tmp/acme.sh/;
+        }
+
+        location / {
+            return 301 https://$host$request_uri;
+        }
+    }
+
+    server {
+        listen [::]:80;
+        server_name heliumconnectivitycheck.com;
+
+        location = /connectivitycheck {
+            return 204;
+        }
+
+        location / {
+            default_type text/plain;
+            return 200 "This domain is used by Helium (https://helium.computer) to detect captive portals.\n";
+        }
+    }
+
+    # HTTPS fallback
+    server {
+        listen [::]:443 ipv6only=off ssl default_server;
+        http2 on;
+
+        ssl_reject_handshake on;
+    }
+
+    upstream exts {
+        server ext_proxy:8000;
+        server ext_proxy_backup:8000 backup;
+    }
+
+    upstream components.helium.computer {
+        zone components 1m;
+        resolver 127.0.0.11;
+        server components.helium.computer:443 resolve;
+    }
+
+    # services
+    server {
+        listen [::]:443 ssl;
+
+        http2 on;
+
+        ssl_certificate /certs/fullchain.pem;
+        ssl_certificate_key /certs/private.key;
+
+        server_name {{ services_hostname }};
+
+        add_header Strict-Transport-Security "max-age=63072000" always;
+        add_header Alt-Svc clear always;
+
+        proxy_ssl_verify on;
+        proxy_ssl_server_name on;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+
+        location = / {
+            return 302 https://helium.computer;
+        }
+
+        location = /robots.txt {
+            add_header Content-Type text/plain;
+            return 200 "User-agent: *\nDisallow: /\n";
+        }
+
+        location = /bangs.json {
+            add_header Cache-Control "public, max-age=86400, stale-if-error=604800";
+            add_header Access-Control-Allow-Origin *;
+            root /dev/shm/bangs;
+        }
+
+        location = /connectivitycheck {
+            return 204;
+        }
+
+        location /dict {
+            gzip_static always;
+            root /dev/shm/dictionaries;
+
+            autoindex on;
+            sub_filter ".gz" "";
+            sub_filter_once off;
+        }
+
+        location = /ext/proxy {
+            proxy_pass http://exts/proxy;
+        }
+
+        location /ext/ {
+            proxy_pass http://exts/;
+        }
+
+        location = /com {
+            proxy_pass https://components.helium.computer/;
+            proxy_set_header Accept-Encoding "";
+            sub_filter_types application/json;
+            sub_filter_once off;
+            sub_filter "https://components.helium.computer/files/" "https://$host/com/files/";
+        }
+
+        location /com/files/ {
+            proxy_pass https://components.helium.computer/files/;
+            proxy_buffering off;
+        }
+
+        location /ubo/ {
+            proxy_pass http://ubo_proxy:8000/;
+            proxy_pass_request_body off;
+        }
+    }
+
+    # EG-SYNC BEGIN
+    # eg-sync (architecture.md §5.2). TLS ends here like the services block, with the
+    # same certificate: the eg-sync deploy adds EG_SYNC_DOMAIN to it as a second name.
+    # Per-IP limits for the object route (zones must sit in the http context).
+    limit_conn_zone $binary_remote_addr zone=eg_sync_conn:1m;
+    limit_req_zone $binary_remote_addr zone=eg_sync_objects:1m rate=20r/s;
+
+    server {
+        listen [::]:443 ssl;
+
+        http2 on;
+
+        ssl_certificate /certs/fullchain.pem;
+        ssl_certificate_key /certs/private.key;
+
+        server_name {{ eg_sync_hostname }};
+
+        add_header Strict-Transport-Security "max-age=63072000" always;
+        add_header Alt-Svc clear always;
+        add_header X-Content-Type-Options nosniff always;
+
+        # JSON bodies are at most 64 KiB (eg-sync's own cap); only the object route below
+        # takes vault objects (up to 16 MiB, Helium's limit).
+        client_max_body_size 64k;
+        client_body_timeout 30s;
+        send_timeout 30s;
+        # Why off: gzip would turn the strong object ETags into weak ones (W/"..."),
+        # and the data is ciphertext that doesn't compress anyway.
+        gzip off;
+
+        # Why a variable and Docker's resolver: nginx must start (and keep serving the
+        # services block) even while the eg-sync container is down or not created yet.
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        set $eg_sync http://eg-sync:8081;
+
+        # Inherited by every location below (none sets its own proxy_set_header).
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        # eg-sync trusts this header only from the nginx address in
+        # EG_SYNC_TRUSTED_PROXY and reads it right to left.
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 35s;
+        proxy_read_timeout 35s;
+
+        location = /health {
+            proxy_pass $eg_sync;
+        }
+
+        # Vault objects: 17m body cap, streamed both ways (no 16 MiB temp copies in the
+        # nginx tmpfs), at most 4 at once and 20/s (burst 100) per client address.
+        # Quoted: a regex with "{" or "}" must be, or nginx reads the brace as a block.
+        location ~ "^/v1/vaults/[0-9a-f-]{36}/objects/[A-Za-z0-9._-]{1,64}$" {
+            client_max_body_size 17m;
+            proxy_request_buffering off;
+            proxy_buffering off;
+            # Why 2: eg-sync holds 3 object slots; with buffering off a slow reader keeps one busy, so one client must not take them all.
+            limit_conn eg_sync_conn 2;
+            limit_conn_status 429;
+            limit_req zone=eg_sync_objects burst=100 nodelay;
+            limit_req_status 429;
+            proxy_pass $eg_sync;
+        }
+
+        location /v1/ {
+            proxy_pass $eg_sync;
+        }
+
+        location / {
+            return 404;
+        }
+    }
+    # EG-SYNC END
+}

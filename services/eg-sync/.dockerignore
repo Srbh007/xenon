@@ -1,0 +1,8 @@
+# Purpose: keep secrets and local files out of the build context; only the
+# Go sources are needed (see Dockerfile COPY lines).
+.env
+*.env
+*.db
+*.db-*
+backups/
+**/*_test.go

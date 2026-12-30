@@ -50,14 +50,16 @@ func (s *Server) handleRewrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := auth.AttemptKey(s.PreloginSecret, scopeRewrap, s.clientKey(r), c.Sub)
-	if !s.reserve(w, r, key, auth.LoginBackoff) {
+	release, reserved := s.reserve(w, r, key, auth.LoginBackoff)
+	if !reserved {
 		return
 	}
+	defer release()
 	a, err := s.Store.AccountByID(r.Context(), c.Sub)
 	found := err == nil
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.Log.Error("rewrap: lookup failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	ok, err = s.Hasher.Verify(r.Context(), a.AuthHash, found, req.LoginKey)
@@ -93,14 +95,16 @@ func (s *Server) handleRecover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := auth.AttemptKey(s.PreloginSecret, scopeRecover, s.clientKey(r), email)
-	if !s.reserve(w, r, key, auth.RecoverLimit) {
+	release, reserved := s.reserve(w, r, key, auth.RecoverLimit)
+	if !reserved {
 		return
 	}
+	defer release()
 	a, err := s.Store.AccountByEmail(r.Context(), email)
 	found := err == nil
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.Log.Error("recover: lookup failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	// Dummy verify for an unknown email, like login.
@@ -133,7 +137,7 @@ func (s *Server) replaceKeys(w http.ResponseWriter, r *http.Request, key, accoun
 	}
 	if err != nil {
 		s.Log.Error("replace keys failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	s.clear(r, key)

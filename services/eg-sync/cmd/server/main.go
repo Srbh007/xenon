@@ -8,6 +8,8 @@
 //
 //	server                       run the HTTP server
 //	server invite -email a@b.c   print a new invite code once (valid -days, default 7)
+//	server healthcheck           exit 0 if this container's /health answers 200
+//	                             (the image is distroless: no curl for Docker)
 package main
 
 import (
@@ -51,6 +53,9 @@ func run(args []string, log *slog.Logger, out io.Writer) error {
 	if len(args) > 0 && args[0] == "invite" {
 		return runInvite(args[1:], cfg, out)
 	}
+	if len(args) > 0 && args[0] == "healthcheck" {
+		return healthcheck(cfg.Port)
+	}
 	return serve(cfg, log)
 }
 
@@ -87,6 +92,21 @@ func runInvite(args []string, cfg config.Config, out io.Writer) error {
 	}
 	_, err = fmt.Fprintf(out, "invite for %s (expires %s):\n%s\n", e, exp.UTC().Format(time.RFC3339), code)
 	return err
+}
+
+// healthcheck asks the local server's /health with a short timeout.
+func healthcheck(port int) error {
+	c := &http.Client{Timeout: 3 * time.Second}
+	res, err := c.Get("http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) + "/health")
+	if err != nil {
+		return fmt.Errorf("healthcheck: %w", err)
+	}
+	defer res.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthcheck: status %d", res.StatusCode)
+	}
+	return nil
 }
 
 // pruneLoop deletes login_attempts rows whose wait ended more than 24 h ago,

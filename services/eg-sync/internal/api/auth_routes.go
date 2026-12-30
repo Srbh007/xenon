@@ -7,6 +7,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -75,18 +76,35 @@ func compactParams(raw json.RawMessage) (string, bool) {
 // advance under policy, before any Argon2 runs. Why book first: with a
 // separate check and record, a burst of parallel guesses would all pass the
 // check before the first failure was written. A success calls clear.
-func (s *Server) reserve(w http.ResponseWriter, r *http.Request, key string, policy func(int) (time.Duration, int)) bool {
-	wait, ok, err := s.Store.ReserveAttempt(r.Context(), key, s.Now().Unix(), policy)
+//
+// The returned func must be deferred: if the handler ends with a 5xx (503
+// busy hasher, a DB error), no guess was checked, so the booking is
+// released and an overloaded server doesn't push honest users into backoff
+// (W1 handoff item 1).
+func (s *Server) reserve(w http.ResponseWriter, r *http.Request, key string, policy func(int) (time.Duration, int)) (func(), bool) {
+	b, wait, ok, err := s.Store.ReserveAttemptBooked(r.Context(), key, s.Now().Unix(), policy)
 	if err != nil {
 		s.Log.Error("backoff: reserve failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
-		return false
+		s.internalError(w, r, err)
+		return func() {}, false
 	}
 	if !ok {
 		tooMany(w, wait)
-		return false
+		return func() {}, false
 	}
-	return true
+	return func() {
+		sw, isSW := w.(*statusWriter)
+		if !isSW || sw.status < 500 {
+			return
+		}
+		// The request context may be the reason for the 5xx (deadline), so
+		// the release gets its own short one.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
+		defer cancel()
+		if err := s.Store.ReleaseAttempt(ctx, b); err != nil {
+			s.Log.Error("backoff: release failed", "err", err)
+		}
+	}, true
 }
 
 // clear forgets key's failures after a success.
@@ -135,15 +153,17 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := auth.AttemptKey(s.PreloginSecret, scopeRegister, s.clientKey(r), email)
-	if !s.reserve(w, r, key, auth.LoginBackoff) {
+	release, reserved := s.reserve(w, r, key, auth.LoginBackoff)
+	if !reserved {
 		return
 	}
+	defer release()
 	inviteHash := auth.HashInvite(req.Invite)
 	now := s.Now().Unix()
 	ok, err := s.Store.InviteUsable(r.Context(), inviteHash, email, now)
 	if err != nil {
 		s.Log.Error("register: invite check failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	if !ok {
@@ -163,7 +183,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	id, err := auth.NewID()
 	if err != nil {
 		s.Log.Error("register: id failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	acct := store.Account{ID: id, Email: email, AuthHash: authHash, KDFSalt: req.KDFSalt, KDFParams: params,
@@ -176,7 +196,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		s.Log.Error("register: store failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	s.clear(r, key)
@@ -214,7 +234,7 @@ func (s *Server) handlePrelogin(w http.ResponseWriter, r *http.Request) {
 		resp = preloginResp{KDFSalt: a.KDFSalt, KDFParams: json.RawMessage(a.KDFParams)}
 	case !errors.Is(err, store.ErrNotFound):
 		s.Log.Error("prelogin: lookup failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -247,14 +267,16 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := auth.AttemptKey(s.PreloginSecret, scopeLogin, s.clientKey(r), email)
-	if !s.reserve(w, r, key, auth.LoginBackoff) {
+	release, reserved := s.reserve(w, r, key, auth.LoginBackoff)
+	if !reserved {
 		return
 	}
+	defer release()
 	a, err := s.Store.AccountByEmail(r.Context(), email)
 	found := err == nil
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.Log.Error("login: lookup failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	// One Argon2 run on both paths (dummy hash when !found).
@@ -272,19 +294,19 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	deviceID, err := auth.NewID()
 	if err != nil {
 		s.Log.Error("login: id failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	familyID, err := auth.NewID()
 	if err != nil {
 		s.Log.Error("login: id failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	refresh, rid, rhash, err := auth.NewRefresh()
 	if err != nil {
 		s.Log.Error("login: refresh failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	now := s.Now()
@@ -294,13 +316,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		now.Unix())
 	if err != nil {
 		s.Log.Error("login: session failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	access, err := s.Tokens.IssueAccess(a.ID, deviceID, now)
 	if err != nil {
 		s.Log.Error("login: access failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, loginResp{AccessToken: access, RefreshToken: refresh, DeviceID: deviceID, WrappedDataKey: a.WrappedDataKey})
@@ -328,9 +350,11 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	// the per-IP limiter is enough against guessing.
 	id, hash, ok := auth.ParseRefresh(req.RefreshToken)
 	key := auth.AttemptKey(s.PreloginSecret, scopeRefresh, s.clientKey(r), id)
-	if !s.reserve(w, r, key, auth.LoginBackoff) {
+	release, reserved := s.reserve(w, r, key, auth.LoginBackoff)
+	if !reserved {
 		return
 	}
+	defer release()
 	if !ok {
 		writeError(w, http.StatusUnauthorized, msgBadToken)
 		return
@@ -338,7 +362,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	next, nid, nhash, err := auth.NewRefresh()
 	if err != nil {
 		s.Log.Error("refresh: new token failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	now := s.Now()
@@ -354,14 +378,14 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		s.Log.Error("refresh: rotate failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	s.clear(r, key)
 	access, err := s.Tokens.IssueAccess(accountID, deviceID, now)
 	if err != nil {
 		s.Log.Error("refresh: access failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, tokenPair{AccessToken: access, RefreshToken: next})

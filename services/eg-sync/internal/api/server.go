@@ -45,8 +45,12 @@ type Server struct {
 	// TrustedProxies (EG_SYNC_TRUSTED_PROXY) may set the client IP through
 	// X-Forwarded-For; see clientAddr.
 	TrustedProxies []netip.Prefix
+	// HandlerTimeout is the per-request deadline (rule G1). Zero means
+	// handlerTimeout; tests shorten it to reach the busy path quickly.
+	HandlerTimeout time.Duration
 
-	limiter *ipLimiter
+	limiter   *ipLimiter
+	objectSem chan struct{} // objectSlots; see acquireObjectSlot
 }
 
 // New fills defaults and returns a ready Server.
@@ -60,10 +64,14 @@ func New(s Server) *Server {
 	if s.Version == "" {
 		s.Version = "dev"
 	}
+	if s.HandlerTimeout <= 0 {
+		s.HandlerTimeout = handlerTimeout
+	}
 	if s.AuthRatePerMin <= 0 {
 		s.AuthRatePerMin = 60
 	}
 	s.limiter = newIPLimiter(s.AuthRatePerMin, s.Now)
+	s.objectSem = make(chan struct{}, objectSlots)
 	return &s
 }
 
@@ -83,6 +91,23 @@ func (s *Server) Handler() http.Handler {
 	for pattern, h := range authRoutes {
 		mux.Handle(pattern, s.rateLimit(h))
 	}
+
+	// Sync traffic (many object reads and writes per minute) is not put
+	// under the auth limiter; the access token and DeviceActive guard it.
+	accessRoutes := map[string]http.HandlerFunc{
+		"GET /v1/vaults":                     s.handleListVaults,
+		"POST /v1/vaults":                    s.handleCreateVault,
+		"GET /v1/vaults/{uuid}/objects/{id}": s.handleGetObject,
+		"PUT /v1/vaults/{uuid}/objects/{id}": s.handlePutObject,
+		"POST /v1/vaults/{uuid}/collect":     s.handleCollect,
+		"GET /v1/devices":                    s.handleListDevices,
+		"DELETE /v1/devices/{id}":            s.handleRevokeDevice,
+	}
+	for pattern, h := range accessRoutes {
+		mux.Handle(pattern, s.requireAccess(h))
+	}
+	// Account deletion runs Argon2, so it gets the auth limiter too.
+	mux.Handle("DELETE /v1/account", s.rateLimit(s.requireAccess(s.handleDeleteAccount)))
 	return s.recoverPanic(s.accessLog(s.deadline(jsonMuxErrors(mux))))
 }
 
@@ -92,8 +117,12 @@ func (s *Server) Handler() http.Handler {
 func jsonMuxErrors(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h, pattern := mux.Handler(r)
+		if rt, ok := r.Context().Value(routeKey).(*string); ok {
+			*rt = pattern // for the access log; "" = no route matched
+		}
 		if pattern != "" {
-			h.ServeHTTP(w, r)
+			// mux.ServeHTTP, not h: only the mux fills r.PathValue.
+			mux.ServeHTTP(w, r)
 			return
 		}
 		rec := &captureWriter{header: http.Header{}, status: http.StatusNotFound}
@@ -160,7 +189,7 @@ func (s *Server) recoverPanic(next http.Handler) http.Handler {
 			if v == http.ErrAbortHandler {
 				panic(v)
 			}
-			s.Log.Error("panic", "path", r.URL.Path, "panic", fmt.Sprint(v))
+			s.Log.Error("panic", "method", r.Method, "panic", fmt.Sprint(v))
 			if !sw.wrote {
 				writeError(sw, http.StatusInternalServerError, "internal error")
 			}
@@ -188,9 +217,10 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// accessLog writes one JSON line per request. Only method, path, status and
-// time: never headers (tokens) or bodies (keys), per rule R5. Query strings
-// are dropped too.
+// accessLog writes one JSON line per request: method, the matched route
+// pattern (e.g. "PUT /v1/vaults/{uuid}/objects/{id}", never the real path,
+// which holds vault uuids, object digests and device ids), status and time.
+// Never headers (tokens), bodies (keys) or query strings, per rule R5.
 func (s *Server) accessLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now() // wall clock, not s.Now: tests freeze s.Now
@@ -198,8 +228,12 @@ func (s *Server) accessLog(next http.Handler) http.Handler {
 		if !ok {
 			sw = &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		}
-		next.ServeHTTP(sw, r)
-		s.Log.Info("request", "method", r.Method, "path", r.URL.Path, "status", sw.status,
+		route := new(string)
+		next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), routeKey, route)))
+		if *route == "" {
+			*route = "unmatched"
+		}
+		s.Log.Info("request", "method", r.Method, "route", *route, "status", sw.status,
 			"ms", time.Since(start).Milliseconds())
 	})
 }
@@ -208,7 +242,7 @@ func (s *Server) accessLog(next http.Handler) http.Handler {
 // hashing queue honour it.
 func (s *Server) deadline(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), handlerTimeout)
+		ctx, cancel := context.WithTimeout(r.Context(), s.HandlerTimeout)
 		defer cancel()
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -227,7 +261,10 @@ func (s *Server) rateLimit(next http.Handler) http.Handler {
 
 type ctxKey int
 
-const claimsKey ctxKey = 1
+const (
+	claimsKey ctxKey = 1
+	routeKey  ctxKey = 2 // *string the mux wrapper fills for accessLog
+)
 
 // requireAccess checks the Bearer access token and that its device is still
 // live, then passes the claims on in the context.
@@ -247,7 +284,7 @@ func (s *Server) requireAccess(next http.HandlerFunc) http.HandlerFunc {
 		ok, err := s.Store.DeviceActive(r.Context(), c.Did, c.Sub)
 		if err != nil {
 			s.Log.Error("auth: device check failed", "err", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+			s.internalError(w, r, err)
 			return
 		}
 		if !ok {
@@ -295,8 +332,38 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
+// internalError answers a failed store or crypto call. When the server is
+// only overloaded (the request deadline passed, or SQLite stayed busy,
+// locked or was interrupted by the deadline) it is 503 with Retry-After, so
+// clients back off and retry; anything else is 500. A 5xx after a backoff
+// booking releases it either way (see reserve).
+func (s *Server) internalError(w http.ResponseWriter, r *http.Request, err error) {
+	if r.Context().Err() != nil || errors.Is(err, context.DeadlineExceeded) || sqliteBusy(err) {
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusServiceUnavailable, "busy")
+		return
+	}
+	writeError(w, http.StatusInternalServerError, "internal error")
+}
+
+// sqliteBusy reports SQLITE_BUSY (5), SQLITE_LOCKED (6) or SQLITE_INTERRUPT
+// (9) from the driver, by its Code method, so this package needs no import
+// of the driver.
+func sqliteBusy(err error) bool {
+	var c interface{ Code() int }
+	if !errors.As(err, &c) {
+		return false
+	}
+	switch c.Code() & 0xff {
+	case 5, 6, 9:
+		return true
+	}
+	return false
+}
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store") // responses carry tokens and wrapped keys
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v) // the client went away; nothing useful to do
