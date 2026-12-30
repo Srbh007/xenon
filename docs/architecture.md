@@ -162,15 +162,15 @@ Each card lists its handler's methods. Each page makes one handler call on load 
 | `POST /v1/auth/rewrap` | access + current `login_key` | `{login_key, new_login_key, new_kdf_salt, new_kdf_params, new_wrapped_data_key}` | 204 (passphrase change); revokes every other device's token family, since a passphrase change often means a device was lost | 401, 429 |
 | `POST /v1/auth/recover` | `recovery_login_key` | `{email, recovery_login_key, new_login_key, new_kdf_salt, new_kdf_params, new_wrapped_data_key}` | 204; revokes all token families | 401 (dummy verify for unknown email), 429 (3 tries / hour per IP + email) |
 | `GET /v1/vaults` | access | — | `[{uuid, name, wrapped_vault_key, created_at}]` | 401 |
-| `POST /v1/vaults` | access | `{uuid (lowercase), name, wrapped_vault_key (optional)}` | 201 new, 200 when this account already owns the uuid (Helium's create is idempotent by vault uuid); both carry the vault JSON | 400, 401, 409 owned by another account |
+| `POST /v1/vaults` | access | `{uuid (lowercase), name, wrapped_vault_key (optional)}` | 201 new, 200 when this account already owns the uuid (Helium's create is idempotent by vault uuid); both carry the vault JSON | 400, 401, 409 owned by another account, 507 `{error: "vault limit"}` at 64 vaults per account (50 profiles + spare) |
 | `GET /v1/vaults/{uuid}/objects/{id}` | access | `?max_bytes=` (optional; default and cap 16 MiB) | bytes, `ETag: "<revision>"` (quoted) | 400, 401, 404 (also for a vault of another account), 413 over max_bytes |
-| `PUT /v1/vaults/{uuid}/objects/{id}` | access | bytes + `If-None-Match: *` (must be absent) **or** `If-Match: <revision>` (quoted or bare); optional `X-Retention-Epoch` | `{revision}` (128 random bits, base64url) | 400 both headers, 401, 404, 412 condition failed (Helium's kConflict), 413 over 16 MiB, 428 neither header, 507 over quota (only writes that grow usage) |
-| `POST /v1/vaults/{uuid}/collect` | access | `{min_epoch}` | 204; the highest `min_epoch` sent is kept | 400, 401, 404 |
-
-Object ids are 1-64 bytes of `[A-Za-z0-9._-]` and revisions 1-4096 bytes (Helium `sync_vault_limits.h`). Helium stores the vault key envelope as an ordinary object (`helium-vault-key-envelope-v1`), so `wrapped_vault_key` on create may be empty.
+| `PUT /v1/vaults/{uuid}/objects/{id}` | access | bytes + `If-None-Match: *` (must be absent) **or** `If-Match: <revision>` (quoted or bare); optional `X-Retention-Epoch` (0 to 2^31-1, Helium's `long`) | `{revision}` (128 random bits, base64url) | 400 both headers, 401, 404, 412 condition failed (Helium's kConflict), 413 over 16 MiB, 428 neither header, 507 over quota (only writes that grow usage) |
+| `POST /v1/vaults/{uuid}/collect` | access | `{min_epoch}` (0 to 2^31-1) | 204; the highest `min_epoch` sent is kept | 400, 401, 404 |
 | `GET /v1/devices` | access | — | `[{id, name, platform, last_seen, current}]` | 401 |
 | `DELETE /v1/devices/{id}` | access | — | 204 (revokes its tokens) | 401, 404 |
-| `DELETE /v1/account` | access + `login_key` again | `{login_key}` | 204 (live data deleted within 24 h; encrypted backups expire within 30 days) | 400, 401, 429 |
+| `DELETE /v1/account` | access + `login_key` again | `{login_key}` | 204 (live data deleted within 24 h; local backups, plain SQLite on the server disk, age out within 7 days; off-server copies within 30 days by the target's lifecycle rule, encrypted only when `EG_BACKUP_REMOTE` is an rclone crypt remote) | 400, 401, 429 |
+
+Object ids are 1-64 bytes of `[A-Za-z0-9._-]` and revisions 1-4096 bytes (Helium `sync_vault_limits.h`). Helium stores the vault key envelope as an ordinary object (`helium-vault-key-envelope-v1`), so `wrapped_vault_key` on create may be empty.
 
 **Encodings and limits (P4 W1, 30 Dec).** Byte fields in JSON (`login_key`, salts, wrapped keys) are standard base64. `kdf_salt` is 16 bytes. `kdf_params` is a JSON object of at most 1 KiB, stored compactly and returned unchanged; the browser always uses the default `{"alg":"argon2id","m":65536,"t":3,"p":1}`, so real accounts can't be told apart from unknown emails by their params. JSON bodies are capped at 64 KiB (413) and unknown fields are rejected. Every error is JSON. Refresh tokens are `<uuid>.<256-bit secret>`; only the SHA-256 is stored. After rewrap or recover, other devices' access tokens stay valid until they expire (at most 15 min); their refresh tokens are revoked at once.
 
@@ -242,7 +242,7 @@ Phase 4: eg-sync gets its server block through our own copy of `nginx.conf.j2` i
 | `EG_WINSPARKLE_AUTHENTICODE_ORG` | windows build (GitHub variable) | the certificate O= the updater also accepts; empty until a certificate exists (Q6). WinSparkle is built in only when both WinSparkle variables are set |
 | `EG_COMPONENT_PRIVATE_KEY` | eg-services `/com` | (secret) signs component manifests |
 | `EG_APPCAST_PRIVATE_KEY` | release workflow | (secret, EdDSA) |
-Secrets: build secrets (`EG_APPCAST_PRIVATE_KEY`, later `EG_SIGNING_PROFILE`) live only in GitHub Actions secrets, never in the public repo, and are used only by jobs on `main` (never on pull requests from forks). Server secrets live in the server's env file (`chmod 600`, rotated every 90 days). Backups keep 30 days, so deleted accounts in them expire.
+Secrets: build secrets (`EG_APPCAST_PRIVATE_KEY`, later `EG_SIGNING_PROFILE`) live only in GitHub Actions secrets, never in the public repo, and are used only by jobs on `main` (never on pull requests from forks). Server secrets live in the server's env file (`chmod 600`, rotated every 90 days). Local database backups keep 7 days and off-server copies 30 days (lifecycle rule), so deleted accounts in them expire.
 
 ## 7. Jobs and crons (merged where schedules are close, rule S9)
 | Job | Where | When | What |

@@ -202,7 +202,9 @@ step "7/8 daily maintenance cron (03:00 IST = 21:30 UTC)"
 remote 60 "$DIR" <<'REMOTE' || fail "cron install failed"
 [ "$(date +%Z)" = UTC ] || echo "WARNING: server time zone is $(date +%Z), not UTC; the job will not run at 03:00 IST" >&2
 mark="# xenon-eg-sync-maintenance"
-line="30 21 * * * cd $1/services/eg-services && COMPOSE_FILE=compose.yml:../eg-config/compose.eg.yml COMPOSE_PROFILES=sync timeout 3600 docker compose run --rm --no-deps eg-sync-maintenance 2>&1 | logger -t eg-sync-maintenance $mark"
+# Why capture first: "| logger" would hide the job's exit code. Output and "exit=N" go to syslog;
+# a failed run is logged at user.err so it stands out. (No "%" here: cron treats it as a newline.)
+line="30 21 * * * cd $1/services/eg-services && out=\$(COMPOSE_FILE=compose.yml:../eg-config/compose.eg.yml COMPOSE_PROFILES=sync timeout 3600 docker compose run --rm --no-deps eg-sync-maintenance 2>&1); rc=\$?; if [ \$rc -eq 0 ]; then pri=user.info; else pri=user.err; fi; { echo \"\$out\"; echo \"exit=\$rc\"; } | logger -p \$pri -t eg-sync-maintenance $mark"
 { crontab -l 2>/dev/null | grep -vF "$mark" || true; echo "$line"; } | crontab -
 REMOTE
 

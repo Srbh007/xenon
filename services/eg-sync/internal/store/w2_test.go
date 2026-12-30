@@ -5,6 +5,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -79,5 +80,25 @@ func TestPurgeExpired(t *testing.T) {
 	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM refresh_tokens`).Scan(&left)
 	if left != tokensBefore-1 {
 		t.Fatalf("tokens left %d of %d", left, tokensBefore)
+	}
+}
+
+func TestOpenExistingChecksSchema(t *testing.T) {
+	s, path := openTemp(t)
+	ctx := context.Background()
+	_ = s.Close()
+	st, err := OpenExisting(ctx, path)
+	if err != nil {
+		t.Fatalf("current schema refused: %v", err)
+	}
+	if err := st.MarkSchemaForTest(ctx, 999); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	if _, err := OpenExisting(ctx, path); !errors.Is(err, ErrSchemaMismatch) {
+		t.Fatalf("newer schema = %v, want ErrSchemaMismatch", err)
+	}
+	if _, err := OpenExisting(ctx, path+".missing"); err == nil {
+		t.Fatal("missing file accepted")
 	}
 }

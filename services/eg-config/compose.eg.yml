@@ -106,6 +106,10 @@ services:
       - EG_SYNC_PORT=8081
       - EG_SYNC_DB_PATH=/data/eg-sync.db
       - EG_SYNC_TRUSTED_PROXY=172.31.250.2/32
+      # Why 180MiB under mem_limit 256m: the Go GC works harder before the kernel OOM-kills.
+      # Worst case: 3 object slots x (16 MiB body + 16 MiB SQLite copy) ≈ 100 MiB, Argon2
+      # 4 x 19 MiB = 76 MiB, so ~180 MiB heap peak; the rest is runtime, stacks, page cache.
+      - GOMEMLIMIT=180MiB
     volumes:
       - eg_sync_data:/data
     # Only nginx can reach it; no published port.

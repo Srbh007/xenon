@@ -178,6 +178,10 @@ http {
     # EG-SYNC BEGIN
     # eg-sync (architecture.md §5.2). TLS ends here like the services block, with the
     # same certificate: the eg-sync deploy adds EG_SYNC_DOMAIN to it as a second name.
+    # Per-IP limits for the object route (zones must sit in the http context).
+    limit_conn_zone $binary_remote_addr zone=eg_sync_conn:1m;
+    limit_req_zone $binary_remote_addr zone=eg_sync_objects:1m rate=20r/s;
+
     server {
         listen [::]:443 ssl;
 
@@ -192,9 +196,9 @@ http {
         add_header Alt-Svc clear always;
         add_header X-Content-Type-Options nosniff always;
 
-        # Vault objects are up to 16 MiB (Helium's limit); 17m leaves room for nothing
-        # else, since JSON bodies are capped at 64 KiB by eg-sync itself.
-        client_max_body_size 17m;
+        # JSON bodies are at most 64 KiB (eg-sync's own cap); only the object route below
+        # takes vault objects (up to 16 MiB, Helium's limit).
+        client_max_body_size 64k;
         client_body_timeout 30s;
         send_timeout 30s;
         # Why off: gzip would turn the strong object ETags into weak ones (W/"..."),
@@ -206,25 +210,38 @@ http {
         resolver 127.0.0.11 valid=10s ipv6=off;
         set $eg_sync http://eg-sync:8081;
 
+        # Inherited by every location below (none sets its own proxy_set_header).
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        # eg-sync trusts this header only from the nginx address in
+        # EG_SYNC_TRUSTED_PROXY and reads it right to left.
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 35s;
+        proxy_read_timeout 35s;
+
         location = /health {
             proxy_pass $eg_sync;
-            proxy_set_header Host $host;
-            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        }
+
+        # Vault objects: 17m body cap, streamed both ways (no 16 MiB temp copies in the
+        # nginx tmpfs), at most 4 at once and 20/s (burst 100) per client address.
+        # Quoted: a regex with "{" or "}" must be, or nginx reads the brace as a block.
+        location ~ "^/v1/vaults/[0-9a-f-]{36}/objects/[A-Za-z0-9._-]{1,64}$" {
+            client_max_body_size 17m;
+            proxy_request_buffering off;
+            proxy_buffering off;
+            limit_conn eg_sync_conn 4;
+            limit_conn_status 429;
+            limit_req zone=eg_sync_objects burst=100 nodelay;
+            limit_req_status 429;
+            proxy_pass $eg_sync;
         }
 
         location /v1/ {
             proxy_pass $eg_sync;
-            proxy_http_version 1.1;
-            proxy_set_header Connection "";
-            proxy_set_header Host $host;
-            # eg-sync trusts this header only from the nginx address in
-            # EG_SYNC_TRUSTED_PROXY and reads it right to left.
-            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-            proxy_set_header X-Forwarded-Proto https;
-            proxy_connect_timeout 5s;
-            proxy_send_timeout 35s;
-            proxy_read_timeout 35s;
-            proxy_buffering on;
         }
 
         location / {

@@ -23,9 +23,14 @@ var (
 	ErrConflict = errors.New("store: write condition failed")
 	// ErrQuota: the write would take the account over quota_bytes (507).
 	ErrQuota = errors.New("store: account quota exceeded")
+	// ErrVaultLimit: the account already has MaxVaultsPerAccount (507).
+	ErrVaultLimit = errors.New("store: vault limit reached")
 	// ErrTooLarge: the object is bigger than the reader's max_bytes (413).
 	ErrTooLarge = errors.New("store: object larger than max_bytes")
 )
+
+// MaxVaultsPerAccount caps vaults (one per profile): 50 profiles + spare.
+const MaxVaultsPerAccount = 64
 
 // Vault is one row of vaults.
 type Vault struct {
@@ -78,6 +83,13 @@ func (s *Store) CreateVault(ctx context.Context, accountID string, v Vault, now 
 			return nil
 		case !errors.Is(err, sql.ErrNoRows):
 			return fmt.Errorf("check vault: %w", err)
+		}
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM vaults WHERE account_id = ?`, accountID).Scan(&n); err != nil {
+			return fmt.Errorf("count vaults: %w", err)
+		}
+		if n >= MaxVaultsPerAccount {
+			return ErrVaultLimit
 		}
 		key := v.WrappedVaultKey
 		if key == nil {
@@ -169,8 +181,8 @@ type PutRequest struct {
 // account's stored bytes past quota_bytes is refused (ErrQuota). A write
 // that keeps or shrinks the size is always allowed, so an account that is
 // over quota (after a quota cut) can still replace its head and collect.
-// Objects already below their vault's collected min_epoch don't count:
-// they are only waiting for the maintenance job.
+// Objects below their vault's collected min_epoch still count until the
+// maintenance job deletes them (within a day).
 func (s *Store) PutObject(ctx context.Context, p PutRequest) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		ok, err := ownsVault(ctx, tx, p.AccountID, p.VaultUUID)
@@ -206,12 +218,12 @@ func (s *Store) PutObject(ctx context.Context, p PutRequest) error {
 			}
 			// length() of a BLOB reads only the record header, not the
 			// overflow pages, so this sum is cheap even for big objects.
+			// Every row counts, collected or not: the old size is
+			// subtracted below, so it must have been added here too (an
+			// uncounted row would let a replace grow usage for free).
 			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(length(o.data)), 0)
 				FROM vault_objects o JOIN vaults v ON v.uuid = o.vault_uuid
-				LEFT JOIN vault_collect c ON c.vault_uuid = o.vault_uuid
-				WHERE v.account_id = ?
-				  AND NOT (o.retention_epoch IS NOT NULL AND c.min_epoch IS NOT NULL AND o.retention_epoch < c.min_epoch)`,
-				p.AccountID).Scan(&used); err != nil {
+				WHERE v.account_id = ?`, p.AccountID).Scan(&used); err != nil {
 				return fmt.Errorf("sum usage: %w", err)
 			}
 			if used-curSize+newSize > quota {
@@ -262,6 +274,15 @@ func (s *Store) Collect(ctx context.Context, accountID, vaultUUID string, minEpo
 func (s *Store) SetQuota(ctx context.Context, accountID string, bytes int64) error {
 	if _, err := s.db.ExecContext(ctx, `UPDATE accounts SET quota_bytes = ? WHERE id = ?`, bytes, accountID); err != nil {
 		return fmt.Errorf("set quota: %w", err)
+	}
+	return nil
+}
+
+// MarkSchemaForTest records a schema_migrations row for version, so tests
+// can make a database look newer than the binary. Not used by the server.
+func (s *Store) MarkSchemaForTest(ctx context.Context, version int) error {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, 0)`, version); err != nil {
+		return fmt.Errorf("mark schema: %w", err)
 	}
 	return nil
 }

@@ -22,9 +22,17 @@ Purpose: how eg-sync runs next to helium-services, and the few owner steps by ha
 
 ## Daily maintenance (cron 21:30 UTC = 03:00 IST, installed by the deploy)
 `docker compose --profile sync run --rm eg-sync-maintenance`: 1 backup (VACUUM INTO, checked,
-optional rclone copy, local copies kept 30 days) · 2 purge accounts deleted > 24 h · 3 expired
+optional rclone copy, last 7 local copies kept) · 2 purge accounts deleted > 24 h · 3 expired
 tokens, invites, old login_attempts · 4 objects below each vault's `min_epoch`. Output goes to
-syslog (`journalctl -t eg-sync-maintenance`); exit code 1 if any step failed.
+syslog (`journalctl -t eg-sync-maintenance`) with a last line `exit=N`; a failed run is
+logged at `user.err`.
+
+## Backups: what is encrypted
+Local copies in `/data/backups/` are plain SQLite on the server disk (it holds only ciphertext,
+wrapped keys and hashes, but emails and device names are readable). For the off-server copy,
+make `EG_BACKUP_REMOTE` an rclone **crypt** remote over the bucket (`type = crypt`, its
+passwords only in `maintenance.env`), so the bucket provider sees encrypted files only; a plain
+remote stores them as they are. Set a 30-day lifecycle rule on the bucket.
 
 ## By hand
 - Invite: `docker compose --profile sync exec eg-sync /server invite -email a@b.c`

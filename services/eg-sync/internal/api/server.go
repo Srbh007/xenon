@@ -117,6 +117,9 @@ func (s *Server) Handler() http.Handler {
 func jsonMuxErrors(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h, pattern := mux.Handler(r)
+		if rt, ok := r.Context().Value(routeKey).(*string); ok {
+			*rt = pattern // for the access log; "" = no route matched
+		}
 		if pattern != "" {
 			// mux.ServeHTTP, not h: only the mux fills r.PathValue.
 			mux.ServeHTTP(w, r)
@@ -186,7 +189,7 @@ func (s *Server) recoverPanic(next http.Handler) http.Handler {
 			if v == http.ErrAbortHandler {
 				panic(v)
 			}
-			s.Log.Error("panic", "path", r.URL.Path, "panic", fmt.Sprint(v))
+			s.Log.Error("panic", "method", r.Method, "panic", fmt.Sprint(v))
 			if !sw.wrote {
 				writeError(sw, http.StatusInternalServerError, "internal error")
 			}
@@ -214,9 +217,10 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// accessLog writes one JSON line per request. Only method, path, status and
-// time: never headers (tokens) or bodies (keys), per rule R5. Query strings
-// are dropped too.
+// accessLog writes one JSON line per request: method, the matched route
+// pattern (e.g. "PUT /v1/vaults/{uuid}/objects/{id}", never the real path,
+// which holds vault uuids, object digests and device ids), status and time.
+// Never headers (tokens), bodies (keys) or query strings, per rule R5.
 func (s *Server) accessLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now() // wall clock, not s.Now: tests freeze s.Now
@@ -224,8 +228,12 @@ func (s *Server) accessLog(next http.Handler) http.Handler {
 		if !ok {
 			sw = &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		}
-		next.ServeHTTP(sw, r)
-		s.Log.Info("request", "method", r.Method, "path", r.URL.Path, "status", sw.status,
+		route := new(string)
+		next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), routeKey, route)))
+		if *route == "" {
+			*route = "unmatched"
+		}
+		s.Log.Info("request", "method", r.Method, "route", *route, "status", sw.status,
 			"ms", time.Since(start).Milliseconds())
 	})
 }
@@ -253,7 +261,10 @@ func (s *Server) rateLimit(next http.Handler) http.Handler {
 
 type ctxKey int
 
-const claimsKey ctxKey = 1
+const (
+	claimsKey ctxKey = 1
+	routeKey  ctxKey = 2 // *string the mux wrapper fills for accessLog
+)
 
 // requireAccess checks the Bearer access token and that its device is still
 // live, then passes the claims on in the context.

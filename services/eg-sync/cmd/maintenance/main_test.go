@@ -24,7 +24,7 @@ func TestParse(t *testing.T) {
 	env := map[string]string{"EG_SYNC_DB_PATH": "/data/eg-sync.db"}
 	get := func(k string) string { return env[k] }
 	o, err := parse(nil, get, io.Discard)
-	if err != nil || o.BackupDir != filepath.Join("/data", "backups") || o.KeepDays != 30 || o.Only != "all" {
+	if err != nil || o.BackupDir != filepath.Join("/data", "backups") || o.KeepDays != 7 || o.Only != "all" {
 		t.Fatalf("defaults = %+v %v", o, err)
 	}
 	for _, args := range [][]string{{"-keep-days", "0"}, {"-only", "purge"}, {"extra"}} {
@@ -184,5 +184,30 @@ func seedAccount(t *testing.T, st *store.Store, id, email string, deletedAt int6
 		if err := st.MarkAccountDeleted(ctx, id, deletedAt); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// Review item 9: the job never creates or migrates a database.
+func TestRunRefusesMissingOrOtherSchema(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	o := options{DBPath: filepath.Join(dir, "missing.db"), BackupDir: filepath.Join(dir, "b"), KeepDays: 7, Only: "all", Now: time.Now}
+	if err := run(ctx, o, quiet); err == nil {
+		t.Fatal("missing database accepted")
+	}
+	if _, err := os.Stat(o.DBPath); err == nil {
+		t.Fatal("a missing database was created")
+	}
+	o.DBPath = filepath.Join(dir, "newer.db")
+	st, err := store.Open(ctx, o.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkSchemaForTest(ctx, 999); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	if err := run(ctx, o, quiet); err == nil || !strings.Contains(err.Error(), "schema version") {
+		t.Fatalf("other schema = %v, want a schema mismatch", err)
 	}
 }

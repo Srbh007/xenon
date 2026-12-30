@@ -14,7 +14,6 @@
 package api
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -32,15 +31,20 @@ import (
 
 // Limits from Helium's sync_vault_limits.h and private_sync_provider_host.h.
 const (
-	maxObjectBytes  = 16 << 20 // kSyncVaultMaximumEncryptedObjectBytes
-	maxObjectID     = 64       // kSyncVaultMaximumObjectIdBytes
-	maxRevision     = 4096     // kSyncVaultMaximumRevisionBytes
-	maxVaultName    = 128      // kMaximumVaultNameBytes
-	maxRetentionVal = math.MaxUint32
-	// objectSlots caps object bodies held in memory at once (each up to
-	// 16 MiB), so a burst of uploads can't push the container past its
-	// memory limit. Extra requests wait for a slot until the deadline.
-	objectSlots = 4
+	maxObjectBytes = 16 << 20 // kSyncVaultMaximumEncryptedObjectBytes
+	maxObjectID    = 64       // kSyncVaultMaximumObjectIdBytes
+	maxRevision    = 4096     // kSyncVaultMaximumRevisionBytes
+	maxVaultName   = 128      // kMaximumVaultNameBytes
+	// Helium's webidl declares retentionEpoch and minimumRetainedEpoch as
+	// "long" (int32), so nothing above 2^31-1 can come from a real client.
+	maxRetentionVal = math.MaxInt32
+	// objectSlots caps object bodies held in memory at once, so a burst of
+	// uploads can't push the container past its memory limit. Worst case:
+	// 3 slots x (16 MiB + 1 body + up to 16 MiB copied by the SQLite driver
+	// on bind/scan) ≈ 100 MiB, under GOMEMLIMIT=180MiB with mem_limit 256m
+	// (compose.eg.yml) leaving room for the page cache, Argon2 (4 x 19 MiB)
+	// and the runtime. Extra requests wait for a slot until the deadline.
+	objectSlots = 3
 )
 
 // validVaultUUID accepts a lowercase canonical UUID, the form Helium makes
@@ -128,6 +132,43 @@ func parseIfMatch(v string) (string, bool) {
 	return v, true
 }
 
+// readObjectBody reads a PUT body into one []byte of at most
+// maxObjectBytes+1 bytes (the extra byte proves "too big" without reading
+// on). With a known Content-Length the slice is sized once to it (+1 to see
+// EOF), so a 16 MiB upload costs 16 MiB, not the up to 2x a bytes.Buffer
+// reaches while doubling; without one it grows by doubling but never past
+// the cap.
+func readObjectBody(body io.Reader, contentLength int64) (data []byte, tooBig bool, err error) {
+	const limit = maxObjectBytes + 1
+	size := 64 << 10
+	if contentLength >= 0 && contentLength <= maxObjectBytes {
+		size = int(contentLength) + 1
+	}
+	buf := make([]byte, 0, size)
+	for {
+		if len(buf) == cap(buf) {
+			if cap(buf) >= limit {
+				return nil, true, nil
+			}
+			nb := make([]byte, len(buf), min(max(2*cap(buf), 64<<10), limit))
+			copy(nb, buf)
+			buf = nb
+		}
+		n, rerr := body.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return nil, false, rerr
+		}
+	}
+	if len(buf) > maxObjectBytes {
+		return nil, true, nil
+	}
+	return buf, false, nil
+}
+
 // acquireObjectSlot waits for one of the objectSlots, up to the request
 // deadline; on timeout it answers 503 with Retry-After.
 func (s *Server) acquireObjectSlot(w http.ResponseWriter, r *http.Request) (func(), bool) {
@@ -192,6 +233,9 @@ func (s *Server) handleCreateVault(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrVaultTaken):
 		writeError(w, http.StatusConflict, "vault exists")
+		return
+	case errors.Is(err, store.ErrVaultLimit):
+		writeError(w, http.StatusInsufficientStorage, "vault limit")
 		return
 	case err != nil:
 		s.Log.Error("vaults: create failed", "err", err)
@@ -311,16 +355,12 @@ func (s *Server) handlePutObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer done()
-	var buf bytes.Buffer
-	if r.ContentLength > 0 {
-		buf.Grow(int(r.ContentLength))
+	data, tooBig, err := readObjectBody(r.Body, r.ContentLength)
+	if tooBig {
+		writeError(w, http.StatusRequestEntityTooLarge, "object over 16 MiB")
+		return
 	}
-	if _, err := io.Copy(&buf, http.MaxBytesReader(w, r.Body, maxObjectBytes)); err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			writeError(w, http.StatusRequestEntityTooLarge, "object over 16 MiB")
-			return
-		}
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad body")
 		return
 	}
@@ -331,7 +371,7 @@ func (s *Server) handlePutObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = s.Store.PutObject(r.Context(), store.PutRequest{
-		AccountID: claimsFrom(r).Sub, VaultUUID: vault, ID: id, Data: buf.Bytes(),
+		AccountID: claimsFrom(r).Sub, VaultUUID: vault, ID: id, Data: data,
 		IfMatch: ifMatch, RetentionEpoch: epoch, NewRevision: rev, Now: s.Now().Unix(),
 	})
 	switch {

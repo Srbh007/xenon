@@ -9,10 +9,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/Srbh007/xenon/services/eg-sync/internal/store"
 )
 
 const vaultA = "0f8fad5b-d9cb-469f-a165-70867728950e"
@@ -165,8 +168,8 @@ func TestObjectConditionalWrites(t *testing.T) {
 	wantErr(t, e.put(tok, "a%20b", []byte("x"), absent), 404)
 	wantErr(t, e.raw("PUT", "/v1/vaults/"+strings.Replace(vaultA, "0", "1", 1)+"/objects/x", tok, []byte("x"), absent), 404)
 	wantErr(t, e.put(tok, "c1", []byte("x"), map[string]string{"If-None-Match": "*", "X-Retention-Epoch": "-1"}), 400)
-	wantErr(t, e.put(tok, "c1", []byte("x"), map[string]string{"If-None-Match": "*", "X-Retention-Epoch": "4294967296"}), 400)
-	if r := e.put(tok, "c1", []byte("x"), map[string]string{"If-None-Match": "*", "X-Retention-Epoch": "4294967295"}); r.status != 200 {
+	wantErr(t, e.put(tok, "c1", []byte("x"), map[string]string{"If-None-Match": "*", "X-Retention-Epoch": "2147483648"}), 400)
+	if r := e.put(tok, "c1", []byte("x"), map[string]string{"If-None-Match": "*", "X-Retention-Epoch": "2147483647"}); r.status != 200 {
 		t.Fatalf("max epoch = %d %s", r.status, r.body)
 	}
 }
@@ -253,9 +256,11 @@ func TestQuotaAndCollect(t *testing.T) {
 		t.Fatalf("same-size replace at quota = %d %s", r.status, r.body)
 	}
 
-	// Collect epoch 2: c1 (epoch 1) no longer counts and is purged by maintenance.
+	// Collect epoch 2: c1 (epoch 1) is purged by maintenance, but until then
+	// it still counts toward the quota (review item 2).
 	wantErr(t, e.do("POST", "/v1/vaults/"+vaultA+"/collect", tok, map[string]any{}), 400)
 	wantErr(t, e.do("POST", "/v1/vaults/"+vaultA+"/collect", tok, map[string]any{"min_epoch": -1}), 400)
+	wantErr(t, e.do("POST", "/v1/vaults/"+vaultA+"/collect", tok, map[string]any{"min_epoch": int64(1) << 31}), 400)
 	if r := e.do("POST", "/v1/vaults/"+vaultA+"/collect", tok, map[string]any{"min_epoch": 2}); r.status != 204 {
 		t.Fatalf("collect = %d %s", r.status, r.body)
 	}
@@ -263,21 +268,85 @@ func TestQuotaAndCollect(t *testing.T) {
 	if r := e.do("POST", "/v1/vaults/"+vaultA+"/collect", tok, map[string]any{"min_epoch": 1}); r.status != 204 {
 		t.Fatalf("collect lower = %d", r.status)
 	}
-	if r := e.put(tok, "c3", bytes.Repeat([]byte{1}, 60), epoch("3")); r.status != 200 {
-		t.Fatalf("after collect c3 = %d %s", r.status, r.body)
-	}
-	if r := e.put(tok, "head", []byte("h"), absent); r.status != 507 { // 40 + 60 + 1 > 100
-		t.Fatalf("head over quota = %d", r.status)
-	}
+	// The old bypass: replacing the collected c1 with a bigger object must not
+	// subtract a size that was never counted. 40 + 61 > 100.
+	rev1 := e.raw("GET", objPath("c1"), tok, nil, nil).header.Get("ETag")
+	wantErr(t, e.put(tok, "c1", bytes.Repeat([]byte{3}, 61), map[string]string{"If-Match": rev1}), 507)
+	wantErr(t, e.put(tok, "c3", bytes.Repeat([]byte{1}, 1), epoch("3")), 507) // full until collected
 	n, err := e.srv.Store.CollectObjects(ctx)
 	if err != nil || n != 1 {
 		t.Fatalf("collect objects = %d %v, want 1 (c1)", n, err)
 	}
 	wantErr(t, e.raw("GET", objPath("c1"), tok, nil, nil), 404)
-	for _, id := range []string{"c2", "c3"} {
-		if r := e.raw("GET", objPath(id), tok, nil, nil); r.status != 200 {
-			t.Fatalf("%s gone after collect: %d", id, r.status)
+	if r := e.put(tok, "c3", bytes.Repeat([]byte{1}, 60), epoch("3")); r.status != 200 { // 40 + 60
+		t.Fatalf("after collect c3 = %d %s", r.status, r.body)
+	}
+	wantErr(t, e.put(tok, "head", []byte("h"), absent), 507)
+}
+
+// Review item 8: at most 64 vaults per account; the 65th is 507 "vault limit",
+// and an existing uuid still answers 200 at the cap.
+func TestVaultLimit(t *testing.T) {
+	e := newEnv(t, light)
+	tok, _ := e.user("a@x.com")
+	for i := 0; i < store.MaxVaultsPerAccount; i++ {
+		e.vault(tok, fmt.Sprintf("00000000-0000-4000-8000-%012x", i))
+	}
+	r := e.do("POST", "/v1/vaults", tok, map[string]any{"uuid": "00000000-0000-4000-8000-0000000000ff", "name": "x"})
+	wantErr(t, r, 507)
+	if !strings.Contains(string(r.body), "vault limit") {
+		t.Fatalf("body = %s", r.body)
+	}
+	if r := e.do("POST", "/v1/vaults", tok, map[string]any{"uuid": "00000000-0000-4000-8000-000000000000", "name": "x"}); r.status != 200 {
+		t.Fatalf("existing uuid at the cap = %d", r.status)
+	}
+}
+
+// oneByteReader hands out one byte per Read, like a slow client.
+type oneByteReader struct{ r io.Reader }
+
+func (o oneByteReader) Read(p []byte) (int, error) {
+	if len(p) > 1 {
+		p = p[:1]
+	}
+	return o.r.Read(p)
+}
+
+// Review item 4: one allocation of Content-Length+1 when the length is
+// known; capped at 16 MiB + 1 when it isn't.
+func TestReadObjectBody(t *testing.T) {
+	full := bytes.Repeat([]byte{9}, maxObjectBytes)
+	for _, tc := range []struct {
+		name    string
+		data    []byte
+		cl      int64
+		tooBig  bool
+		wantCap int
+	}{
+		{"known exact max", full, maxObjectBytes, false, maxObjectBytes + 1},
+		{"known small", []byte("abc"), 3, false, 4},
+		{"empty", nil, 0, false, 1},
+		{"unknown max", full, -1, false, maxObjectBytes + 1},
+		{"unknown over", append(full, 1), -1, true, 0},
+		{"lying length over", append(full, 1, 2), 10, true, 0},
+	} {
+		got, tooBig, err := readObjectBody(bytes.NewReader(tc.data), tc.cl)
+		if err != nil || tooBig != tc.tooBig {
+			t.Fatalf("%s: tooBig %v err %v", tc.name, tooBig, err)
 		}
+		if tc.tooBig {
+			continue
+		}
+		if !bytes.Equal(got, tc.data) && !(len(got) == 0 && len(tc.data) == 0) {
+			t.Fatalf("%s: data differs (len %d)", tc.name, len(got))
+		}
+		if cap(got) > tc.wantCap {
+			t.Fatalf("%s: cap %d, want at most %d", tc.name, cap(got), tc.wantCap)
+		}
+	}
+	got, tooBig, err := readObjectBody(oneByteReader{strings.NewReader("hello")}, -1)
+	if err != nil || tooBig || string(got) != "hello" {
+		t.Fatalf("slow reader = %q %v %v", got, tooBig, err)
 	}
 }
 

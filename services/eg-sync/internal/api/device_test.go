@@ -7,12 +7,15 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -157,3 +160,36 @@ func TestLoginFloodNoServerErrors(t *testing.T) {
 	}
 	t.Logf("flood: %d logins in %v (%.0f req/s)", n, time.Since(start), float64(n)/time.Since(start).Seconds())
 }
+
+// Review item 5: the access log names the route pattern, never the path
+// (vault uuids, object digests, device ids).
+func TestAccessLogRouteNotPath(t *testing.T) {
+	e := newEnv(t, light)
+	var buf syncBuffer
+	e.srv.Log = slog.New(slog.NewJSONHandler(&buf, nil))
+	tok, _ := e.user("a@x.com")
+	e.vault(tok, vaultA)
+	e.put(tok, "deadbeef", []byte("x"), absent)
+	e.do("GET", "/nope/"+vaultA, "", nil)
+	out := buf.String()
+	if strings.Contains(out, vaultA) || strings.Contains(out, "deadbeef") {
+		t.Fatalf("log holds ids: %s", out)
+	}
+	for _, want := range []string{`"route":"PUT /v1/vaults/{uuid}/objects/{id}"`, `"route":"unmatched"`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("log lacks %s: %s", want, out)
+		}
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }

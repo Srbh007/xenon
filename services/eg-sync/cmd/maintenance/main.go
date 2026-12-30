@@ -3,7 +3,7 @@
 //
 //  1. online backup of the live database (VACUUM INTO) to -backup-dir,
 //     checked with quick_check, optionally copied off the server with rclone
-//     to EG_BACKUP_REMOTE, then local backups older than -keep-days pruned
+//     to EG_BACKUP_REMOTE, then local backups older than -keep-days (7) pruned
 //  2. purge accounts marked deleted more than 24 h ago (cascades to their
 //     devices, tokens, vaults and objects)
 //  3. delete expired refresh tokens and invites, and login_attempts whose
@@ -13,9 +13,10 @@
 // Every step has its own timeout; a failed step is logged and the next one
 // still runs, and the exit code is 1 if any step failed (so cron mail or a
 // monitor sees it). It needs only EG_SYNC_DB_PATH, never the server's
-// secrets. Logs are JSON lines with counts only: no ids, emails or keys.
+// secrets. It opens the database without migrating and stops if the schema
+// version isn't the one it was built for (store.OpenExisting). Logs are JSON lines with counts only: no ids, emails or keys.
 //
-//	maintenance [-only all|backup] [-backup-dir DIR] [-keep-days 30]
+//	maintenance [-only all|backup] [-backup-dir DIR] [-keep-days 7]
 package main
 
 import (
@@ -90,7 +91,7 @@ func parse(args []string, getenv func(string) string, errOut io.Writer) (options
 	}
 	o := options{DBPath: db, Remote: strings.TrimSpace(getenv("EG_BACKUP_REMOTE")), Now: time.Now}
 	fs.StringVar(&o.BackupDir, "backup-dir", "", "folder for local backups (default: backups/ next to the database)")
-	fs.IntVar(&o.KeepDays, "keep-days", 30, "delete local backups older than this many days (1-365)")
+	fs.IntVar(&o.KeepDays, "keep-days", 7, "delete local backups older than this many days (1-365)")
 	fs.StringVar(&o.Only, "only", "all", "all = every step; backup = step 1 only (used by deploy)")
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
@@ -117,7 +118,7 @@ func parse(args []string, getenv func(string) string, errOut io.Writer) (options
 // run does one maintenance pass and joins the errors of failed steps.
 func run(ctx context.Context, o options, log *slog.Logger) error {
 	openCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	st, err := store.Open(openCtx, o.DBPath)
+	st, err := store.OpenExisting(openCtx, o.DBPath)
 	cancel()
 	if err != nil {
 		return err
@@ -163,6 +164,9 @@ func run(ctx context.Context, o options, log *slog.Logger) error {
 // backup writes, checks, uploads and prunes. The file is 0600 in a 0700
 // folder: it holds only ciphertext, wrapped keys and hashes, but still.
 func backup(ctx context.Context, st *store.Store, o options, log *slog.Logger) error {
+	// Why umask first: VACUUM INTO creates the file with the process umask,
+	// so without it the copy would be readable by others until the chmod.
+	restrictUmask()
 	if err := os.MkdirAll(o.BackupDir, 0o700); err != nil {
 		return fmt.Errorf("backup dir: %w", err)
 	}
