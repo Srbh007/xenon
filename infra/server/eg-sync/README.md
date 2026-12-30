@@ -41,3 +41,4 @@ remote stores them as they are. Set a 30-day lifecycle rule on the bucket.
   mounted copy `/data/backups/eg-sync-<stamp>.db` to `/data/eg-sync.db` and delete
   `/data/eg-sync.db-wal` and `-shm`, then `docker compose --profile sync up -d eg-sync`.
   Devices that synced after the backup see a rollback, which Helium's checkpoint detects.
+- After a rollback past a deploy that added a migration, the older maintenance image refuses the newer schema (`ErrSchemaMismatch`), so nightly backups stop. It shows in syslog at `user.err`: check `journalctl -p err -t eg-sync-maintenance` after any rollback, and redeploy or restore the matching backup.

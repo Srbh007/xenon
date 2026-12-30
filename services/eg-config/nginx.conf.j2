@@ -233,7 +233,8 @@ http {
             client_max_body_size 17m;
             proxy_request_buffering off;
             proxy_buffering off;
-            limit_conn eg_sync_conn 4;
+            # Why 2: eg-sync holds 3 object slots; with buffering off a slow reader keeps one busy, so one client must not take them all.
+            limit_conn eg_sync_conn 2;
             limit_conn_status 429;
             limit_req zone=eg_sync_objects burst=100 nodelay;
             limit_req_status 429;
