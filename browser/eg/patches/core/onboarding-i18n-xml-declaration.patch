@@ -1,0 +1,13 @@
+--- a/components/helium_onboarding/util/generate-i18n.mts
++++ b/components/helium_onboarding/util/generate-i18n.mts
+@@ -111,7 +111,9 @@
+         trimValues: false,
+     }).parse(grdp) as XmlNode[];
+ 
+-    const gritPart = data[0]['grit-part'];
++    // Xenon: name substitution rewrites this file with an <?xml?> declaration first,
++    // so look for the <grit-part> node instead of assuming it is node 0.
++    const gritPart = data.find(node => 'grit-part' in node)?.['grit-part'];
+     if (!Array.isArray(gritPart)) {
+         throw new Error('expected <grit-part> root element');
+     }
