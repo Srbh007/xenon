@@ -9,3 +9,6 @@ browser/out/
 !*.env.example
 # Filled by scripts/prepare-build-tree.ps1 at build time
 windows/helium-chromium/
+
+# Downloaded build outputs (installers); never committed.
+dist/
