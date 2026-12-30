@@ -1,10 +1,14 @@
+// Copyright 2026 Electro Global. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
 // Xenon colour tokens for native (toolbar) code.
 // Purpose: the same light, dark and profile colours the EG pages use, as SkColor constants.
 // GENERATED from design/tokens.json by scripts/gen-tokens.ps1. Do not edit; edit tokens.json.
 // Derived colours (accent hover) are left out.
 
-#ifndef EG_UI_EG_COLOR_TOKENS_H_
-#define EG_UI_EG_COLOR_TOKENS_H_
+#ifndef CHROME_BROWSER_EG_UI_EG_COLOR_TOKENS_H_
+#define CHROME_BROWSER_EG_UI_EG_COLOR_TOKENS_H_
 
 #include "third_party/skia/include/core/SkColor.h"
 
@@ -53,4 +57,4 @@ inline constexpr SkColor kProfilePalette[10] = {
 
 }  // namespace eg::tokens
 
-#endif  // EG_UI_EG_COLOR_TOKENS_H_
+#endif  // CHROME_BROWSER_EG_UI_EG_COLOR_TOKENS_H_

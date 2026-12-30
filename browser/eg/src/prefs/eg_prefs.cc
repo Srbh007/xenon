@@ -10,7 +10,7 @@
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/prefs/pref_registry_simple.h"
 
-namespace eg::prefs {
+namespace eg::pref_names {
 
 void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
   // Why Local State: profile metadata, link rules and the look are shared by
@@ -35,4 +35,4 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterListPref(kToolbarButtons, std::move(toolbar_buttons));
 }
 
-}  // namespace eg::prefs
+}  // namespace eg::pref_names

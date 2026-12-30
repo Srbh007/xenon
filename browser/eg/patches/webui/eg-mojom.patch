@@ -25,7 +25,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/eg_pages.mojom
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,164 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -133,6 +133,10 @@
 +};
 +
 +// ---- chrome://settings/eg --------------------------------------------------
++
++// The theme enums below map to their pref strings by name ("system", "light",
++// ...), never by ordinal, so reordering or adding a value never changes what
++// a stored pref means.
 +
 +// Values match the eg.theme.mode pref strings.
 +enum ThemeMode {

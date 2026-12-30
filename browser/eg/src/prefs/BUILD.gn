@@ -5,6 +5,8 @@
 # Xenon (EG) pref names and registration. Depends only on //components so
 # anything in chrome/browser can use the names without a dependency cycle.
 source_set("prefs") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
   sources = [
     "eg_prefs.cc",
     "eg_prefs.h",

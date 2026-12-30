@@ -23,7 +23,7 @@
    browser_shutdown::RegisterPrefs(registry);
    BrowserProcessImpl::RegisterPrefs(registry);
 +  // EG (P2-01): Xenon browser-wide prefs (profiles, link rules, theme).
-+  eg::prefs::RegisterLocalStatePrefs(registry);
++  eg::pref_names::RegisterLocalStatePrefs(registry);
    registry->RegisterIntegerPref(
        prefs::kHeliumCrashReportingMode,
        static_cast<int>(helium::CrashReportingMode::kAsk));
@@ -32,13 +32,13 @@
    AnnouncementNotificationService::RegisterProfilePrefs(registry);
    autofill::prefs::RegisterProfilePrefs(registry);
 +  // EG (P2-01): Xenon per-profile prefs (accent, toolbar buttons).
-+  eg::prefs::RegisterProfilePrefs(registry);
++  eg::pref_names::RegisterProfilePrefs(registry);
    browsing_data::prefs::RegisterBrowserUserPrefs(registry);
    capture_policy::RegisterProfilePrefs(registry);
    certificate_transparency::prefs::RegisterPrefs(registry);
 --- /dev/null
 +++ b/chrome/browser/eg/prefs/BUILD.gn
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,19 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -46,6 +46,8 @@
 +# Xenon (EG) pref names and registration. Depends only on //components so
 +# anything in chrome/browser can use the names without a dependency cycle.
 +source_set("prefs") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
 +  sources = [
 +    "eg_prefs.cc",
 +    "eg_prefs.h",
@@ -71,7 +73,7 @@
 +#include "components/pref_registry/pref_registry_syncable.h"
 +#include "components/prefs/pref_registry_simple.h"
 +
-+namespace eg::prefs {
++namespace eg::pref_names {
 +
 +void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
 +  // Why Local State: profile metadata, link rules and the look are shared by
@@ -96,7 +98,7 @@
 +  registry->RegisterListPref(kToolbarButtons, std::move(toolbar_buttons));
 +}
 +
-+}  // namespace eg::prefs
++}  // namespace eg::pref_names
 --- /dev/null
 +++ b/chrome/browser/eg/prefs/eg_prefs.h
 @@ -0,0 +1,68 @@
@@ -117,7 +119,7 @@
 +class PrefRegistrySyncable;
 +}  // namespace user_prefs
 +
-+namespace eg::prefs {
++namespace eg::pref_names {
 +
 +// Local State.
 +// Dict keyed by eg_profile_id: one EgProfileMeta dict per profile (colour,
@@ -165,6 +167,6 @@
 +// Called from RegisterProfilePrefs() in chrome/browser/prefs/browser_prefs.cc.
 +void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
 +
-+}  // namespace eg::prefs
++}  // namespace eg::pref_names
 +
 +#endif  // CHROME_BROWSER_EG_PREFS_EG_PREFS_H_

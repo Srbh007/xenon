@@ -106,6 +106,10 @@ interface WelcomePage {
 
 // ---- chrome://settings/eg --------------------------------------------------
 
+// The theme enums below map to their pref strings by name ("system", "light",
+// ...), never by ordinal, so reordering or adding a value never changes what
+// a stored pref means.
+
 // Values match the eg.theme.mode pref strings.
 enum ThemeMode {
   kSystem,

@@ -15,7 +15,7 @@ namespace user_prefs {
 class PrefRegistrySyncable;
 }  // namespace user_prefs
 
-namespace eg::prefs {
+namespace eg::pref_names {
 
 // Local State.
 // Dict keyed by eg_profile_id: one EgProfileMeta dict per profile (colour,
@@ -63,6 +63,6 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
 // Called from RegisterProfilePrefs() in chrome/browser/prefs/browser_prefs.cc.
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
 
-}  // namespace eg::prefs
+}  // namespace eg::pref_names
 
 #endif  // CHROME_BROWSER_EG_PREFS_EG_PREFS_H_
