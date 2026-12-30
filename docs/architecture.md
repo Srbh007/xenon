@@ -240,6 +240,7 @@ Phase 4: eg-sync gets its server block through our own copy of `nginx.conf.j2` i
 | `EG_BACKUP_REMOTE` | server maintenance | an off-server backup target (rclone remote name), chosen with the VPS (Q8) |
 | `EG_BACKUP_REMOTE_SECRET` | server maintenance | (secret; write-only credentials for that target, given to rclone as `RCLONE_CONFIG_*` in `maintenance.env`; remote copies expire by a lifecycle rule on the bucket, since write-only keys can't delete) |
 | `EG_FEED_BASE` | release workflow, updater | https://<gh-owner>.github.io/xenon |
+| `EG_CRATES_MIRROR` | scripts/vendor-eg-crates.ps1 (build, patch-context, gnrt-gen jobs; local builds) | optional fallback base URL serving `<name>-<version>.crate`, e.g. a release asset folder; tried after static.crates.io, same sha256 pins from browser/eg/rust/crates.lock. Empty means crates.io only |
 | `EG_SERVER_HOST` | infra/server/deploy.sh | the VPS host name (Q8) |
 | `EG_CRASH_HOST` | crash reports (F63), allowlist | crash.example.com (only used if the user turns crash reports on) |
 | `EG_SIGNING_PROFILE` | windows/signing.py | Azure Key Vault name + certificate name (D16: OV certificate, HSM key, AzureSignTool) |

@@ -106,7 +106,7 @@ with `allow_unstable_features = ["trusted_len"]`, `[crate.thiserror-impl]` with 
   computed in the job and checked against the index).
 - Reproducibility: exact versions + sha256; crates.io files are immutable (yank does not delete). Stronger than
   gnrt itself, which checks nothing. Supply chain: only 30 crates, 28 in Brave's own lock (not idna_adapter/utf_types: Brave patches idna) and in its browser
-  process; publish age ≫ 14 days for all; adding them to `supply-chain/audits.toml` is optional for a fork.
+  process; publish age: all over 14 days except adblock 0.14.0 (22 Dec 2026), so gnrt needs `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow` until 5 Jan 2027 (correction, P3-01a); adding them to `supply-chain/audits.toml` is optional for a fork.
 - Offline: needs static.crates.io during prepare. Fallback: the job uploads the 30 `.crate` files as one release
   asset (`rust-crates-<lockhash>.tar`, ~6.3 MB) and the script tries it first; local builds use the same script.
 - Cost: one script (~80 lines), one workflow (~100 lines), two 3-line workflow edits, a ~4k-line generated patch.
