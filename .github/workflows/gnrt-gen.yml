@@ -151,6 +151,14 @@ jobs:
           # Why opt-in: Chromium's .cargo/config.toml holds back versions younger than 14 days;
           # create_update_cl.md documents this variable as the one-off bypass. Hashes stay pinned.
           if ($env:EG_ALLOW_YOUNG -eq 'true') { $env:CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE = 'allow' }
+          # Why: gnrt formats each BUILD.gn with `gn.bat format` from PATH (depot_tools on a dev PC);
+          # without it every file is left unformatted and unsorted. The tarball ships gn.exe.
+          $gn = 'C:\helium-windows\build\src\buildtools\win\gn.exe'
+          if (-not (Test-Path -LiteralPath $gn)) { throw "no gn.exe in the tree: $gn" }
+          $bin = "$env:RUNNER_TEMP\gnbin"
+          New-Item -ItemType Directory -Force -Path $bin | Out-Null
+          [IO.File]::WriteAllText("$bin\gn.bat", "@`"$gn`" %*`r`n")
+          $env:PATH = "$bin;$env:PATH"
           $log = "$env:RUNNER_TEMP\gnrt.log"
           foreach ($cmd in 'vendor', 'gen') {
             "=== gnrt $cmd" | Tee-Object -FilePath $log -Append
