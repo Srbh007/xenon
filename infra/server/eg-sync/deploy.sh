@@ -59,7 +59,7 @@ if [ "$DRY_RUN" = 0 ]; then
   [ "${#jwt}" -ge 32 ] || die "EG_SYNC_JWT_SECRET is missing or shorter than 32 characters"
   [ "${#pre}" -ge 32 ] || die "EG_SYNC_PRELOGIN_SECRET is missing or shorter than 32 characters"
   [ "$jwt" != "$pre" ] || die "EG_SYNC_JWT_SECRET and EG_SYNC_PRELOGIN_SECRET must differ"
-  case "$jwt$pre" in *change-me*) die "eg-sync secrets are still the .env.example placeholders" ;; esac
+  case "$jwt$pre" in *change-me*|*"<"*) die "eg-sync secrets are still the .env.example placeholders" ;; esac
   unset jwt pre
   for tool in ssh rsync curl timeout; do
     command -v "$tool" >/dev/null || die "$tool is not installed on this machine"

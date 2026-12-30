@@ -97,9 +97,11 @@ jobs:
       - name: server image starts read-only and is healthy
         run: |
           set -euo pipefail
+          # Why random per run: throwaway values for a throwaway container, so the repo holds no secret-shaped strings.
+          jwt=$(openssl rand -base64 48); pre=$(openssl rand -base64 32)
           docker run -d --name eg-sync-ci --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-            -e EG_SYNC_JWT_SECRET="ci-jwt-secret-0123456789abcdef0123456789abcdef" \
-            -e EG_SYNC_PRELOGIN_SECRET="ci-prelogin-secret-0123456789abcdef0123" \
+            -e EG_SYNC_JWT_SECRET="$jwt" \
+            -e EG_SYNC_PRELOGIN_SECRET="$pre" \
             -v eg-sync-ci-data:/data eg-sync-ci:server
           for i in $(seq 1 20); do
             if docker exec eg-sync-ci /server healthcheck; then break; fi
