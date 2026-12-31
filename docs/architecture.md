@@ -185,6 +185,7 @@ helium-services' nginx terminates TLS on 80/443 with acme.sh (Let's Encrypt) and
 |---|---|---|
 | `/ext/`, `/ext/proxy` | Chrome Web Store download and update proxy (the server talks to Google; the browser talks only to us); CRX links signed with `HMAC_SECRET` | none |
 | `/ubo/` | uBlock Origin filter-list mirror (used until Phase 3 removes uBlock; the native blocker then reads lists from here too) | upstream headers |
+| `/filters/<id>.txt`, `/filters/<id>.txt.sha256`, `/filters/resources.json`, `/filters/resources.json.sha256` | Native ad-block lists and scriptlet resources (P3-05, build 4 B4-D6). Static files written by our `filters-mirror` job and served by a `location /filters/` block in our `services/eg-config/nginx.conf.j2` copy, not by helium-services' code. Each `.sha256` file holds the lowercase hex SHA-256 of its file (first token on the line); the browser refuses a file whose hash does not match and keeps the old one. List ids come from `browser/eg/resources/filters/lists.json`; only the path of `FilterList.url` is used, the host is always the current services origin | 6 h, `Cache-Control: max-age=3600` |
 | `/dict` | Spellcheck dictionaries (refreshed by the nginx container) | nginx |
 | `/com`, `/com/files/` | Component server. For now nginx proxies it to Helium's component server, so components (translate models, Widevine answers) are signed by Helium's keys; our own keys are later work (P0-9 open item) | upstream |
 | `/bangs.json` | !bangs list | nginx |
@@ -257,7 +258,7 @@ Secrets: build secrets (`EG_APPCAST_PRIVATE_KEY`, later `EG_SIGNING_PROFILE`) li
 | `browser-build` | GitHub Actions (public repo, free Windows runners, about 10 chained stages of ≤ 6 h each, as helium-windows does) | on merge to main, and on demand | Build, test, sign (once a certificate exists), publish a beta release |
 | `promote-stable` | GitHub Actions | 24 h after a beta, if no blocker issue | Beta → stable |
 | `server-maintenance` | the VPS (one cron) | daily 03:00 IST | 1 DB backup to `EG_BACKUP_REMOTE` · 2 finish 24 h account deletions · 3 clean expired tokens, invites and old login_attempts · 4 delete vault objects below each vault's collected `min_epoch` |
-| `filters-mirror` | eg-services | every 6 h | Fetches lists, stores sha256 |
+| `filters-mirror` | eg-services VPS (cron next to `server-maintenance`; script in `services/eg-config/`, later card) | every 6 h | Fetches each list in `lists.json` and the adblock resources from upstream, writes `/filters/<id>.txt` and its `.sha256` atomically; a failed fetch keeps the old file |
 | Filter update | in the browser | every 24 h ± 1 h jitter | From eg-services |
 
 ## 8. Network allowlist (AC3; tests/network/allowlist.json)

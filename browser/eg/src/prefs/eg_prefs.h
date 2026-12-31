@@ -2,12 +2,14 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Xenon (EG) preferences for Phase 2: profiles, link rules, theme, toolbar.
-// Names and defaults come from docs/architecture.md section 6.1 only; a new
-// pref is added there first. Later phases add their prefs here too.
+// Xenon (EG) preferences: profiles, link rules, theme, toolbar (Phase 2) and
+// Shields and filter lists (Phase 3). Names and defaults come from
+// docs/architecture.md section 6.1 only; a new pref is added there first.
 
 #ifndef CHROME_BROWSER_EG_PREFS_EG_PREFS_H_
 #define CHROME_BROWSER_EG_PREFS_EG_PREFS_H_
+
+#include <string_view>
 
 class PrefRegistrySimple;
 
@@ -32,12 +34,25 @@ inline constexpr char kThemeDensity[] = "eg.theme.density";
 inline constexpr char kThemeRadius[] = "eg.theme.radius";
 // Percent, 90 to 130.
 inline constexpr char kThemeFontScale[] = "eg.theme.font_scale";
+// List of FilterList dicts (architecture section 4.1): id, url (https,
+// eg-services only), enabled, sha256, last_updated, size_kb. The default is
+// browser/eg/resources/filters/lists.json (kDefaultFilterLists below).
+inline constexpr char kFilterLists[] = "eg.filters.lists";
+// Hours between filter list updates (a +/- 1 h jitter is added).
+inline constexpr char kFilterUpdateHours[] = "eg.filters.update_hours";
 
 // Profile prefs.
 // Accent colour as "#RRGGBB".
 inline constexpr char kThemeAccent[] = "eg.theme.accent";
 // Toolbar button ids, in order.
 inline constexpr char kToolbarButtons[] = "eg.toolbar.buttons";
+// Master switch for the native ad blocker in this profile.
+inline constexpr char kShieldsEnabled[] = "eg.shields.enabled";
+// Dict of ShieldsSiteSetting keyed by origin: {mode, updated_at}; mode is
+// "standard", "strict" or "off". A missing origin means standard.
+inline constexpr char kShieldsSites[] = "eg.shields.sites";
+// Strip tracking parameters when a link is copied (DM8).
+inline constexpr char kShieldsCleanLinks[] = "eg.shields.clean_links";
 
 // Enum values, stored as strings so the EG pages and Local State stay
 // readable and a future value never shifts an old one.
@@ -49,6 +64,38 @@ inline constexpr char kThemeDensityComfortable[] = "comfortable";
 inline constexpr char kThemeRadiusSharp[] = "sharp";
 inline constexpr char kThemeRadiusNormal[] = "normal";
 inline constexpr char kThemeRadiusRound[] = "round";
+
+inline constexpr char kShieldsModeStandard[] = "standard";
+inline constexpr char kShieldsModeStrict[] = "strict";
+inline constexpr char kShieldsModeOff[] = "off";
+
+// FilterList dict keys (architecture section 4.1).
+inline constexpr char kFilterListId[] = "id";
+inline constexpr char kFilterListUrl[] = "url";
+inline constexpr char kFilterListEnabled[] = "enabled";
+inline constexpr char kFilterListSha256[] = "sha256";
+inline constexpr char kFilterListLastUpdated[] = "last_updated";
+inline constexpr char kFilterListSizeKb[] = "size_kb";
+
+// One default FilterList. Must match browser/eg/resources/filters/lists.json
+// (tests/scripts/shields-filters.Tests.ps1 checks it).
+struct DefaultFilterList {
+  std::string_view id;
+  std::string_view url;
+};
+// The host is the eg-services placeholder (EG_SERVICES_DOMAIN, as in
+// core/services-endpoints.patch); the updater keeps only the path and asks
+// the current services origin, so lists always come from eg-services.
+inline constexpr DefaultFilterList kDefaultFilterLists[] = {
+    {"easylist", "https://svc.example.com/filters/easylist.txt"},
+    {"easyprivacy", "https://svc.example.com/filters/easyprivacy.txt"},
+    {"ublock-filters", "https://svc.example.com/filters/ublock-filters.txt"},
+    {"ublock-unbreak", "https://svc.example.com/filters/ublock-unbreak.txt"},
+};
+
+inline constexpr int kFilterUpdateHoursDefault = 24;
+inline constexpr int kFilterUpdateHoursMin = 1;
+inline constexpr int kFilterUpdateHoursMax = 168;
 
 inline constexpr int kThemeFontScaleMin = 90;
 inline constexpr int kThemeFontScaleMax = 130;

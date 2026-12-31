@@ -6,11 +6,33 @@
 
 #include <utility>
 
+#include "base/json/values_util.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/prefs/pref_registry_simple.h"
 
 namespace eg::pref_names {
+
+namespace {
+
+// Never updated yet: empty sha256, time 0, size 0. The updater fills these in.
+base::ListValue DefaultFilterListsValue() {
+  base::ListValue lists;
+  for (const DefaultFilterList& list : kDefaultFilterLists) {
+    lists.Append(base::DictValue()
+                     .Set(kFilterListId, list.id)
+                     .Set(kFilterListUrl, list.url)
+                     .Set(kFilterListEnabled, true)
+                     .Set(kFilterListSha256, "")
+                     .Set(kFilterListLastUpdated,
+                          base::TimeToValue(base::Time()))
+                     .Set(kFilterListSizeKb, 0));
+  }
+  return lists;
+}
+
+}  // namespace
 
 void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
   // Why Local State: profile metadata, link rules and the look are shared by
@@ -21,6 +43,9 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kThemeDensity, kThemeDensityComfortable);
   registry->RegisterStringPref(kThemeRadius, kThemeRadiusNormal);
   registry->RegisterIntegerPref(kThemeFontScale, kThemeFontScaleDefault);
+  // Why Local State: one ad-block engine serves every profile (P3-04).
+  registry->RegisterListPref(kFilterLists, DefaultFilterListsValue());
+  registry->RegisterIntegerPref(kFilterUpdateHours, kFilterUpdateHoursDefault);
 }
 
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
@@ -33,6 +58,9 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   toolbar_buttons.Append("profiles");
   toolbar_buttons.Append("downloads");
   registry->RegisterListPref(kToolbarButtons, std::move(toolbar_buttons));
+  registry->RegisterBooleanPref(kShieldsEnabled, true);
+  registry->RegisterDictionaryPref(kShieldsSites);
+  registry->RegisterBooleanPref(kShieldsCleanLinks, true);
 }
 
 }  // namespace eg::pref_names
