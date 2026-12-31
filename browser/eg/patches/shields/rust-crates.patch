@@ -830,7 +830,7 @@
  [crate.primal-check]
  extra_kv = { allow_unsafe = false }
  
-@@ -827,6 +890,9 @@ cpp_api_from_rust = true
+@@ -827,8 +890,12 @@ cpp_api_from_rust = true
  [crate.quote.extra_kv]
  allow_unsafe = false
  
@@ -838,9 +838,13 @@
 +extra_kv = { allow_unsafe = true }
 +
  [crate.rand_core]
- extra_kv = { allow_unsafe = false }
+-extra_kv = { allow_unsafe = false }
++# Xenon (P3-01a): rand_core 0.6 needs unsafe.
++extra_kv = { allow_unsafe = true }
  
-@@ -842,7 +908,8 @@ extra_kv = { allow_unsafe = true }
+ [crate.read-fonts]
+ extra_input_roots = ['../generated', '../data/generated']
+@@ -842,7 +909,8 @@ extra_kv = { allow_unsafe = true }
  extra_kv = { allow_unsafe = false }
  
  [crate.regex]
@@ -850,7 +854,7 @@
  allow_first_party_usage = false
  extra_kv = { allow_unsafe = true }
  
-@@ -865,6 +932,12 @@ allow_unsafe = false
+@@ -865,6 +933,12 @@ allow_unsafe = false
  extra_kv = { allow_unsafe = true }
  shipped = false
  
@@ -863,7 +867,7 @@
  [crate.rustfft]
  extra_kv = { allow_unsafe = true }
  
-@@ -884,6 +957,18 @@ extra_kv = { allow_unsafe = true }
+@@ -884,6 +958,18 @@ extra_kv = { allow_unsafe = true }
  [crate.scopeguard]
  extra_kv = { allow_unsafe = true }
  
@@ -882,7 +886,7 @@
  [crate.serde]
  build_script_outputs = [ "private.rs" ]
  extra_kv = { allow_unsafe = false }
-@@ -911,6 +996,9 @@ extra_kv = { allow_unsafe = false }
+@@ -911,6 +997,9 @@ extra_kv = { allow_unsafe = false }
  [crate.serial_test_derive]
  extra_kv = { allow_unsafe = false }
  
@@ -892,7 +896,7 @@
  [crate.sfv]
  extra_kv = { allow_unsafe = false }
  
-@@ -930,7 +1018,8 @@ allow_unsafe = true
+@@ -930,7 +1019,8 @@ allow_unsafe = true
  allow_unstable_features = ["stdarch_arm_neon_intrinsics"]
  
  [crate.siphasher]
@@ -902,7 +906,7 @@
  allow_first_party_usage = false
  extra_input_roots = ["../README.md"]
  extra_kv = { allow_unsafe = true }
-@@ -1036,11 +1125,21 @@ allow_unsafe = false
+@@ -1036,11 +1126,21 @@ allow_unsafe = false
  [crate.termcolor.extra_kv]
  allow_unsafe = false
  
@@ -2852,6 +2856,17 @@
 +
 +Description: Random number generators and other randomness functionality.
 +
+--- a/third_party/rust/rand_core/v0_10/BUILD.gn
++++ b/third_party/rust/rand_core/v0_10/BUILD.gn
+@@ -33,7 +33,7 @@ cargo_crate("lib") {
+   cargo_pkg_repository = "https://github.com/rust-random/rand_core"
+   cargo_pkg_version = "0.10.1"
+ 
+-  allow_unsafe = false
++  allow_unsafe = true
+ 
+   # Only for usage from third-party crates. Add the crate to
+   # //third_party/rust/chromium_crates_io/Cargo.toml to use
 --- /dev/null
 +++ b/third_party/rust/rand_core/v0_6/BUILD.gn
 @@ -0,0 +1,72 @@
@@ -2890,7 +2905,7 @@
 +  cargo_pkg_repository = "https://github.com/rust-random/rand"
 +  cargo_pkg_version = "0.6.4"
 +
-+  allow_unsafe = false
++  allow_unsafe = true
 +
 +  # Only for usage from third-party crates. Add the crate to
 +  # //third_party/rust/chromium_crates_io/Cargo.toml to use
