@@ -21,3 +21,9 @@ ui/theme-tokens.patch
 # browser/eg/rust/crates.lock via scripts/vendor-eg-crates.ps1), then Brave's adblock-cxx binding.
 shields/rust-crates.patch
 shields/adblock-cxx.patch
+# Build 4 lane 2 (P3-03..P3-05, P3-15): EgAdblockEngine, the list updater and the browser-wide
+# EgAdblockService (created at startup; blocks nothing until P3-06). Their sources are named in
+# shields/BUILD.gn (shipped by adblock-cxx.patch); the P3 prefs are in core/eg-prefs.patch.
+shields/adblock-engine.patch
+shields/filter-list-updater.patch
+shields/adblock-service.patch

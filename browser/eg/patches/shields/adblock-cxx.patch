@@ -12,16 +12,65 @@
  source_set("browser_process_platform_part") {
 --- /dev/null
 +++ b/chrome/browser/eg/shields/BUILD.gn
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,59 @@
 +# Xenon ad blocker (P3). Purpose: one target the browser depends on, so a main
-+# build compiles adblock-rust, its cxx binding and the domain resolver.
++# build compiles adblock-rust, its cxx binding, the domain resolver and the
++# browser-wide EgAdblockService.
 +
-+# Why a group with both: the Rust bridge calls resolve_domain_position() from
-+# resolver/, and resolver/ includes the bridge's generated header, so the two
-+# always go together. The EgAdBlockService (P3-03) will replace this group.
++# Why a group: chrome/browser's browser_process_impl depends on this name
++# (shields/adblock-cxx.patch); public_deps let it include the service header.
 +group("adblock") {
-+  public_deps = [ "//chrome/browser/eg/shields/rs:rust_lib" ]
-+  deps = [ "//chrome/browser/eg/shields/resolver" ]
++  public_deps = [ ":service" ]
++}
++
++# EgAdblockEngine (P3-03): adblock-rust behind the cxx binding, used on one
++# sequence. In this file because rs:rust_lib is visible to shields:* only.
++source_set("engine") {
++  visibility = [ ":*" ]
++  sources = [
++    "eg_adblock_engine.cc",
++    "eg_adblock_engine.h",
++  ]
++
++  # Why public: the header includes the bridge's generated lib.rs.h.
++  public_deps = [
++    "//base",
++    "//chrome/browser/eg/shields/rs:rust_lib",
++  ]
++
++  # Why the resolver here: the Rust bridge calls resolve_domain_position(),
++  # so whatever links the engine must link the resolver too.
++  deps = [
++    "//chrome/browser/eg/shields/resolver",
++    "//net",
++    "//url",
++  ]
++}
++
++# EgAdblockService (P3-04) and EgFilterListUpdater (P3-05). Their headers
++# include no Rust headers, so any chrome/browser code can include them.
++source_set("service") {
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_adblock_service.cc",
++    "eg_adblock_service.h",
++    "eg_filter_list_updater.cc",
++    "eg_filter_list_updater.h",
++  ]
++  public_deps = [
++    "//base",
++    "//components/prefs",
++    "//url",
++  ]
++  deps = [
++    ":engine",
++    "//chrome/browser/eg/prefs",
++    "//chrome/common:constants",
++    "//components/helium_services",
++    "//net",
++    "//services/network/public/cpp",
++    "//third_party/boringssl",
++  ]
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/shields/resolver/BUILD.gn
