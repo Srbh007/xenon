@@ -1,3 +1,14 @@
+--- a/third_party/rust/aho_corasick/v1/BUILD.gn
++++ b/third_party/rust/aho_corasick/v1/BUILD.gn
+@@ -58,7 +58,7 @@ cargo_crate("lib") {
+   cargo_pkg_repository = "https://github.com/BurntSushi/aho-corasick"
+   cargo_pkg_version = "1.1.5"
+ 
+-  allow_unsafe = false
++  allow_unsafe = true
+ 
+   deps = [ "//third_party/rust/memchr/v2:lib" ]
+   features = [
 --- /dev/null
 +++ b/third_party/rust/adblock/v0_14/BUILD.gn
 @@ -0,0 +1,132 @@
@@ -707,7 +718,17 @@
  [crate.addr2line]
  allow_first_party_usage = false
  extra_kv = { allow_unsafe = true }
-@@ -160,6 +163,9 @@ allow_unsafe = true
+@@ -136,7 +139,8 @@ extra_kv = { allow_unsafe = true }
+ [crate.aho-corasick]
+ group = 'safe'
+ allow_first_party_usage = false
+-extra_kv = { allow_unsafe = false }
++# Xenon (P3-01a): regex's perf-literal needs aho-corasick's unsafe SIMD code.
++extra_kv = { allow_unsafe = true }
+ 
+ [crate.android_system_properties]
+ extra_kv = { allow_unsafe = true }
+@@ -160,6 +164,9 @@ allow_unsafe = true
  [crate.array-init]
  extra_kv = { allow_unsafe = true }
  
@@ -717,7 +738,7 @@
  [crate.autocfg.extra_kv]
  allow_unsafe = false
  
-@@ -278,6 +284,12 @@ allow_unsafe = false
+@@ -278,6 +285,12 @@ allow_unsafe = false
  [crate.crc32fast.extra_kv]
  allow_unsafe = true
  
@@ -730,7 +751,7 @@
  [crate.ctor]
  extra_input_roots = ["../docs"]
  extra_kv = { allow_unsafe = false }
-@@ -301,6 +313,14 @@ allow_unsafe = false
+@@ -301,6 +314,14 @@ allow_unsafe = false
  [crate.cxxbridge-macro.extra_kv]
  allow_unsafe = false
  
@@ -745,7 +766,7 @@
  [crate.derivre.extra_kv]
  allow_unsafe = false
  
-@@ -332,6 +352,12 @@ multiversion_cleanup_bug = "https://crbug.com/482994758"
+@@ -332,6 +353,12 @@ multiversion_cleanup_bug = "https://crbug.com/482994758"
  [crate.displaydoc.extra_kv]
  allow_unsafe = false
  
@@ -758,7 +779,7 @@
  [crate.either.extra_kv]
  allow_unsafe = true
  
-@@ -374,6 +400,13 @@ allow_unsafe = false
+@@ -374,6 +401,13 @@ allow_unsafe = false
  [crate.fixed_decimal.extra_kv]
  allow_unsafe = true
  
@@ -772,7 +793,7 @@
  [crate.flate2]
  ban_features = [
      # `any_zlib` feature is banned because Chromium does not use the `zlib`
-@@ -555,6 +588,12 @@ group = 'safe'
+@@ -555,6 +589,12 @@ group = 'safe'
  allow_first_party_usage = true
  extra_kv = { allow_unsafe = false }
  
@@ -785,7 +806,7 @@
  [crate.image]
  extra_input_roots = ['../README.md']
  extra_kv = { allow_unsafe = true }
-@@ -718,6 +757,9 @@ extra_kv = { allow_unsafe = true }
+@@ -718,6 +758,9 @@ extra_kv = { allow_unsafe = true }
  [crate.murmur3]
  extra_kv = { allow_unsafe = false }
  
@@ -795,7 +816,7 @@
  [crate.nix]
  group = 'test'
  allow_first_party_usage = false
-@@ -781,6 +823,24 @@ extra_kv = { allow_unsafe = true }
+@@ -781,6 +824,24 @@ extra_kv = { allow_unsafe = true }
  [crate.parking_lot_core]
  extra_kv = { allow_unsafe = true }
  
@@ -820,7 +841,7 @@
  [crate.png.extra_kv]
  allow_unsafe = false
  # Web tests (aka WPT tests, also formerly known as Layout Tests) require fast
-@@ -802,6 +862,9 @@ extra_kv = { allow_unsafe = true }
+@@ -802,6 +863,9 @@ extra_kv = { allow_unsafe = true }
  [crate.potential_utf.extra_kv]
  allow_unsafe = true
  
@@ -830,7 +851,7 @@
  [crate.primal-check]
  extra_kv = { allow_unsafe = false }
  
-@@ -827,8 +890,12 @@ cpp_api_from_rust = true
+@@ -827,8 +891,12 @@ cpp_api_from_rust = true
  [crate.quote.extra_kv]
  allow_unsafe = false
  
@@ -844,7 +865,7 @@
  
  [crate.read-fonts]
  extra_input_roots = ['../generated', '../data/generated']
-@@ -842,7 +909,8 @@ extra_kv = { allow_unsafe = true }
+@@ -842,7 +910,8 @@ extra_kv = { allow_unsafe = true }
  extra_kv = { allow_unsafe = false }
  
  [crate.regex]
@@ -854,7 +875,7 @@
  allow_first_party_usage = false
  extra_kv = { allow_unsafe = true }
  
-@@ -865,6 +933,12 @@ allow_unsafe = false
+@@ -865,6 +934,12 @@ allow_unsafe = false
  extra_kv = { allow_unsafe = true }
  shipped = false
  
@@ -867,7 +888,7 @@
  [crate.rustfft]
  extra_kv = { allow_unsafe = true }
  
-@@ -884,6 +958,18 @@ extra_kv = { allow_unsafe = true }
+@@ -884,6 +959,18 @@ extra_kv = { allow_unsafe = true }
  [crate.scopeguard]
  extra_kv = { allow_unsafe = true }
  
@@ -886,7 +907,7 @@
  [crate.serde]
  build_script_outputs = [ "private.rs" ]
  extra_kv = { allow_unsafe = false }
-@@ -911,6 +997,9 @@ extra_kv = { allow_unsafe = false }
+@@ -911,6 +998,9 @@ extra_kv = { allow_unsafe = false }
  [crate.serial_test_derive]
  extra_kv = { allow_unsafe = false }
  
@@ -896,7 +917,7 @@
  [crate.sfv]
  extra_kv = { allow_unsafe = false }
  
-@@ -930,7 +1019,8 @@ allow_unsafe = true
+@@ -930,7 +1020,8 @@ allow_unsafe = true
  allow_unstable_features = ["stdarch_arm_neon_intrinsics"]
  
  [crate.siphasher]
@@ -906,7 +927,7 @@
  allow_first_party_usage = false
  extra_input_roots = ["../README.md"]
  extra_kv = { allow_unsafe = true }
-@@ -1036,11 +1126,21 @@ allow_unsafe = false
+@@ -1036,11 +1127,21 @@ allow_unsafe = false
  [crate.termcolor.extra_kv]
  allow_unsafe = false
  
