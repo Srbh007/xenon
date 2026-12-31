@@ -20,7 +20,7 @@ on:
         default: false
   # Why not main: build.yml owns main; this is for work branches before they merge.
   push:
-    branches: ['p2/**', 'p3/**', 'p4/**', 'p5/**', 'ci/**', 'fix/**']
+    branches: ['p2/**', 'p3/**', 'p4/**', 'p5/**', 'ci/**', 'fix/**', 'build/**']
     paths:
       - 'browser/**'
       - 'windows/**'
