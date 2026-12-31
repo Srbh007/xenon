@@ -279,6 +279,10 @@ jobs:
               if code == 0:
                   return [l.strip() for l in text.splitlines() if l.strip()]
               if len(files) == 1:
+                  # Why: only "file not in any target" is tolerated; any other gn error is a real failure.
+                  if 'No targets reference' not in text:
+                      print(f'gn {cmd} failed for {files[0]} (exit {code}):\n{text}')
+                      sys.exit(1)
                   not_built.append(f'{files[0]}: gn {cmd} exit {code}: ' + ' '.join(text.split())[:200])
                   return []
               half = len(files) // 2
