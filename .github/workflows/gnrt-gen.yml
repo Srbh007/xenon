@@ -148,6 +148,11 @@ jobs:
           $rc = "[crate.rand_core]`nextra_kv = { allow_unsafe = false }`n"
           if ([regex]::Matches($text, [regex]::Escape($rc)).Count -ne 1) { throw 'expected exactly one [crate.rand_core] section' }
           $text = $text.Replace($rc, "[crate.rand_core]`n# Xenon (P3-01a): rand_core 0.6 needs unsafe.`nextra_kv = { allow_unsafe = true }`n")
+          # Why: regex now ships (it was test-only), and its perf-literal feature turns on aho-corasick's packed
+          # SIMD searcher, whose unsafe traits failed build 52881451340 with -F unsafe-code. Flip Chromium's entry.
+          $ac = "[crate.aho-corasick]`ngroup = 'safe'`nallow_first_party_usage = false`nextra_kv = { allow_unsafe = false }`n"
+          if ([regex]::Matches($text, [regex]::Escape($ac)).Count -ne 1) { throw 'expected exactly one [crate.aho-corasick] section' }
+          $text = $text.Replace($ac, "[crate.aho-corasick]`ngroup = 'safe'`nallow_first_party_usage = false`n# Xenon (P3-01a): regex's perf-literal needs aho-corasick's unsafe SIMD code.`nextra_kv = { allow_unsafe = true }`n")
           $add = [IO.File]::ReadAllText((Resolve-Path ./xenon/browser/eg/rust/gnrt_config.eg.toml))
           [IO.File]::WriteAllText($cfg, $text.TrimEnd("`n") + "`n`n" + $add.Replace("`r`n", "`n"))
           Copy-Item -Path ./xenon/browser/eg/rust/licenses/* -Destination $root -Recurse -Force
