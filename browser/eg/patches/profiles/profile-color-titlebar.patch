@@ -1,0 +1,268 @@
+--- a/chrome/browser/ui/views/frame/browser_widget.cc
++++ b/chrome/browser/ui/views/frame/browser_widget.cc
+@@ -13,6 +13,7 @@
+ #include "base/metrics/user_metrics.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/app_mode/app_mode_utils.h"
++#include "chrome/browser/eg/profiles/eg_profile_color.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/themes/custom_theme_supplier.h"
+ #include "chrome/browser/themes/theme_service.h"
+@@ -534,6 +535,22 @@
+     key.app_background_color = app_controller->GetBackgroundColor();
+   }
+ 
++  // EG (P2-08): every window of a profile takes its EgProfileMeta colour, so
++  // the owner always sees which profile (and which Gmail) a window is. The
++  // colour seeds Chromium's own Material palette, which keeps the frame, tab
++  // strip and their text at readable contrast. Why not for apps, themes or a
++  // Widget override: web apps keep their colours, an installed theme is the
++  // user's explicit choice, and overrides are temporary. With no EG colour,
++  // Chromium's own profile colour or theme stays.
++  if (!app_controller && !key.custom_theme &&
++      !user_color_override().has_value()) {
++    if (const std::optional<SkColor> eg_color = eg::GetProfileColor(profile)) {
++      key.user_color = *eg_color;
++      key.user_color_source = ui::ColorProviderKey::UserColorSource::kAccent;
++      key.scheme_variant = ui::ColorProviderKey::SchemeVariant::kVibrant;
++    }
++  }
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   // ChromeOS SystemWebApps use the OS theme all the time.
+   if (app_controller && app_controller->system_app()) {
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -3309,6 +3309,7 @@
+     "//base",
+     "//build:buildflag_header_h",
+     "//chrome/app:command_ids",
++    "//chrome/browser/eg/profiles",
+     "//chrome/browser/app_mode",
+     "//chrome/browser/profiles:profile",
+     "//chrome/browser/themes",
+--- a/chrome/browser/ui/views/profiles/avatar_toolbar_button_state_manager.cc
++++ b/chrome/browser/ui/views/profiles/avatar_toolbar_button_state_manager.cc
+@@ -25,6 +25,7 @@
+ #include "base/timer/timer.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/profiles/eg_profile_color.h"
+ #include "chrome/browser/enterprise/browser_management/management_service_factory.h"
+ #include "chrome/browser/enterprise/util/managed_browser_utils.h"
+ #include "chrome/browser/profiles/batch_upload/batch_upload_service_factory.h"
+@@ -2038,15 +2039,27 @@
+     return true;
+   }
+ 
+-  std::u16string GetText() const override { return std::u16string(); }
++  // EG (P2-08): a profile with an EgProfileMeta colour shows its name in a
++  // pill of that colour next to the frame, in every window. The text is
++  // white or dark, whichever contrasts more. Without a colour the button
++  // stays Chromium's icon-only normal state.
++  std::u16string GetText() const override {
++    if (!eg::GetProfileColor(&profile())) {
++      return std::u16string();
++    }
++    return profiles::GetAvatarNameForProfile(profile().GetPath());
++  }
+ 
+   std::optional<SkColor> GetHighlightColor(
+       const ui::ColorProvider& /*color_provider*/) const override {
+-    return std::nullopt;
++    return eg::GetProfileColor(&profile());
+   }
+ 
+   std::optional<SkColor> GetHighlightTextColor(
+       const ui::ColorProvider& /*color_provider*/) const override {
++    if (const std::optional<SkColor> color = eg::GetProfileColor(&profile())) {
++      return eg::GetReadableTextColor(*color);
++    }
+     return std::nullopt;
+   }
+ };
+--- a/chrome/browser/ui/views/profiles/BUILD.gn
++++ b/chrome/browser/ui/views/profiles/BUILD.gn
+@@ -275,6 +275,7 @@
+       "//chrome/app/vector_icons",
+       "//chrome/browser:browser_process",
+       "//chrome/browser/enterprise",
++      "//chrome/browser/eg/profiles",
+       "//chrome/browser/profiles:profile",
+       "//chrome/browser/profiles/batch_upload",
+       "//chrome/browser/signin",
+--- /dev/null
++++ b/chrome/browser/eg/profiles/BUILD.gn
+@@ -0,0 +1,28 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# Xenon per-profile metadata (EgProfileMeta in Local State eg.profiles) read
++# by browser UI: the profile colour of the frame and the avatar name pill.
++source_set("profiles") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_profile_color.cc",
++    "eg_profile_color.h",
++  ]
++  public_deps = [
++    "//base",
++    "//skia",
++  ]
++  deps = [
++    "//chrome/browser:browser_process",
++    "//chrome/browser/eg/prefs",
++    "//chrome/browser/eg/ui",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/profiles:profile_util",
++    "//components/prefs",
++    "//ui/gfx",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/profiles/eg_profile_color.cc
+@@ -0,0 +1,98 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/profiles/eg_profile_color.h"
++
++#include <cstdint>
++#include <string>
++
++#include "base/check_op.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/eg/ui/eg_color_tokens.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "components/prefs/pref_service.h"
++#include "ui/gfx/color_utils.h"
++
++namespace eg {
++
++namespace {
++
++// EgProfileMeta field names (architecture 4.1).
++constexpr char kColorKey[] = "color";
++
++}  // namespace
++
++std::optional<SkColor> ParseProfileColor(std::string_view hex) {
++  if (hex.size() != 7 || hex[0] != '#') {
++    return std::nullopt;
++  }
++  // Why check each digit: HexStringToUInt also takes a "0x" or "+" prefix.
++  for (char c : hex.substr(1)) {
++    if (!base::IsHexDigit(c)) {
++      return std::nullopt;
++    }
++  }
++  uint32_t rgb = 0;
++  if (!base::HexStringToUInt(hex.substr(1), &rgb)) {
++    return std::nullopt;
++  }
++  return SkColorSetRGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
++}
++
++std::optional<SkColor> GetProfileColorFromMeta(const base::DictValue& profiles,
++                                               std::string_view eg_profile_id) {
++  if (eg_profile_id.empty()) {
++    return std::nullopt;
++  }
++  const base::DictValue* meta = profiles.FindDict(eg_profile_id);
++  if (!meta) {
++    return std::nullopt;
++  }
++  const std::string* color = meta->FindString(kColorKey);
++  if (!color) {
++    return std::nullopt;
++  }
++  return ParseProfileColor(*color);
++}
++
++std::optional<SkColor> GetProfileColor(const Profile* profile) {
++  // Why not for off-the-record: incognito and guest windows keep Chromium's
++  // own look, so they are never mistaken for the profile they came from.
++  if (!profile || profile->IsOffTheRecord() || profile->IsGuestSession() ||
++      !g_browser_process) {
++    return std::nullopt;
++  }
++  ProfileManager* const profile_manager = g_browser_process->profile_manager();
++  PrefService* const local_state = g_browser_process->local_state();
++  if (!profile_manager || !local_state) {
++    return std::nullopt;
++  }
++  const ProfileAttributesEntry* const entry =
++      profile_manager->GetProfileAttributesStorage()
++          .GetProfileAttributesWithPath(profile->GetPath());
++  if (!entry) {
++    return std::nullopt;
++  }
++  return GetProfileColorFromMeta(local_state->GetDict(pref_names::kProfiles),
++                                 entry->GetEgProfileId());
++}
++
++SkColor GetReadableTextColor(SkColor background) {
++  // Why compare only against opaque colours: the frame and the name pill are
++  // painted opaque, and GetContrastRatio ignores alpha.
++  const SkColor opaque = SkColorSetA(background, SK_AlphaOPAQUE);
++  const float light = color_utils::GetContrastRatio(opaque, SK_ColorWHITE);
++  const float dark = color_utils::GetContrastRatio(opaque, tokens::kLightText);
++  const SkColor text = light >= dark ? SK_ColorWHITE : tokens::kLightText;
++  DCHECK_GE(color_utils::GetContrastRatio(opaque, text), 3.0f);
++  return text;
++}
++
++}  // namespace eg
+--- /dev/null
++++ b/chrome/browser/eg/profiles/eg_profile_color.h
+@@ -0,0 +1,40 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_EG_PROFILES_EG_PROFILE_COLOR_H_
++#define CHROME_BROWSER_EG_PROFILES_EG_PROFILE_COLOR_H_
++
++#include <optional>
++#include <string_view>
++
++#include "base/values.h"
++#include "third_party/skia/include/core/SkColor.h"
++
++class Profile;
++
++namespace eg {
++
++// Parses "#RRGGBB" (case-insensitive). Anything else gives nullopt.
++std::optional<SkColor> ParseProfileColor(std::string_view hex);
++
++// The colour stored for `eg_profile_id` in the eg.profiles dict
++// (EgProfileMeta.color), or nullopt when the id, its dict or a valid colour
++// is missing.
++std::optional<SkColor> GetProfileColorFromMeta(const base::DictValue& profiles,
++                                               std::string_view eg_profile_id);
++
++// The EgProfileMeta colour of `profile`, read from Local State through the
++// profile's eg_profile_id. nullopt for off-the-record and guest profiles,
++// profiles without an attributes entry, and profiles with no colour, so the
++// caller keeps Chromium's own colours.
++std::optional<SkColor> GetProfileColor(const Profile* profile);
++
++// White or the dark text token, whichever contrasts more with `background`.
++// Either one reaches at least 4.5:1 for any opaque background, more than the
++// 3:1 the profile colour needs against its text (architecture 4.1).
++SkColor GetReadableTextColor(SkColor background);
++
++}  // namespace eg
++
++#endif  // CHROME_BROWSER_EG_PROFILES_EG_PROFILE_COLOR_H_

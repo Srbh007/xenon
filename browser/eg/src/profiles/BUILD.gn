@@ -1,0 +1,28 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon per-profile metadata (EgProfileMeta in Local State eg.profiles) read
+# by browser UI: the profile colour of the frame and the avatar name pill.
+source_set("profiles") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_profile_color.cc",
+    "eg_profile_color.h",
+  ]
+  public_deps = [
+    "//base",
+    "//skia",
+  ]
+  deps = [
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/eg/ui",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_util",
+    "//components/prefs",
+    "//ui/gfx",
+  ]
+}
