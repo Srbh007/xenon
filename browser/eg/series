@@ -27,3 +27,9 @@ shields/adblock-cxx.patch
 shields/adblock-engine.patch
 shields/filter-list-updater.patch
 shields/adblock-service.patch
+# Build 4 lane 3 (P2-08, P2-13, P2-11). P2-08: profile colour tints the frame and tab strip (Material
+# palette from EgProfileMeta.color) and the name shows in a pill of that colour in every window.
+# P2-13 needs no patch: the default engine is already per profile (TemplateURLService, profile prefs)
+# and Helium's list has Google and Bing. P2-11 needs no patch: TabRestoreServiceHelper::kMaxEntries
+# is 25 (tabs, windows, groups) and the saved page state carries the scroll position.
+profiles/profile-color-titlebar.patch
