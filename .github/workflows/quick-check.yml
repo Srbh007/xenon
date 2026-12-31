@@ -1,5 +1,6 @@
-# Purpose: quick-check. Tells in about 1-3 h whether OUR code compiles (every target under
-# //chrome/browser/eg/ and the Rust crates we add), instead of finding out 12 h into a full build.
+# Purpose: quick-check. Tells in about 20-60 min whether OUR code compiles (every target under
+# //chrome/browser/eg/, the Rust crates we add, and the Chromium files our patches edit), instead
+# of finding out 12 h into a full build. gn check also runs on //chrome/browser/eg/*.
 # It prepares the tree exactly as build-stage.yml stage 1 does (prepare-build-tree, biggest drive,
 # Windows SDK, fetch/prune/patch/domain substitution via build.py's prepare_source, pinned crates,
 # gn args and gn gen from build.py), then compiles only those targets with ninja -k 0.
@@ -12,6 +13,11 @@ on:
         description: Branch, tag or commit to check
         required: false
         default: main
+      eg-flags:
+        description: Append browser/flags.eg.gn (gn fails on unused args, so only once their patches land)
+        required: false
+        type: boolean
+        default: false
   # Why not main: build.yml owns main; this is for work branches before they merge.
   push:
     branches: ['p2/**', 'p3/**', 'p4/**', 'p5/**', 'ci/**', 'fix/**']
@@ -29,7 +35,7 @@ permissions:
 
 # Why cancel: only the newest push of a branch matters; an older check is stale.
 concurrency:
-  group: quick-check-${{ github.ref }}
+  group: quick-check-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -57,8 +63,11 @@ jobs:
 
       - name: Prepare Helium tree (compose series, copy Helium and EG patches)
         shell: pwsh
+        # Why: same switch as build-stage.yml; on push it is off, as build.yml's push to main is.
         run: |
-          & ./xenon/scripts/prepare-build-tree.ps1
+          $extra = @()
+          if ('${{ inputs.eg-flags }}' -eq 'true') { $extra += '-WithEgFlags' }
+          & ./xenon/scripts/prepare-build-tree.ps1 @extra
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # Why: C: on the free runners is too small for an unpacked Chromium tree. C:\helium-windows
@@ -141,6 +150,7 @@ jobs:
       # Why build.py's own gn module: the same args.gn (flags.gn + flags.windows.gn + PGO profile +
       # is_official_build) and the same gn gen --fail-on-unused-args as the full build.
       - name: Write gn args and run gn gen
+        id: gen
         shell: python
         working-directory: C:\helium-windows
         run: |
@@ -244,7 +254,69 @@ jobs:
                        f'(+{len(host_only)} host-toolchain targets built as their deps)')
           missing = sorted(c for c in crates if not any(l.split('/')[4] == c for l in crate_labels))
           if missing:
-              notes.append('crates with no gn target: ' + ', '.join(missing))
+              notes.append('crates with no gn target (expected: Cargo build-time deps of build scripts, '
+                           'gnrt emits no target): ' + ', '.join(missing))
+
+          # Why: our patches also edit Chromium files outside //chrome/browser/eg/; without this their
+          # compile errors would still wait for the full build. Only browser/eg/series (our patches).
+          eg_root = os.path.join(os.environ['GITHUB_WORKSPACE'], 'xenon', 'browser', 'eg')
+          edited = set()
+          for line in open(os.path.join(eg_root, 'series'), encoding='utf-8'):
+              line = line.split('#', 1)[0].strip()
+              if not line:
+                  continue
+              for row in open(os.path.join(eg_root, 'patches', line), encoding='utf-8', errors='replace'):
+                  if row.startswith('+++ b/'):
+                      path = row[6:].rstrip('\r\n').split('\t')[0]
+                      if not path.startswith('chrome/browser/eg/'):
+                          edited.add(path)
+          not_built = []
+
+          # Why halve on failure: one file outside the build makes the whole gn call fail; halving
+          # finds it in a few calls instead of one gn run (about 20 s) per file.
+          def gn_files(cmd, files, extra=()):
+              code, text = gn(cmd, 'out/Default', *['//' + f for f in files], *extra)
+              if code == 0:
+                  return [l.strip() for l in text.splitlines() if l.strip()]
+              if len(files) == 1:
+                  not_built.append(f'{files[0]}: gn {cmd} exit {code}: ' + ' '.join(text.split())[:200])
+                  return []
+              half = len(files) // 2
+              return gn_files(cmd, files[:half], extra) + gn_files(cmd, files[half:], extra)
+
+          cc = sorted(p for p in edited if re.search(r'\.(cc|cpp)$', p))
+          for h in sorted(p for p in edited if p.endswith('.h')):
+              sibling = h[:-2] + '.cc'
+              if sibling not in cc and os.path.exists(sibling):
+                  cc.append(sibling)
+          patched_objs = sorted({o for o in (gn_files('outputs', cc) if cc else []) if o.endswith('.obj')})
+          targets += [o for o in patched_objs if o not in targets]
+          notes.append(f'{len(patched_objs)} Chromium .obj files from {len(cc)} C++ files our patches edit')
+
+          # Why the sibling :build_ts: a .ts file is only an input of a preprocess action; the
+          # ts_library next to it is what type-checks it.
+          ui = sorted(p for p in edited if re.search(r'\.(ts|mts|grd|grdp|mojom)$', p))
+          ui_labels = []
+          for label in (gn_files('refs', ui, ('--type=action',)) if ui else []):
+              if not label.startswith('//'):
+                  continue
+              for cand in (label, label.split(':')[0] + ':build_ts'):
+                  if cand in labels and cand not in ui_labels:
+                      ui_labels.append(cand)
+          skipped = []
+          for label in ui_labels[:20]:
+              code, text = gn('desc', 'out/Default', label, 'deps', '--all')
+              size = len([l for l in text.splitlines() if l.strip().startswith('//')])
+              if code != 0 or size > 1500:
+                  skipped.append(f'{label} ({size} deps)' if code == 0 else f'{label} (gn desc exit {code})')
+              else:
+                  targets.append(label[2:])
+          skipped += [f'{l} (over the 20-target cap)' for l in ui_labels[20:]]
+          notes.append(f'{len(ui_labels) - len(skipped)} webui/grit actions for {len(ui)} edited .ts/.grd/.mojom files')
+          if skipped:
+              notes.append('skipped (huge graph or cap): ' + '; '.join(skipped))
+          for n in not_built:
+              notes.append('not in the build: ' + n)
           for n in notes:
               print(n)
           with open(os.path.join(out, 'targets.txt'), 'w', encoding='utf-8') as f:
@@ -287,6 +359,19 @@ jobs:
           if proc.returncode != 0:
               print(f'::error title=quick-check::{len([h for h in hits if "FAILED" in h])} failed build steps; see quick-check-log')
               sys.exit(proc.returncode)
+
+      # Why after the compile and not fatal for it: one run should report compile errors and
+      # include-rule (gn check) errors together. Scoped to our targets; Chromium's own are not ours.
+      - name: gn check //chrome/browser/eg/*
+        if: ${{ !cancelled() && steps.gen.outcome == 'success' }}
+        shell: python
+        working-directory: C:\helium-windows
+        run: |
+          import os, sys
+          sys.path.insert(0, os.getcwd())
+          from scripts import SOURCE_TREE
+          from scripts.toolchain import run_build_process
+          run_build_process('buildtools\\win\\gn.exe', 'check', 'out\\Default', '//chrome/browser/eg/*', cwd=SOURCE_TREE)
 
       - name: Upload quick-check log
         if: ${{ always() }}
