@@ -1,0 +1,300 @@
+# Purpose: quick-check. Tells in about 1-3 h whether OUR code compiles (every target under
+# //chrome/browser/eg/ and the Rust crates we add), instead of finding out 12 h into a full build.
+# It prepares the tree exactly as build-stage.yml stage 1 does (prepare-build-tree, biggest drive,
+# Windows SDK, fetch/prune/patch/domain substitution via build.py's prepare_source, pinned crates,
+# gn args and gn gen from build.py), then compiles only those targets with ninja -k 0.
+# Output: artifact quick-check-log (the FAILED and error lines plus the end of the ninja log).
+name: quick-check
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to check
+        required: false
+        default: main
+  # Why not main: build.yml owns main; this is for work branches before they merge.
+  push:
+    branches: ['p2/**', 'p3/**', 'p4/**', 'p5/**', 'ci/**', 'fix/**']
+    paths:
+      - 'browser/**'
+      - 'windows/**'
+      - 'scripts/prepare-build-tree.ps1'
+      - 'scripts/compose-series.ps1'
+      - '.github/workflows/quick-check.yml'
+      # Why: docs inside browser/ never change what compiles.
+      - '!browser/**/*.md'
+
+permissions:
+  contents: read
+
+# Why cancel: only the newest push of a branch matters; an older check is stale.
+concurrency:
+  group: quick-check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Why the same vars as build-stage.yml: they change args.gn, and gn must see what the build sees.
+  WINSPARKLE_ED_KEY: ${{ vars.EG_WINSPARKLE_ED_KEY }}
+  WINSPARKLE_AUTHENTICODE_ORG: ${{ vars.EG_WINSPARKLE_AUTHENTICODE_ORG }}
+  HELIUM_BUILD_JOBS: ${{ vars.HELIUM_BUILD_JOBS }}
+
+jobs:
+  quick-check:
+    runs-on: windows-2025
+    # Why 330: one job, no stage chaining; GitHub stops hosted jobs at 6 h.
+    timeout-minutes: 330
+    steps:
+      # Why no submodules: windows/helium-chromium is filled from browser/helium by our prepare step.
+      - uses: actions/checkout@v4
+        with:
+          path: xenon
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Record job start
+        shell: pwsh
+        run: '"QUICK_CHECK_STARTED_AT=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" >> $env:GITHUB_ENV'
+
+      - name: Prepare Helium tree (compose series, copy Helium and EG patches)
+        shell: pwsh
+        run: |
+          & ./xenon/scripts/prepare-build-tree.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Why: C: on the free runners is too small for an unpacked Chromium tree. C:\helium-windows
+      # (the path build-stage.yml uses) becomes a junction to the drive with the most free space,
+      # and large preinstalled tools we never use are removed from C:. Same as build-stage.yml.
+      - name: Put the build tree on the biggest drive
+        shell: pwsh
+        run: |
+          $drives = @(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -gt 0 })
+          foreach ($d in $drives) { '{0}: {1:N1} GB free' -f $d.Name, ($d.Free / 1GB) }
+          $best = ($drives | Sort-Object Free -Descending | Select-Object -First 1).Name
+          if ($best -ne 'C') {
+            New-Item -ItemType Directory -Force -Path "${best}:\helium-windows" | Out-Null
+            New-Item -ItemType Junction -Path 'C:\helium-windows' -Target "${best}:\helium-windows" | Out-Null
+          } else { New-Item -ItemType Directory -Force -Path 'C:\helium-windows' | Out-Null }
+          "build tree on ${best}:"
+          # Why: Defender scanning every unpacked file locks them ("used by another process").
+          # The runner is a throwaway VM, so the build folder is excluded from real-time scanning.
+          Add-MpPreference -ExclusionPath "${best}:\helium-windows", 'C:\helium-windows' -ErrorAction SilentlyContinue
+          Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
+          $junk = 'C:\Android', 'C:\Program Files (x86)\Android', 'C:\ghcup', 'C:\Strawberry', 'C:\Miniconda', 'C:\selenium', 'C:\tools\php', 'C:\Program Files\MongoDB', 'C:\Program Files\PostgreSQL', 'C:\hostedtoolcache\windows\Java_Temurin-Hotspot_jdk', 'C:\hostedtoolcache\windows\Ruby', 'C:\hostedtoolcache\windows\go', 'C:\hostedtoolcache\windows\PyPy', 'C:\hostedtoolcache\windows\CodeQL'
+          foreach ($p in $junk) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue } }
+          foreach ($d in @(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -gt 0 })) { 'after cleanup {0}: {1:N1} GB free' -f $d.Name, ($d.Free / 1GB) }
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Why: the compile needs the same SDK the full build installs (build-stage.yml).
+      - name: Install Windows SDK 10.0.28000.0
+        shell: pwsh
+        run: |
+          if (Test-Path "${env:ProgramFiles(x86)}\Windows Kits\10\Include\10.0.28000.0\um\Windows.h") { exit 0 }
+          Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=2370315' -OutFile "$env:RUNNER_TEMP\winsdksetup.exe" -TimeoutSec 900
+          $installer = Start-Process "$env:RUNNER_TEMP\winsdksetup.exe" -ArgumentList '/quiet', '/norestart', '/features', '+' -Wait -PassThru
+          if ($installer.ExitCode -notin @(0, 3010)) { throw "Windows SDK installation failed: $($installer.ExitCode)" }
+
+      - name: Copy the helium-windows tree into C:\helium-windows
+        shell: pwsh
+        run: Get-ChildItem -LiteralPath ./xenon/windows -Force | Copy-Item -Destination 'C:\helium-windows' -Recurse -Force
+
+      # Why build.prepare_source: it is the full build's own source step (fetch, prune, patches,
+      # domain substitution, version, resources, siso config), run the way build-stage.yml stage 1 runs it.
+      - name: Prepare source and apply patches (names the first failing patch)
+        shell: python
+        working-directory: C:\helium-windows
+        run: |
+          # Why: name substitution uses multiprocessing; on Windows each worker re-runs this
+          # script from the top, so without this guard every worker unpacked Chromium again.
+          def main():
+              import os, subprocess, sys
+              subprocess.run([sys.executable, '-m', 'pip', 'install', 'requests', 'Pillow'], check=True)
+              sys.path.insert(0, os.getcwd())
+              sys.argv = ['build.py']
+              import build
+              from scripts import source
+              _apply = source.patches.apply_patches
+              def _named(paths, tree, **kwargs):
+                  # Why: patch.exe failing raises CalledProcessError; its command holds the patch path.
+                  try:
+                      _apply(paths, tree, **kwargs)
+                  except subprocess.CalledProcessError as exc:
+                      cmd = [str(part) for part in exc.cmd]
+                      name = cmd[cmd.index('-i') + 1] if '-i' in cmd else 'unknown'
+                      print(f'::error title=Patch failed::First failing patch: {name}', flush=True)
+                      raise
+              source.patches.apply_patches = _named
+              build.prepare_source(build.parse_args())
+          if __name__ == '__main__':
+              main()
+
+      # Why after the patches (P3-01c): shields/rust-crates.patch adds BUILD.gn files that point at
+      # vendor/<crate> folders; the crates come from crates.io pinned by sha256, not from the repo.
+      - name: Unpack the pinned Rust crates (sha256 checked)
+        shell: pwsh
+        run: |
+          & ./xenon/scripts/vendor-eg-crates.ps1 -Src 'C:\helium-windows\build\src'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Why build.py's own gn module: the same args.gn (flags.gn + flags.windows.gn + PGO profile +
+      # is_official_build) and the same gn gen --fail-on-unused-args as the full build.
+      - name: Write gn args and run gn gen
+        shell: python
+        working-directory: C:\helium-windows
+        run: |
+          import os, sys
+          sys.path.insert(0, os.getcwd())
+          from scripts import OUT_DIR, gn
+          gn.write_args(False, False)
+          print((OUT_DIR / 'args.gn').read_text(encoding='utf-8'), flush=True)
+          gn.gen()
+
+      # Why object files, not C++ target labels: building //chrome/browser/eg/shields/resolver would
+      # also build all of //net (static_library deps are order-only deps). Asking ninja for our .obj
+      # files builds only them and the generated headers they need. Rust targets, mojom and other
+      # actions are built by label; the crate labels pull their crate deps (rlibs) and nothing else.
+      - name: Compile our targets (ninja -k 0)
+        shell: python
+        working-directory: C:\helium-windows\build\src
+        run: |
+          import json, os, re, subprocess, sys, time
+          sys.path.insert(0, r'C:\helium-windows')
+          from scripts import SOURCE_TREE, toolchain
+          # Why SOURCE_TREE, not the working directory: C:\helium-windows is a junction and siso
+          # fails ("The system cannot find the path specified") unless it runs from the resolved
+          # path, which is where build.py runs it (scripts/__init__.py resolves its own path).
+          os.chdir(SOURCE_TREE)
+
+          out = os.path.join(os.environ['RUNNER_TEMP'], 'quick-check')
+          os.makedirs(out, exist_ok=True)
+          log_path = os.path.join(out, 'ninja.log')
+          tail_path = os.path.join(out, 'quick-check-tail.txt')
+
+          # Why: gn re-runs the toolchain scripts and ninja runs the compilers, both need the VS
+          # environment that run_build_process sets; taking it once lets us pass a long target list
+          # straight to CreateProcess (cmd.exe stops at 8191 characters).
+          vcvars = toolchain._get_vcvars_path()
+          dump = subprocess.run(f'call "{vcvars}" >nul && set', shell=True, check=True,
+                                stdout=subprocess.PIPE, text=True, errors='replace').stdout
+          env = dict(os.environ)
+          for line in dump.splitlines():
+              if '=' in line and not line.startswith('='):
+                  key, value = line.split('=', 1)
+                  env[key] = value
+          env['DEPOT_TOOLS_WIN_TOOLCHAIN'] = '0'
+          env.setdefault('SISO_PATH', os.path.join(os.getcwd(), 'third_party', 'siso', 'cipd', 'siso.exe'))
+          gn_exe = os.path.join('buildtools', 'win', 'gn.exe')
+
+          def gn(*args):
+              result = subprocess.run([gn_exe, *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                      text=True, errors='replace')
+              return result.returncode, result.stdout
+
+          code, listing = gn('ls', 'out/Default')
+          if code != 0:
+              print(listing)
+              sys.exit('gn ls failed')
+          labels = [l.strip() for l in listing.splitlines() if l.strip().startswith('//')]
+
+          targets, notes = [], []
+          eg_labels = [l for l in labels if l.startswith('//chrome/browser/eg/')]
+          if not eg_labels:
+              notes.append('No targets under //chrome/browser/eg/ yet; building only the Rust crates.')
+          else:
+              code, text = gn('desc', 'out/Default', '//chrome/browser/eg/*', '--format=json')
+              if code != 0:
+                  print(text)
+                  sys.exit('gn desc //chrome/browser/eg/* failed')
+              desc = json.loads(text[text.index('{'):])
+              sources = []
+              for label, info in sorted(desc.items()):
+                  if '(' in label:
+                      continue  # Why: host-toolchain copies have no ninja name; see the crates below.
+                  kind = info.get('type', '')
+                  if kind == 'group':
+                      continue  # Why: a group only adds deps; ours are listed on their own.
+                  if 'crate_root' in info or kind in ('action', 'action_foreach', 'copy', 'generated_file'):
+                      targets.append(label[2:])
+                  elif kind in ('source_set', 'static_library', 'shared_library', 'loadable_module', 'executable'):
+                      sources += [s for s in info.get('sources', []) if re.search(r'\.(cc|cpp|cxx|c)$', s)]
+              if sources:
+                  code, text = gn('outputs', 'out/Default', *sources)
+                  if code != 0:
+                      print(text)
+                      sys.exit('gn outputs failed for our C++ sources')
+                  targets += [l.strip() for l in text.splitlines() if l.strip().endswith('.obj')]
+              notes.append(f'{len(eg_labels)} eg targets, {len(sources)} C++ sources')
+
+          # Why these crates: the ones in crates.lock plus aho_corasick and regex, whose BUILD.gn
+          # files shields/rust-crates.patch also changes (both failed full builds on unsafe-code).
+          lock = os.path.join(os.environ['GITHUB_WORKSPACE'], 'xenon', 'browser', 'eg', 'rust', 'crates.lock')
+          crates = {'aho_corasick', 'regex'}
+          for line in open(lock, encoding='utf-8'):
+              line = line.split('#', 1)[0].strip()
+              if line:
+                  crates.add(line.split()[0].replace('-', '_'))
+          crate_labels = [l for l in labels if l.startswith('//third_party/rust/') and l.split('/')[4] in crates]
+          # Why skip "(toolchain)" labels: ninja has no names for host-toolchain targets; those
+          # (proc macros, build scripts) are built anyway as deps of the default-toolchain crates.
+          host_only = [l for l in crate_labels if '(' in l]
+          targets += [l[2:] for l in crate_labels if '(' not in l]
+          notes.append(f'{len(crate_labels) - len(host_only)} crate targets for {len(crates)} crates '
+                       f'(+{len(host_only)} host-toolchain targets built as their deps)')
+          missing = sorted(c for c in crates if not any(l.split('/')[4] == c for l in crate_labels))
+          if missing:
+              notes.append('crates with no gn target: ' + ', '.join(missing))
+          for n in notes:
+              print(n)
+          with open(os.path.join(out, 'targets.txt'), 'w', encoding='utf-8') as f:
+              f.write('\n'.join(notes + [''] + targets) + '\n')
+          if not targets:
+              sys.exit('nothing to build')
+
+          command = [sys.executable, os.path.join('third_party', 'depot_tools', 'autoninja.py'), '-k', '0']
+          if os.environ.get('HELIUM_BUILD_JOBS'):
+              command += ['-j', os.environ['HELIUM_BUILD_JOBS']]
+          command += ['-C', os.path.join('out', 'Default'), *targets]
+          start = time.time()
+          with open(log_path, 'w', encoding='utf-8') as log:
+              proc = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                      text=True, errors='replace')
+              for line in proc.stdout:
+                  sys.stdout.write(line)
+                  log.write(line)
+              proc.wait()
+          minutes = (time.time() - start) / 60
+          total = (time.time() - int(os.environ['QUICK_CHECK_STARTED_AT'])) / 60
+
+          lines = open(log_path, encoding='utf-8').read().splitlines()
+          hits = [l for l in lines if re.search(r'FAILED|\berror\b', l)]
+          summary = notes + [f'ninja exit {proc.returncode}, compile {minutes:.0f} min, job so far {total:.0f} min',
+                             '', '== FAILED / error lines (last 300) =='] + hits[-300:] + \
+                    ['', '== end of ninja log (last 60 lines) =='] + lines[-60:]
+          if proc.returncode != 0 and not hits:
+              # Why: when siso stops before any step runs, the reason is only in its own log files.
+              import glob
+              for name in sorted(glob.glob(os.path.join('out', 'Default', 'siso*.ERROR*')) +
+                                 glob.glob(os.path.join('out', 'Default', 'siso*.WARNING*')))[-2:]:
+                  summary += ['', f'== {name} (last 40 lines) =='] + \
+                             open(name, encoding='utf-8', errors='replace').read().splitlines()[-40:]
+          with open(tail_path, 'w', encoding='utf-8') as f:
+              f.write('\n'.join(summary) + '\n')
+          print('\n'.join(summary))
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
+              f.write('```\n' + '\n'.join(summary[:400]) + '\n```\n')
+          if proc.returncode != 0:
+              print(f'::error title=quick-check::{len([h for h in hits if "FAILED" in h])} failed build steps; see quick-check-log')
+              sys.exit(proc.returncode)
+
+      - name: Upload quick-check log
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: quick-check-log
+          path: |
+            ${{ runner.temp }}/quick-check/quick-check-tail.txt
+            ${{ runner.temp }}/quick-check/targets.txt
+          if-no-files-found: warn
+          retention-days: 7
