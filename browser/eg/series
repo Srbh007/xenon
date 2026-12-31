@@ -21,3 +21,8 @@ ui/theme-tokens.patch
 # browser/eg/rust/crates.lock via scripts/vendor-eg-crates.ps1), then Brave's adblock-cxx binding.
 shields/rust-crates.patch
 shields/adblock-cxx.patch
+# Build 4 lane 4 (P2-09, P2-10). link-rules sends command-line links to the profile a rule in
+# Local State eg.link_rules names, and fills "Open link as"; startup-set opens open_at_startup
+# profiles. startup-set's hunks sit next to link-rules' lines, so keep this order.
+profiles/link-rules.patch
+profiles/startup-set.patch
