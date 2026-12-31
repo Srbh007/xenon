@@ -161,7 +161,11 @@ jobs:
         run: |
           import json, os, re, subprocess, sys, time
           sys.path.insert(0, r'C:\helium-windows')
-          from scripts import toolchain
+          from scripts import SOURCE_TREE, toolchain
+          # Why SOURCE_TREE, not the working directory: C:\helium-windows is a junction and siso
+          # fails ("The system cannot find the path specified") unless it runs from the resolved
+          # path, which is where build.py runs it (scripts/__init__.py resolves its own path).
+          os.chdir(SOURCE_TREE)
 
           out = os.path.join(os.environ['RUNNER_TEMP'], 'quick-check')
           os.makedirs(out, exist_ok=True)
@@ -262,6 +266,13 @@ jobs:
           summary = notes + [f'ninja exit {proc.returncode}, compile {minutes:.0f} min, job so far {total:.0f} min',
                              '', '== FAILED / error lines (last 300) =='] + hits[-300:] + \
                     ['', '== end of ninja log (last 60 lines) =='] + lines[-60:]
+          if proc.returncode != 0 and not hits:
+              # Why: when siso stops before any step runs, the reason is only in its own log files.
+              import glob
+              for name in sorted(glob.glob(os.path.join('out', 'Default', 'siso*.ERROR*')) +
+                                 glob.glob(os.path.join('out', 'Default', 'siso*.WARNING*')))[-2:]:
+                  summary += ['', f'== {name} (last 40 lines) =='] + \
+                             open(name, encoding='utf-8', errors='replace').read().splitlines()[-40:]
           with open(tail_path, 'w', encoding='utf-8') as f:
               f.write('\n'.join(summary) + '\n')
           print('\n'.join(summary))
