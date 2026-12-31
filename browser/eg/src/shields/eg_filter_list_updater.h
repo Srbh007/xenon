@@ -123,6 +123,7 @@ class EgFilterListUpdater {
   void RunUpdate();
   void StartNextJob();
   void OnHashFetched(std::optional<std::string> body);
+  void OnUnchangedFileChecked(std::string sha256, bool exists);
   void OnListFetched(std::string expected_sha256,
                      std::optional<std::string> body);
   void OnFileWritten(std::string sha256, size_t size, bool ok);
@@ -130,6 +131,7 @@ class EgFilterListUpdater {
   void MarkListUpdated(const std::string& id,
                        const std::string& sha256,
                        std::optional<size_t> size);
+  void ClearListSha256(const std::string& id);
   void Fetch(const GURL& url,
              size_t max_size,
              base::OnceCallback<void(std::optional<std::string>)> callback);

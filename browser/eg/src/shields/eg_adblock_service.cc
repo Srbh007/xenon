@@ -9,12 +9,14 @@
 #include <utility>
 
 #include "base/check.h"
+#include "base/containers/span.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
+#include "base/strings/string_view_util.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "chrome/browser/eg/prefs/eg_prefs.h"
@@ -110,8 +112,7 @@ EgAdblockService::LoadState LoadOnEngineSequence(
   }
   const std::vector<uint8_t> data = engine->Serialize();
   if (base::ImportantFileWriter::WriteFileAtomically(
-          dat_path, std::string_view(reinterpret_cast<const char*>(data.data()),
-                                     data.size()))) {
+          dat_path, base::as_string_view(base::span(data)))) {
     base::ImportantFileWriter::WriteFileAtomically(key_path, cache_key);
   }
   return LoadState::kCompiled;
@@ -169,6 +170,8 @@ EgAdblockService::EgAdblockService(
     base::FilePath data_dir)
     : local_state_(local_state),
       data_dir_(std::move(data_dir)),
+      // Why SKIP_ON_SHUTDOWN: queued work is dropped at exit, but a compile
+      // or file write already running finishes first, so shutdown waits.
       engine_task_runner_(base::ThreadPool::CreateSequencedTaskRunner(
           {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
            base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN})),

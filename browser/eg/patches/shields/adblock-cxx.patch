@@ -67,9 +67,9 @@
 +    "//chrome/browser/eg/prefs",
 +    "//chrome/common:constants",
 +    "//components/helium_services",
++    "//crypto",
 +    "//net",
 +    "//services/network/public/cpp",
-+    "//third_party/boringssl",
 +  ]
 +}
 --- /dev/null

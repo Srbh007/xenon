@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "base/check.h"
+#include "base/containers/span.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
 #include "base/functional/bind.h"
@@ -24,6 +25,7 @@
 #include "components/helium_services/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
+#include "crypto/sha2.h"
 #include "net/base/load_flags.h"
 #include "net/base/url_util.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
@@ -31,7 +33,6 @@
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
 #include "services/network/public/mojom/fetch_api.mojom-shared.h"
-#include "third_party/boringssl/src/include/openssl/sha.h"
 #include "url/origin.h"
 #include "url/url_constants.h"
 
@@ -63,9 +64,18 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
           trigger:
             "Two minutes after startup when a list is due, then every "
             "eg.filters.update_hours hours (default 24) with +/- 1 h jitter."
+          internal {
+            contacts {
+              owners: "xenon-team"
+            }
+          }
+          user_data {
+            type: NONE
+          }
           data: "None. No cookies or credentials are sent."
           destination: OTHER
           destination_other: "The Xenon services server (eg-services)."
+          last_reviewed: "2026-12-31"
         }
         policy {
           cookies_allowed: NO
@@ -242,9 +252,15 @@ bool EgFilterListUpdater::IsAllowedServicesOrigin(const GURL& services_origin) {
     return false;
   }
   // Helium's default origin stays in the tree until core/services-endpoints
-  // lands; our lists are not there and the host is banned.
-  return !services_origin.DomainIs("helium.imput.net") &&
-         !services_origin.DomainIs("helium.computer");
+  // lands; our lists are not there and the host is banned. example.com is
+  // the EG_SERVICES_DOMAIN placeholder and qjz9zk Helium's "disabled" host.
+  for (const char* banned :
+       {"helium.imput.net", "helium.computer", "example.com", "qjz9zk"}) {
+    if (services_origin.DomainIs(banned)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 // static
@@ -268,9 +284,7 @@ std::optional<std::string> EgFilterListUpdater::ParseSha256File(
 
 // static
 std::string EgFilterListUpdater::Sha256Hex(std::string_view data) {
-  uint8_t digest[SHA256_DIGEST_LENGTH];
-  SHA256(reinterpret_cast<const uint8_t*>(data.data()), data.size(), digest);
-  return base::ToLowerASCII(base::HexEncode(digest));
+  return base::HexEncodeLower(crypto::SHA256Hash(base::as_byte_span(data)));
 }
 
 // static
@@ -318,8 +332,15 @@ void EgFilterListUpdater::RunUpdate() {
     return;
   }
   const GURL origin = helium::GetServicesBaseURL(*services_prefs);
-  if (!ServicesAllowed(*services_prefs) || !IsAllowedServicesOrigin(origin)) {
-    // Why quiet: the user chose no services; try again next interval.
+  if (!ServicesAllowed(*services_prefs)) {
+    // Why soon: the user may agree to services in onboarding or settings.
+    timer_.Start(FROM_HERE, kNoProfileRetry,
+                 base::BindOnce(&EgFilterListUpdater::RunUpdate,
+                                base::Unretained(this)));
+    return;
+  }
+  if (!IsAllowedServicesOrigin(origin)) {
+    // Why quiet: no usable eg-services origin yet; try next interval.
     ScheduleAfter(base::Time::Now(), kStartupDelay);
     return;
   }
@@ -369,16 +390,37 @@ void EgFilterListUpdater::OnHashFetched(std::optional<std::string> body) {
     return;
   }
   if (*expected == job.current_sha256) {
-    // Unchanged: no download, but the list counts as checked.
-    if (!job.id.empty()) {
-      MarkListUpdated(job.id, *expected, std::nullopt);
-    }
-    FinishJob();
+    // Unchanged on the server; still download if the file went missing.
+    file_task_runner_->PostTaskAndReplyWithResult(
+        FROM_HERE, base::BindOnce(&base::PathExists, job.path),
+        base::BindOnce(&EgFilterListUpdater::OnUnchangedFileChecked,
+                       weak_ptr_factory_.GetWeakPtr(), std::move(*expected)));
     return;
   }
   Fetch(job.url, kMaxListBytes,
         base::BindOnce(&EgFilterListUpdater::OnListFetched,
                        weak_ptr_factory_.GetWeakPtr(), std::move(*expected)));
+}
+
+void EgFilterListUpdater::OnUnchangedFileChecked(std::string sha256,
+                                                 bool exists) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Job& job = jobs_.back();
+  if (exists) {
+    // No download, but the list counts as checked.
+    if (!job.id.empty()) {
+      MarkListUpdated(job.id, sha256, std::nullopt);
+    }
+    FinishJob();
+    return;
+  }
+  // Why clear: if this download fails too, the next run still fetches it.
+  if (!job.id.empty()) {
+    ClearListSha256(job.id);
+  }
+  Fetch(job.url, kMaxListBytes,
+        base::BindOnce(&EgFilterListUpdater::OnListFetched,
+                       weak_ptr_factory_.GetWeakPtr(), std::move(sha256)));
 }
 
 void EgFilterListUpdater::OnListFetched(std::string expected_sha256,
@@ -447,6 +489,19 @@ void EgFilterListUpdater::MarkListUpdated(const std::string& id,
       dict->Set(pn::kFilterListSizeKb, static_cast<int>((*size + 1023) / 1024));
     }
     return;
+  }
+}
+
+void EgFilterListUpdater::ClearListSha256(const std::string& id) {
+  ScopedListPrefUpdate update(local_state_, pn::kFilterLists);
+  for (base::Value& value : update.Get()) {
+    base::DictValue* dict = value.GetIfDict();
+    const std::string* entry_id =
+        dict ? dict->FindString(pn::kFilterListId) : nullptr;
+    if (entry_id && *entry_id == id) {
+      dict->Set(pn::kFilterListSha256, "");
+      return;
+    }
   }
 }
 
