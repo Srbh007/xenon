@@ -31,7 +31,7 @@ std::optional<SkColor> GetProfileColorFromMeta(const base::DictValue& profiles,
 std::optional<SkColor> GetProfileColor(const Profile* profile);
 
 // White or the dark text token, whichever contrasts more with `background`.
-// Either one reaches at least 4.5:1 for any opaque background, more than the
+// Either one reaches at least 4.2:1 for any opaque background, more than the
 // 3:1 the profile colour needs against its text (architecture 4.1).
 SkColor GetReadableTextColor(SkColor background);
 
