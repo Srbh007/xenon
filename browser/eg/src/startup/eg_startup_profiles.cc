@@ -4,9 +4,9 @@
 
 #include "chrome/browser/eg/startup/eg_startup_profiles.h"
 
+#include <algorithm>
 #include <vector>
 
-#include "base/containers/contains.h"
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/eg/prefs/eg_prefs.h"
@@ -70,7 +70,7 @@ std::vector<Profile*> GetProfilesToLaunch(
       // Synchronous load, as ProfileManager::GetLastOpenedProfiles() does at
       // startup. An already loaded profile comes back as the same pointer.
       Profile* profile = profile_manager->GetProfile(entry->GetPath());
-      if (profile && !base::Contains(profiles, profile)) {
+      if (profile && std::ranges::find(profiles, profile) == profiles.end()) {
         profiles.push_back(profile);
       }
     }
