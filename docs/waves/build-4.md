@@ -14,6 +14,7 @@ Reads: P2-map (P2-08..P2-11, P2-13), P3-map (P3-03..P3-05, P3-15), P1 build work
 - B4-D3 (31 Dec, planner): P2-10 (startup set) moves into lane 4 with P2-09 (link rules), because both change startup code. P2-11 goes to lane 3.
 - B4-D4 (31 Dec, planner): lane 2 owns `browser/eg/src/prefs/eg_prefs.{h,cc}` and `core/eg-prefs.patch` for this build (P3-15 pulled forward for `eg.shields.*`, `eg.filters.*`). No other lane edits them; a missing pref goes in the lane's report.
 - B4-D5 (31 Dec, planner): each lane adds its own lines to `browser/eg/series` in its own commented block at the end; the planner joins the blocks at merge (order: lane 2, lane 3, lane 4).
+- B4-D6 (31 Dec, planner, from the lane 2 review): the native blocker reads lists from our own `/filters/` paths (architecture §5.3), static files written by the `filters-mirror` job, not from `/ubo/`. The mirror script and the nginx `location` block are a later server card; until then and until the services domain exists (Q3), the updater fetches nothing.
 
 ## 3. Lanes and cards
 | Lane | Branch, worktree | Cards | Files (owner) |
