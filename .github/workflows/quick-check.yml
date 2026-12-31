@@ -210,8 +210,8 @@ jobs:
               desc = json.loads(text[text.index('{'):])
               sources = []
               for label, info in sorted(desc.items()):
-              if '(' in label:
-                  continue  # Why: host-toolchain copies have no ninja name; see the crates below.
+                  if '(' in label:
+                      continue  # Why: host-toolchain copies have no ninja name; see the crates below.
                   kind = info.get('type', '')
                   if kind == 'group':
                       continue  # Why: a group only adds deps; ours are listed on their own.
