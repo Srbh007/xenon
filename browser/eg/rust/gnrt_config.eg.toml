@@ -26,3 +26,8 @@ license_files = ['../../../seahash/v4/LICENSE']
 [crate.selectors]
 build_script_outputs = [ "ascii_case_insensitive_html_attributes.rs" ]
 license_files = ['../../../selectors/v0_32/LICENSE']
+
+# Why: impls.rs has two unsafe slice casts (fill_via_chunks); build 52817885222 failed with
+# -F unsafe-code. Chromium's own rand_core 0.6 entry (older trees) set the same.
+[crate.rand_core]
+extra_kv = { allow_unsafe = true }
