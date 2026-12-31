@@ -46,7 +46,7 @@ std::string NormalizePattern(std::string_view pattern);
 
 // Reads the eg.link_rules list. Skips entries that are not dicts, have an
 // invalid pattern or no profile id. Keeps list order (first wins a tie).
-std::vector<LinkRule> ParseLinkRules(const base::Value::List& list);
+std::vector<LinkRule> ParseLinkRules(const base::ListValue& list);
 
 // Returns how specific `pattern` is for `host` (both normalized), or 0 when
 // it doesn't match. More labels score higher; for the same labels an exact

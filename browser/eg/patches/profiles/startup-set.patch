@@ -91,17 +91,20 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/startup/eg_startup_profiles.cc
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,88 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "chrome/browser/eg/startup/eg_startup_profiles.h"
 +
++#include <vector>
++
 +#include "base/containers/contains.h"
 +#include "base/values.h"
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_attributes_entry.h"
 +#include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -116,7 +119,7 @@
 +    return false;
 +  }
 +  // Why FindDict and not a dotted path: the keys are uuids, kept whole.
-+  const base::Value::Dict* meta =
++  const base::DictValue* meta =
 +      local_state->GetDict(eg::pref_names::kProfiles).FindDict(eg_profile_id);
 +  return meta && meta->FindBool(kOpenAtStartupKey).value_or(false);
 +}
@@ -151,8 +154,11 @@
 +    for (ProfileAttributesEntry* entry :
 +         profile_manager->GetProfileAttributesStorage()
 +             .GetAllProfilesAttributes()) {
++      // Why the deletion check: GetProfile() would bring back a profile the
++      // user just deleted.
 +      if (entry->IsSigninRequired() || entry->IsOmitted() ||
-+          !IsOpenAtStartup(entry->GetEgProfileId())) {
++          !IsOpenAtStartup(entry->GetEgProfileId()) ||
++          IsProfileDirectoryMarkedForDeletion(entry->GetPath())) {
 +        continue;
 +      }
 +      // Synchronous load, as ProfileManager::GetLastOpenedProfiles() does at
@@ -163,9 +169,12 @@
 +      }
 +    }
 +  }
-+  if (!profiles.empty() && last_used_is_regular &&
-+      !base::Contains(profiles, last_used_profile)) {
-+    profiles.push_back(last_used_profile);
++  // Why first: ProcessLastOpenedProfiles() launches only the first profile
++  // as the process-startup one, and that must be the profile that gets the
++  // command-line URLs (a rule-matched link or the last-used profile).
++  if (!profiles.empty() && last_used_is_regular) {
++    std::erase(profiles, last_used_profile);
++    profiles.insert(profiles.begin(), last_used_profile);
 +  }
 +  return profiles;
 +}
@@ -204,10 +213,10 @@
 +// Returns the profiles StartupBrowserCreator should launch:
 +// `last_opened_profiles`, then (when `add_startup_profiles`) every
 +// open_at_startup profile not already listed, loaded now and skipped when
-+// locked or hidden, so no profile opens twice. When the list isn't empty and
-+// lacks `last_used_profile` (a rule-matched link or --profile-directory
-+// profile that wasn't open last time), that profile is added too, since only
-+// it gets the command-line URLs.
++// locked, hidden or being deleted, so no profile opens twice. When the list
++// isn't empty, `last_used_profile` (the rule-matched link, --profile-directory
++// or last-used profile) is put first, added if it wasn't open last time, since
++// it gets the command-line URLs and launches as the process-startup one.
 +std::vector<Profile*> GetProfilesToLaunch(
 +    const std::vector<Profile*>& last_opened_profiles,
 +    Profile* last_used_profile,

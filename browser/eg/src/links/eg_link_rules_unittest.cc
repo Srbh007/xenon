@@ -16,10 +16,10 @@ namespace eg::links {
 
 namespace {
 
-base::Value::Dict Rule(const std::string& pattern,
+base::DictValue Rule(const std::string& pattern,
                        const std::string& profile_id,
                        bool enabled = true) {
-  base::Value::Dict dict;
+  base::DictValue dict;
   dict.Set(kRuleIdKey, "rule-" + pattern);
   dict.Set(kRulePatternKey, pattern);
   dict.Set(kRuleProfileIdKey, profile_id);
@@ -40,15 +40,25 @@ TEST(EgLinkRulesTest, NormalizePattern) {
   EXPECT_EQ("", NormalizePattern("mail.google.com:443"));
   EXPECT_EQ("", NormalizePattern("mail.*.com"));
   EXPECT_EQ("", NormalizePattern("a..b"));
+  EXPECT_EQ("", NormalizePattern("*.mail.google.com:443"));
+}
+
+TEST(EgLinkRulesTest, NormalizePatternUnicodeAndIp) {
+  EXPECT_EQ("xn--bcher-kva.example", NormalizePattern("B\u00fccher.example"));
+  EXPECT_EQ("*.xn--bcher-kva.example",
+            NormalizePattern("*.b\u00fccher.example"));
+  EXPECT_EQ("192.168.0.1", NormalizePattern("192.168.0.1"));
+  EXPECT_EQ("", NormalizePattern("*.192.168.0.1"));
+  EXPECT_EQ("", NormalizePattern("*.0.1"));
 }
 
 TEST(EgLinkRulesTest, ParseSkipsBadEntries) {
-  base::Value::List list;
+  base::ListValue list;
   list.Append(Rule("mail.google.com", "p1"));
   list.Append("not a dict");
   list.Append(Rule("https://bad", "p2"));
   list.Append(Rule("ok.example", ""));
-  base::Value::Dict no_enabled;
+  base::DictValue no_enabled;
   no_enabled.Set(kRulePatternKey, "*.example.org");
   no_enabled.Set(kRuleProfileIdKey, "p3");
   list.Append(std::move(no_enabled));
@@ -62,7 +72,7 @@ TEST(EgLinkRulesTest, ParseSkipsBadEntries) {
 }
 
 TEST(EgLinkRulesTest, ParseCapsAt200) {
-  base::Value::List list;
+  base::ListValue list;
   for (int i = 0; i < 250; ++i) {
     list.Append(Rule("h" + std::to_string(i) + ".example", "p"));
   }
@@ -84,7 +94,7 @@ TEST(EgLinkRulesTest, MatchScore) {
 }
 
 TEST(EgLinkRulesTest, MostSpecificWins) {
-  base::Value::List list;
+  base::ListValue list;
   list.Append(Rule("*.google.com", "personal"));
   list.Append(Rule("mail.google.com", "office"));
   list.Append(Rule("*.electroglobal.in", "office"));
@@ -99,10 +109,16 @@ TEST(EgLinkRulesTest, MostSpecificWins) {
   EXPECT_EQ("office",
             FindProfileIdForUrl(rules, GURL("http://ELECTROGLOBAL.in./")));
   EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("https://example.com/")));
+
+  base::ListValue unicode;
+  unicode.Append(Rule("*.b\u00fccher.example", "books"));
+  EXPECT_EQ("books",
+            FindProfileIdForUrl(ParseLinkRules(unicode),
+                                GURL("https://www.b\u00fccher.example/")));
 }
 
 TEST(EgLinkRulesTest, DisabledAndNonWebIgnored) {
-  base::Value::List list;
+  base::ListValue list;
   list.Append(Rule("mail.google.com", "office", /*enabled=*/false));
   list.Append(Rule("*.example.com", "p"));
   std::vector<LinkRule> rules = ParseLinkRules(list);
@@ -114,7 +130,7 @@ TEST(EgLinkRulesTest, DisabledAndNonWebIgnored) {
 }
 
 TEST(EgLinkRulesTest, TieGoesToFirstRule) {
-  base::Value::List list;
+  base::ListValue list;
   list.Append(Rule("*.example.com", "first"));
   list.Append(Rule("*.example.com", "second"));
   EXPECT_EQ("first", FindProfileIdForUrl(ParseLinkRules(list),

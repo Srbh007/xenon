@@ -28,10 +28,10 @@ bool IsOpenAtStartup(const Profile* profile);
 // Returns the profiles StartupBrowserCreator should launch:
 // `last_opened_profiles`, then (when `add_startup_profiles`) every
 // open_at_startup profile not already listed, loaded now and skipped when
-// locked or hidden, so no profile opens twice. When the list isn't empty and
-// lacks `last_used_profile` (a rule-matched link or --profile-directory
-// profile that wasn't open last time), that profile is added too, since only
-// it gets the command-line URLs.
+// locked, hidden or being deleted, so no profile opens twice. When the list
+// isn't empty, `last_used_profile` (the rule-matched link, --profile-directory
+// or last-used profile) is put first, added if it wasn't open last time, since
+// it gets the command-line URLs and launches as the process-startup one.
 std::vector<Profile*> GetProfilesToLaunch(
     const std::vector<Profile*>& last_opened_profiles,
     Profile* last_used_profile,

@@ -7,8 +7,10 @@
 #include <algorithm>
 #include <utility>
 
+#include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "url/gurl.h"
+#include "url/url_util.h"
 
 namespace eg::links {
 
@@ -16,8 +18,8 @@ namespace {
 
 inline constexpr std::string_view kWildcardPrefix = "*.";
 
-// A host made of non-empty labels of [a-z0-9-_]. Punycode hosts pass as is;
-// a Unicode pattern is rejected, since GURL hosts are always ASCII.
+// A canonical host made of non-empty labels of [a-z0-9-_] (Unicode hosts
+// arrive here already turned into punycode by GURL).
 bool IsValidHost(std::string_view host) {
   if (host.empty() || host.front() == '.' || host.back() == '.' ||
       host.find("..") != std::string_view::npos) {
@@ -43,26 +45,40 @@ std::string_view StripTrailingDot(std::string_view host) {
 }  // namespace
 
 std::string NormalizePattern(std::string_view pattern) {
-  std::string lower =
-      base::ToLowerASCII(base::TrimWhitespaceASCII(pattern, base::TRIM_ALL));
-  std::string_view view = StripTrailingDot(lower);
-  std::string_view host = view;
-  if (base::StartsWith(view, kWildcardPrefix)) {
-    host = view.substr(kWildcardPrefix.size());
+  std::string_view trimmed = base::TrimWhitespaceASCII(pattern, base::TRIM_ALL);
+  bool wildcard = base::StartsWith(trimmed, kWildcardPrefix);
+  std::string_view raw_host =
+      wildcard ? trimmed.substr(kWildcardPrefix.size()) : trimmed;
+  // Why: GURL would read "a/b" or "a:1" as host "a"; a rule is a bare host.
+  if (raw_host.empty() ||
+      raw_host.find_first_of("/\\:?#@%* ") != std::string_view::npos) {
+    return std::string();
   }
+  // Why GURL: it lowercases and turns a Unicode host into punycode, the form
+  // link hosts are matched in.
+  GURL url(base::StrCat({"http://", raw_host, "/"}));
+  if (!url.is_valid()) {
+    return std::string();
+  }
+  std::string canonical(url.host());
+  std::string_view host = StripTrailingDot(canonical);
   if (!IsValidHost(host)) {
     return std::string();
   }
-  return std::string(view);
+  // Why: "*.10.0.0.1" means nothing; an exact IP rule may stay.
+  if (wildcard && url::HostIsIPAddress(host)) {
+    return std::string();
+  }
+  return wildcard ? base::StrCat({kWildcardPrefix, host}) : std::string(host);
 }
 
-std::vector<LinkRule> ParseLinkRules(const base::Value::List& list) {
+std::vector<LinkRule> ParseLinkRules(const base::ListValue& list) {
   std::vector<LinkRule> rules;
   for (const base::Value& value : list) {
     if (rules.size() >= kMaxLinkRules) {
       break;
     }
-    const base::Value::Dict* dict = value.GetIfDict();
+    const base::DictValue* dict = value.GetIfDict();
     if (!dict) {
       continue;
     }
