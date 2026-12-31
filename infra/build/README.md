@@ -23,3 +23,9 @@ Purpose: how the `browser-build` and `patch-context` workflows build Xenon on fr
 ## Patch context (for writing EG patches)
 - Actions -> `patch-context` -> Run workflow, input `paths`: Chromium paths relative to `src/`, one per line or comma separated.
 - It fetches, prunes and applies our series (no gn, no compile, about 1 to 2 h) and uploads only those files as artifact `patch-context` (`MISSING.txt` lists paths not found).
+
+## Quick check (does our code compile?)
+- `.github/workflows/quick-check.yml` (`quick-check`): one job, at most 330 min. It prepares the tree exactly like `build-1` (prepare-build-tree, biggest drive, Windows SDK, `build.prepare_source` with domain substitution, pinned crates, `gn.write_args` + `gn gen`), then compiles only our code with `autoninja -k 0`, so one run lists every error.
+- What it compiles: the object files of every C++ target under `//chrome/browser/eg/`, every eg Rust target and action (mojom) by label, and every gn target of the crates in `browser/eg/rust/crates.lock` plus `aho_corasick` and `regex`. Ninja adds only the generated headers and crate deps those need (not `//net` or the rest of Chromium).
+- Runs on pushes to `p2/**`, `p3/**`, `p4/**`, `p5/**`, `ci/**` and `fix/**` that touch the same paths as `browser-build`, and by hand: Actions -> `quick-check` -> Run workflow, input `ref` (default `main`), or `gh workflow run quick-check.yml -f ref=<branch>`. Never on `main` (that is `browser-build`'s job). A newer push to the same branch cancels the older check.
+- Result: artifact `quick-check-log` (`quick-check-tail.txt`: the FAILED and error lines and the end of the ninja log; `targets.txt`: what was built), also shown in the job summary.
