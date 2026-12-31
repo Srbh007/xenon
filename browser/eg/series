@@ -33,3 +33,8 @@ shields/adblock-service.patch
 # and Helium's list has Google and Bing. P2-11 needs no patch: TabRestoreServiceHelper::kMaxEntries
 # is 25 (tabs, windows, groups) and the saved page state carries the scroll position.
 profiles/profile-color-titlebar.patch
+# Build 4 lane 4 (P2-09, P2-10). link-rules sends command-line links to the profile a rule in
+# Local State eg.link_rules names, and fills "Open link as"; startup-set opens open_at_startup
+# profiles. startup-set's hunks sit next to link-rules' lines, so keep this order.
+profiles/link-rules.patch
+profiles/startup-set.patch

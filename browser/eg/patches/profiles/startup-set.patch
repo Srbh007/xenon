@@ -1,0 +1,227 @@
+--- a/chrome/browser/ui/startup/BUILD.gn
++++ b/chrome/browser/ui/startup/BUILD.gn
+@@ -234,6 +234,7 @@
+       "//chrome/browser/apps/platform_apps",
+       "//chrome/browser/custom_handlers",
+       "//chrome/browser/eg/links",
++      "//chrome/browser/eg/startup",
+       "//chrome/browser/extensions",
+       "//chrome/browser/headless:command_processor",
+       "//chrome/browser/lifetime",
+--- a/chrome/browser/ui/startup/startup_browser_creator.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator.cc
+@@ -44,6 +44,7 @@
+ #include "chrome/browser/browser_features.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/eg/links/eg_link_profile.h"
++#include "chrome/browser/eg/startup/eg_startup_profiles.h"
+ #include "chrome/browser/extensions/startup_helper.h"
+ #include "chrome/browser/first_run/first_run.h"
+ #include "chrome/browser/global_features.h"
+@@ -865,6 +866,13 @@
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+   }
+ 
++  // EG (P2-10): add the open_at_startup profiles at process start, and the
++  // startup profile itself when it wasn't open last time, so every one of
++  // them opens once. The comment below is about Chromium's own list.
++  const Profiles profiles_to_launch = eg::startup::GetProfilesToLaunch(
++      last_opened_profiles, profile,
++      process_startup == chrome::startup::IsProcessStartup::kYes);
++
+   // `last_opened_profiles` will be empty in the following circumstances:
+   // - This is the first launch. `profile` is the initial profile.
+   // - The user exited the browser by closing all windows for all profiles.
+@@ -873,7 +881,7 @@
+   //   `profile` is the last used incognito profile. Restoring it will create a
+   //   browser window for the corresponding original profile.
+   // - All of the last opened profiles fail to initialize.
+-  if (last_opened_profiles.empty() || was_windows_notification_launch) {
++  if (profiles_to_launch.empty() || was_windows_notification_launch) {
+     if (CanOpenProfileOnStartup(profile_info)) {
+       Profile* profile_to_open = profile->IsGuestSession()
+                                      ? profile->GetPrimaryOTRProfile(
+@@ -931,7 +939,7 @@
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+   }
+   ProcessLastOpenedProfiles(command_line, cur_dir, process_startup,
+-                            is_first_run, profile, last_opened_profiles);
++                            is_first_run, profile, profiles_to_launch);
+ }
+ 
+ // static
+@@ -1516,9 +1524,12 @@
+     // open pages.
+     SessionStartupPref startup_pref =
+         GetSessionStartupPref(command_line, profile);
++    // EG (P2-10): an open_at_startup profile opens even with nothing to
++    // restore.
+     if (profile != last_used_profile &&
+         startup_pref.type == SessionStartupPref::DEFAULT &&
+-        !HasPendingUncleanExit(profile)) {
++        !HasPendingUncleanExit(profile) &&
++        !eg::startup::IsOpenAtStartup(profile)) {
+       continue;
+     }
+     // Only record a launch mode histogram for |last_used_profile|. Pass a
+--- /dev/null
++++ b/chrome/browser/eg/startup/BUILD.gn
+@@ -0,0 +1,22 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# Xenon startup set (P2-10): profiles marked open_at_startup open at launch.
++source_set("startup") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_startup_profiles.cc",
++    "eg_startup_profiles.h",
++  ]
++  deps = [
++    "//base",
++    "//chrome/browser:browser_process",
++    "//chrome/browser/eg/prefs",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/profiles:profile_util",
++    "//components/prefs",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/startup/eg_startup_profiles.cc
+@@ -0,0 +1,88 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/startup/eg_startup_profiles.h"
++
++#include <algorithm>
++#include <vector>
++
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "components/prefs/pref_service.h"
++
++namespace eg::startup {
++
++bool IsOpenAtStartup(const std::string& eg_profile_id) {
++  PrefService* local_state = g_browser_process->local_state();
++  if (!local_state || eg_profile_id.empty()) {
++    return false;
++  }
++  // Why FindDict and not a dotted path: the keys are uuids, kept whole.
++  const base::DictValue* meta =
++      local_state->GetDict(eg::pref_names::kProfiles).FindDict(eg_profile_id);
++  return meta && meta->FindBool(kOpenAtStartupKey).value_or(false);
++}
++
++bool IsOpenAtStartup(const Profile* profile) {
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  if (!profile || !profile_manager) {
++    return false;
++  }
++  ProfileAttributesEntry* entry =
++      profile_manager->GetProfileAttributesStorage()
++          .GetProfileAttributesWithPath(profile->GetPath());
++  return entry && IsOpenAtStartup(entry->GetEgProfileId());
++}
++
++std::vector<Profile*> GetProfilesToLaunch(
++    const std::vector<Profile*>& last_opened_profiles,
++    Profile* last_used_profile,
++    bool add_startup_profiles) {
++  std::vector<Profile*> profiles = last_opened_profiles;
++  // Why not with an incognito or guest last-used profile and nothing else
++  // open: Chromium restores that one through its own path, which a non-empty
++  // list would skip.
++  bool last_used_is_regular = last_used_profile &&
++                              !last_used_profile->IsOffTheRecord() &&
++                              !last_used_profile->IsGuestSession();
++  if (profiles.empty() && !last_used_is_regular) {
++    return profiles;
++  }
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  if (add_startup_profiles && profile_manager) {
++    for (ProfileAttributesEntry* entry :
++         profile_manager->GetProfileAttributesStorage()
++             .GetAllProfilesAttributes()) {
++      // Why the deletion check: GetProfile() would bring back a profile the
++      // user just deleted.
++      if (entry->IsSigninRequired() || entry->IsOmitted() ||
++          !IsOpenAtStartup(entry->GetEgProfileId()) ||
++          IsProfileDirectoryMarkedForDeletion(entry->GetPath())) {
++        continue;
++      }
++      // Synchronous load, as ProfileManager::GetLastOpenedProfiles() does at
++      // startup. An already loaded profile comes back as the same pointer.
++      Profile* profile = profile_manager->GetProfile(entry->GetPath());
++      if (profile && std::ranges::find(profiles, profile) == profiles.end()) {
++        profiles.push_back(profile);
++      }
++    }
++  }
++  // Why first: ProcessLastOpenedProfiles() launches only the first profile
++  // as the process-startup one, and that must be the profile that gets the
++  // command-line URLs (a rule-matched link or the last-used profile).
++  if (!profiles.empty() && last_used_is_regular) {
++    std::erase(profiles, last_used_profile);
++    profiles.insert(profiles.begin(), last_used_profile);
++  }
++  return profiles;
++}
++
++}  // namespace eg::startup
+--- /dev/null
++++ b/chrome/browser/eg/startup/eg_startup_profiles.h
+@@ -0,0 +1,42 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) startup set (P2-10): profiles whose EgProfileMeta has
++// open_at_startup (Local State eg.profiles.<eg_profile_id>) open their
++// windows when Xenon starts, next to Chromium's last-opened profiles.
++
++#ifndef CHROME_BROWSER_EG_STARTUP_EG_STARTUP_PROFILES_H_
++#define CHROME_BROWSER_EG_STARTUP_EG_STARTUP_PROFILES_H_
++
++#include <string>
++#include <vector>
++
++class Profile;
++
++namespace eg::startup {
++
++// Key inside one EgProfileMeta dict (docs/architecture.md section 4.1).
++inline constexpr char kOpenAtStartupKey[] = "open_at_startup";
++
++// True when eg.profiles.<eg_profile_id>.open_at_startup is true.
++bool IsOpenAtStartup(const std::string& eg_profile_id);
++
++// Same for a loaded profile (looked up through its attributes entry).
++bool IsOpenAtStartup(const Profile* profile);
++
++// Returns the profiles StartupBrowserCreator should launch:
++// `last_opened_profiles`, then (when `add_startup_profiles`) every
++// open_at_startup profile not already listed, loaded now and skipped when
++// locked, hidden or being deleted, so no profile opens twice. When the list
++// isn't empty, `last_used_profile` (the rule-matched link, --profile-directory
++// or last-used profile) is put first, added if it wasn't open last time, since
++// it gets the command-line URLs and launches as the process-startup one.
++std::vector<Profile*> GetProfilesToLaunch(
++    const std::vector<Profile*>& last_opened_profiles,
++    Profile* last_used_profile,
++    bool add_startup_profiles);
++
++}  // namespace eg::startup
++
++#endif  // CHROME_BROWSER_EG_STARTUP_EG_STARTUP_PROFILES_H_
