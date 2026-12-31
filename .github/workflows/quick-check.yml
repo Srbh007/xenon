@@ -210,6 +210,8 @@ jobs:
               desc = json.loads(text[text.index('{'):])
               sources = []
               for label, info in sorted(desc.items()):
+              if '(' in label:
+                  continue  # Why: host-toolchain copies have no ninja name; see the crates below.
                   kind = info.get('type', '')
                   if kind == 'group':
                       continue  # Why: a group only adds deps; ours are listed on their own.
@@ -234,8 +236,12 @@ jobs:
               if line:
                   crates.add(line.split()[0].replace('-', '_'))
           crate_labels = [l for l in labels if l.startswith('//third_party/rust/') and l.split('/')[4] in crates]
-          targets += [l[2:] for l in crate_labels]
-          notes.append(f'{len(crate_labels)} crate targets for {len(crates)} crates')
+          # Why skip "(toolchain)" labels: ninja has no names for host-toolchain targets; those
+          # (proc macros, build scripts) are built anyway as deps of the default-toolchain crates.
+          host_only = [l for l in crate_labels if '(' in l]
+          targets += [l[2:] for l in crate_labels if '(' not in l]
+          notes.append(f'{len(crate_labels) - len(host_only)} crate targets for {len(crates)} crates '
+                       f'(+{len(host_only)} host-toolchain targets built as their deps)')
           missing = sorted(c for c in crates if not any(l.split('/')[4] == c for l in crate_labels))
           if missing:
               notes.append('crates with no gn target: ' + ', '.join(missing))
