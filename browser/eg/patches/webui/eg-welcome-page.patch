@@ -1,0 +1,1073 @@
+Purpose: chrome://eg-welcome, Xenon's first-run page (P2-15, F30 entry point). Ships the page
+(browser/eg/src/webui/welcome -> chrome/browser/eg/webui/welcome) and points Helium's first-run
+redirect (onboarding-page.patch) at it. Registry, pak list and grd id: webui/eg-webui-host.patch.
+Why Helium's onboarding patch stays applied: 7 later Helium patches fail to apply without it and 10
+use its prefs (helium.completed_onboarding, helium.services.user_consented); see series-remove.txt.
+
+--- a/chrome/browser/ui/startup/BUILD.gn
++++ b/chrome/browser/ui/startup/BUILD.gn
+@@ -235,6 +235,7 @@
+       "//chrome/browser/custom_handlers",
+       "//chrome/browser/eg/links",
+       "//chrome/browser/eg/startup",
++      "//chrome/browser/eg/webui:hosts",
+       "//chrome/browser/extensions",
+       "//chrome/browser/headless:command_processor",
+       "//chrome/browser/lifetime",
+--- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+@@ -18,6 +18,7 @@
+ #include "base/files/file_path.h"
+ #include "base/functional/bind.h"
+ #include "base/not_fatal_until.h"
++#include "base/strings/strcat.h"
+ #include "base/time/time.h"
+ #include "base/types/optional_util.h"
+ #include "base/version.h"
+@@ -26,6 +27,7 @@
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/custom_handlers/protocol_handler_registry_factory.h"
+ #include "chrome/browser/defaults.h"
++#include "chrome/browser/eg/webui/eg_webui_hosts.h"
+ #include "chrome/browser/headless/headless_command_processor.h"
+ #include "chrome/browser/lifetime/application_lifetime_desktop.h"
+ #include "chrome/browser/prefs/session_startup_pref.h"
+@@ -70,10 +72,12 @@
+ #include "components/prefs/pref_service.h"
+ #include "content/public/browser/storage_partition.h"
+ #include "content/public/common/content_switches.h"
++#include "content/public/common/url_constants.h"
+ #include "ui/base/mojom/window_open_disposition.mojom.h"
+ #include "ui/base/page_transition_types.h"
+ #include "url/gurl.h"
+ #include "url/origin.h"
++#include "url/url_constants.h"
+ 
+ #if BUILDFLAG(IS_LINUX)
+ #include "base/nix/xdg_util.h"
+@@ -657,7 +661,12 @@
+       base::CommandLine::ForCurrentProcess()->HasSwitch(switches::kNoFirstRun);
+   if (!is_incognito_or_guest && !no_first_run) {
+     if (!profile_->GetPrefs()->GetBoolean(prefs::kHeliumDidOnboarding)) {
+-      UrlsToTabs({GURL(chrome::kHeliumSetupURL)}, &tabs);
++      // Xenon: chrome://eg-welcome replaces Helium's chrome://setup as the
++      // first-run page (P2-15); its Done button sets this pref.
++      UrlsToTabs({GURL(base::StrCat({content::kChromeUIScheme,
++                                      url::kStandardSchemeSeparator,
++                                      eg::webui::kWelcomeHost}))},
++                 &tabs);
+       return {tabs, LaunchResult::kWithGivenUrls};
+     }
+   }
+--- /dev/null
++++ b/chrome/browser/eg/webui/welcome/BUILD.gn
+@@ -0,0 +1,40 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# chrome://eg-welcome, the Xenon first-run page (P2-15). The EG WebUI
++# registry (//chrome/browser/eg/webui:host) depends on "welcome"; the pak is
++# listed in eg_webui_paks.gni and the grd id is reserved in resource_ids.spec
++# (both webui/eg-webui-host.patch).
++source_set("welcome") {
++  # Why: only the EG WebUI registry uses this page.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_welcome_importer.cc",
++    "eg_welcome_importer.h",
++    "eg_welcome_page_handler.cc",
++    "eg_welcome_page_handler.h",
++    "eg_welcome_ui.cc",
++    "eg_welcome_ui.h",
++  ]
++  public_deps = [
++    "//base",
++    "//chrome/browser/eg/webui:mojo_bindings",
++    "//content/public/browser",
++    "//content/public/common",
++    "//mojo/public/cpp/bindings",
++    "//ui/webui",
++  ]
++  deps = [
++    "//chrome/browser:browser_process",
++    "//chrome/browser/eg/importer",
++    "//chrome/browser/eg/webui:hosts",
++    "//chrome/browser/eg/webui/shared",
++    "//chrome/browser/eg/webui/welcome/resources",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles:profile_manager",
++    "//components/helium_services",
++    "//components/prefs",
++    "//ui/shell_dialogs",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/welcome/eg_welcome_importer.cc
+@@ -0,0 +1,107 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/welcome/eg_welcome_importer.h"
++
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/memory/weak_ptr.h"
++#include "chrome/browser/eg/importer/eg_chrome_import.h"
++#include "chrome/browser/eg/importer/eg_chrome_sources.h"
++
++namespace eg::welcome {
++
++namespace {
++
++class ChromeProfilesImporter : public WelcomeImporter {
++ public:
++  ChromeProfilesImporter() = default;
++
++  ChromeProfilesImporter(const ChromeProfilesImporter&) = delete;
++  ChromeProfilesImporter& operator=(const ChromeProfilesImporter&) = delete;
++
++  ~ChromeProfilesImporter() override = default;
++
++  // WelcomeImporter:
++  void GetChromeProfiles(SourcesCallback callback) override {
++    eg::FindChromeProfiles(base::BindOnce(&ChromeProfilesImporter::OnFound,
++                                          weak_factory_.GetWeakPtr(),
++                                          std::move(callback)));
++  }
++
++  void Import(std::vector<ImportChoice> choices,
++              ProgressCallback progress,
++              FinishedCallback finished) override {
++    std::vector<eg::ChromeImportRequest> requests;
++    requests.reserve(choices.size());
++    for (ImportChoice& choice : choices) {
++      eg::ChromeImportRequest request;
++      request.source_id = std::move(choice.source_id);
++      request.passwords_csv = std::move(choice.passwords_csv);
++      requests.push_back(std::move(request));
++    }
++    finished_ = std::move(finished);
++    progress_ = std::move(progress);
++    // Why the ids first: a refused start still answers every choice.
++    std::vector<std::string> ids;
++    for (const eg::ChromeImportRequest& request : requests) {
++      ids.push_back(request.source_id);
++    }
++    // Why weak pointers: the import keeps running if the page closes; it
++    // then has nobody to tell.
++    const bool started = eg::ImportChromeProfiles(
++        std::move(requests),
++        base::BindRepeating(&ChromeProfilesImporter::OnProgress,
++                            weak_factory_.GetWeakPtr()),
++        base::BindRepeating(&ChromeProfilesImporter::OnResult,
++                            weak_factory_.GetWeakPtr()),
++        base::DoNothing());
++    if (!started) {
++      for (const std::string& id : ids) {
++        finished_.Run(id, false, base::FilePath());
++      }
++    }
++  }
++
++ private:
++  void OnFound(SourcesCallback callback,
++               std::vector<eg::importer::ChromeProfileSource> found) {
++    std::vector<ChromeSource> sources;
++    sources.reserve(found.size());
++    for (eg::importer::ChromeProfileSource& source : found) {
++      sources.push_back({std::move(source.source_id), std::move(source.name)});
++    }
++    std::move(callback).Run(std::move(sources));
++  }
++
++  void OnProgress(const std::string& source_id, int percent) {
++    if (progress_) {
++      progress_.Run(source_id,
++                    static_cast<uint8_t>(percent < 0     ? 0
++                                         : percent > 100 ? 100
++                                                         : percent));
++    }
++  }
++
++  void OnResult(const eg::ChromeImportResult& result) {
++    if (finished_) {
++      finished_.Run(result.source_id, result.success, result.profile_path);
++    }
++  }
++
++  ProgressCallback progress_;
++  FinishedCallback finished_;
++  base::WeakPtrFactory<ChromeProfilesImporter> weak_factory_{this};
++};
++
++}  // namespace
++
++// static
++std::unique_ptr<WelcomeImporter> WelcomeImporter::Create() {
++  return std::make_unique<ChromeProfilesImporter>();
++}
++
++}  // namespace eg::welcome
+--- /dev/null
++++ b/chrome/browser/eg/webui/welcome/eg_welcome_importer.h
+@@ -0,0 +1,73 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The importer behind chrome://eg-welcome's main action, "Import from
++// Chrome" (P2-15). The page handler talks only to this interface; the one
++// implementation wraps the P2-12 Chrome import (chrome/browser/eg/importer),
++// which makes one Xenon profile per Chrome profile. Tests can give the
++// handler their own WelcomeImporter.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_WELCOME_EG_WELCOME_IMPORTER_H_
++#define CHROME_BROWSER_EG_WEBUI_WELCOME_EG_WELCOME_IMPORTER_H_
++
++#include <stdint.h>
++
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/functional/callback.h"
++
++namespace eg::welcome {
++
++// One Chrome profile found on this PC (eg.mojom.ChromeProfileSource).
++struct ChromeSource {
++  // Opaque; only meaningful to the importer that returned it.
++  std::string source_id;
++  // What the page shows, for example "Work".
++  std::string name;
++};
++
++// One Chrome profile the user chose to import.
++struct ImportChoice {
++  std::string source_id;
++  // That profile's password CSV export; empty imports no passwords.
++  base::FilePath passwords_csv;
++};
++
++class WelcomeImporter {
++ public:
++  using SourcesCallback =
++      base::OnceCallback<void(std::vector<ChromeSource> sources)>;
++  // `percent` is 0 to 100.
++  using ProgressCallback =
++      base::RepeatingCallback<void(const std::string& source_id,
++                                   uint8_t percent)>;
++  // `profile_path` is the Xenon profile the source went into (empty when
++  // none was created).
++  using FinishedCallback =
++      base::RepeatingCallback<void(const std::string& source_id,
++                                   bool success,
++                                   const base::FilePath& profile_path)>;
++
++  virtual ~WelcomeImporter() = default;
++
++  // Replies once with every Chrome profile found (possibly none).
++  virtual void GetChromeProfiles(SourcesCallback callback) = 0;
++
++  // Imports each choice. `finished` runs exactly once per choice (success
++  // false when another import is already running). `progress` may run any
++  // number of times before it. Neither runs after this object is destroyed.
++  virtual void Import(std::vector<ImportChoice> choices,
++                      ProgressCallback progress,
++                      FinishedCallback finished) = 0;
++
++  // The P2-12 based importer.
++  static std::unique_ptr<WelcomeImporter> Create();
++};
++
++}  // namespace eg::welcome
++
++#endif  // CHROME_BROWSER_EG_WEBUI_WELCOME_EG_WELCOME_IMPORTER_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/welcome/eg_welcome_page_handler.cc
+@@ -0,0 +1,220 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/welcome/eg_welcome_page_handler.h"
++
++#include <stddef.h>
++
++#include <optional>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "components/helium_services/pref_names.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/shell_dialogs/selected_file_info.h"
++
++namespace eg::welcome {
++
++namespace {
++
++// Why a cap: the page sends back ids it was given; a compromised renderer
++// must not make the browser queue an unbounded list.
++constexpr size_t kMaxSourcesPerCall = 64;
++
++// Marks onboarding done in `profile` and, when given, stores the online
++// services choice.
++void SetWelcomePrefs(std::optional<bool> use_online_services,
++                     Profile* profile) {
++  if (!profile) {
++    return;
++  }
++  PrefService* pref_service = profile->GetPrefs();
++  pref_service->SetBoolean(prefs::kHeliumDidOnboarding, true);
++  if (use_online_services.has_value()) {
++    pref_service->SetBoolean(prefs::kHeliumServicesConsented,
++                             *use_online_services);
++  }
++}
++
++// SetWelcomePrefs() for a profile the import created. Why load by path: the
++// new profile may not be loaded yet; without its pref it would open
++// chrome://eg-welcome again on its first window.
++void SetWelcomePrefsAtPath(const base::FilePath& path,
++                           std::optional<bool> use_online_services) {
++  ProfileManager* manager = g_browser_process->profile_manager();
++  if (!manager || path.empty()) {
++    return;
++  }
++  manager->LoadProfileByPath(
++      path, /*incognito=*/false,
++      base::BindOnce(&SetWelcomePrefs, use_online_services));
++}
++
++}  // namespace
++
++EgWelcomePageHandler::EgWelcomePageHandler(
++    mojo::PendingReceiver<eg::mojom::WelcomePageHandler> receiver,
++    mojo::PendingRemote<eg::mojom::WelcomePage> page,
++    Profile* profile,
++    content::WebContents* web_contents,
++    std::unique_ptr<WelcomeImporter> importer)
++    : receiver_(this, std::move(receiver)),
++      page_(std::move(page)),
++      profile_(profile),
++      web_contents_(web_contents),
++      importer_(std::move(importer)) {}
++
++EgWelcomePageHandler::~EgWelcomePageHandler() {
++  // Why: an open picker must not call back into a destroyed listener.
++  if (dialog_) {
++    dialog_->ListenerDestroyed();
++  }
++}
++
++void EgWelcomePageHandler::GetChromeProfiles(
++    GetChromeProfilesCallback callback) {
++  // Why a weak pointer: the disk is read on the thread pool and the page can
++  // be closed before it answers.
++  importer_->GetChromeProfiles(base::BindOnce(&EgWelcomePageHandler::OnSources,
++                                              weak_factory_.GetWeakPtr(),
++                                              std::move(callback)));
++}
++
++void EgWelcomePageHandler::ChoosePasswordsCsv(
++    const std::string& source_id,
++    ChoosePasswordsCsvCallback callback) {
++  if (!known_ids_.contains(source_id)) {
++    receiver_.ReportBadMessage("eg-welcome: unknown source for passwords CSV");
++    return;
++  }
++  // Why: one native picker per window at a time.
++  if (dialog_) {
++    std::move(callback).Run(CsvName(source_id));
++    return;
++  }
++  dialog_source_id_ = source_id;
++  dialog_callback_ = std::move(callback);
++  // Why no policy: the page itself asks for the file; Chrome's policy class
++  // lives in //chrome/browser/ui, which depends on this page.
++  dialog_ = ui::SelectFileDialog::Create(this, /*policy=*/nullptr);
++  ui::SelectFileDialog::FileTypeInfo file_types;
++  file_types.extensions = {{FILE_PATH_LITERAL("csv")}};
++  dialog_->SelectFile(ui::SelectFileDialog::SELECT_OPEN_FILE,
++                      /*title=*/std::u16string(),
++                      /*default_path=*/base::FilePath(), &file_types,
++                      /*file_type_index=*/1,
++                      /*default_extension=*/FILE_PATH_LITERAL("csv"),
++                      web_contents_->GetTopLevelNativeWindow());
++}
++
++void EgWelcomePageHandler::ImportChromeProfiles(
++    const std::vector<std::string>& source_ids) {
++  if (source_ids.empty() || source_ids.size() > kMaxSourcesPerCall) {
++    receiver_.ReportBadMessage("eg-welcome: bad number of import sources");
++    return;
++  }
++  for (const std::string& id : source_ids) {
++    if (!known_ids_.contains(id)) {
++      receiver_.ReportBadMessage("eg-welcome: unknown import source");
++      return;
++    }
++  }
++  // Why: one import at a time; the page keeps its button off meanwhile.
++  if (!pending_.empty()) {
++    for (const std::string& id : source_ids) {
++      page_->OnImportFinished(id, false);
++    }
++    return;
++  }
++  pending_.insert(source_ids.begin(), source_ids.end());
++  batch_failed_ = false;
++  std::vector<ImportChoice> choices;
++  choices.reserve(source_ids.size());
++  for (const std::string& id : source_ids) {
++    ImportChoice choice;
++    choice.source_id = id;
++    auto it = csv_paths_.find(id);
++    if (it != csv_paths_.end()) {
++      choice.passwords_csv = it->second;
++    }
++    choices.push_back(std::move(choice));
++  }
++  importer_->Import(std::move(choices),
++                    base::BindRepeating(&EgWelcomePageHandler::OnProgress,
++                                        weak_factory_.GetWeakPtr()),
++                    base::BindRepeating(&EgWelcomePageHandler::OnFinished,
++                                        weak_factory_.GetWeakPtr()));
++}
++
++void EgWelcomePageHandler::FinishWelcome(bool use_online_services,
++                                         FinishWelcomeCallback callback) {
++  // Why Helium's prefs: its startup check (onboarding-page.patch, pointed at
++  // chrome://eg-welcome by webui/eg-welcome-page.patch) opens this page until
++  // helium.completed_onboarding is true, and helium.services.user_consented
++  // gates Helium's online services. helium.services.enabled is left as is.
++  SetWelcomePrefs(use_online_services, profile_);
++  for (const base::FilePath& path : imported_profiles_) {
++    SetWelcomePrefsAtPath(path, use_online_services);
++  }
++  std::move(callback).Run();
++}
++
++void EgWelcomePageHandler::FileSelected(const ui::SelectedFileInfo& file,
++                                        int index) {
++  csv_paths_[dialog_source_id_] = file.path();
++  dialog_ = nullptr;
++  std::move(dialog_callback_).Run(CsvName(dialog_source_id_));
++}
++
++void EgWelcomePageHandler::FileSelectionCanceled() {
++  // Why keep the old choice: cancelling the picker is not "remove the file".
++  dialog_ = nullptr;
++  std::move(dialog_callback_).Run(CsvName(dialog_source_id_));
++}
++
++void EgWelcomePageHandler::OnSources(GetChromeProfilesCallback callback,
++                                     std::vector<ChromeSource> sources) {
++  std::vector<eg::mojom::ChromeProfileSourcePtr> out;
++  out.reserve(sources.size());
++  for (ChromeSource& source : sources) {
++    known_ids_.insert(source.source_id);
++    out.push_back(eg::mojom::ChromeProfileSource::New(
++        std::move(source.source_id), std::move(source.name)));
++  }
++  std::move(callback).Run(std::move(out));
++}
++
++void EgWelcomePageHandler::OnProgress(const std::string& source_id,
++                                      uint8_t percent) {
++  page_->OnImportProgress(source_id, percent);
++}
++
++void EgWelcomePageHandler::OnFinished(const std::string& source_id,
++                                      bool success,
++                                      const base::FilePath& profile_path) {
++  if (success && !profile_path.empty()) {
++    imported_profiles_.push_back(profile_path);
++    SetWelcomePrefsAtPath(profile_path, std::nullopt);
++  }
++  batch_failed_ |= !success;
++  pending_.erase(source_id);
++  // Why: after a fully successful import the first-run page has done its
++  // main job, so a restart before Done does not show it again.
++  if (pending_.empty() && !batch_failed_) {
++    SetWelcomePrefs(std::nullopt, profile_);
++  }
++  page_->OnImportFinished(source_id, success);
++}
++
++std::string EgWelcomePageHandler::CsvName(const std::string& source_id) const {
++  auto it = csv_paths_.find(source_id);
++  return it == csv_paths_.end() ? std::string()
++                                : it->second.BaseName().AsUTF8Unsafe();
++}
++
++}  // namespace eg::welcome
+--- /dev/null
++++ b/chrome/browser/eg/webui/welcome/eg_welcome_page_handler.h
+@@ -0,0 +1,102 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Browser side of chrome://eg-welcome (P2-15, eg.mojom.WelcomePageHandler):
++// lists Chrome profiles, lets the user pick each profile's password CSV
++// export in a native file picker, runs "Import from Chrome" through
++// WelcomeImporter, and marks the first-run page done.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_WELCOME_EG_WELCOME_PAGE_HANDLER_H_
++#define CHROME_BROWSER_EG_WEBUI_WELCOME_EG_WELCOME_PAGE_HANDLER_H_
++
++#include <stdint.h>
++
++#include <map>
++#include <memory>
++#include <set>
++#include <string>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/memory/weak_ptr.h"
++#include "chrome/browser/eg/webui/eg_pages.mojom.h"
++#include "chrome/browser/eg/webui/welcome/eg_welcome_importer.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "mojo/public/cpp/bindings/remote.h"
++#include "ui/shell_dialogs/select_file_dialog.h"
++
++class Profile;
++
++namespace content {
++class WebContents;
++}  // namespace content
++
++namespace eg::welcome {
++
++class EgWelcomePageHandler : public eg::mojom::WelcomePageHandler,
++                             public ui::SelectFileDialog::Listener {
++ public:
++  EgWelcomePageHandler(
++      mojo::PendingReceiver<eg::mojom::WelcomePageHandler> receiver,
++      mojo::PendingRemote<eg::mojom::WelcomePage> page,
++      Profile* profile,
++      content::WebContents* web_contents,
++      std::unique_ptr<WelcomeImporter> importer);
++
++  EgWelcomePageHandler(const EgWelcomePageHandler&) = delete;
++  EgWelcomePageHandler& operator=(const EgWelcomePageHandler&) = delete;
++
++  ~EgWelcomePageHandler() override;
++
++  // eg::mojom::WelcomePageHandler:
++  void GetChromeProfiles(GetChromeProfilesCallback callback) override;
++  void ChoosePasswordsCsv(const std::string& source_id,
++                          ChoosePasswordsCsvCallback callback) override;
++  void ImportChromeProfiles(const std::vector<std::string>& source_ids) override;
++  void FinishWelcome(bool use_online_services,
++                     FinishWelcomeCallback callback) override;
++
++  // ui::SelectFileDialog::Listener:
++  void FileSelected(const ui::SelectedFileInfo& file, int index) override;
++  void FileSelectionCanceled() override;
++
++ private:
++  void OnSources(GetChromeProfilesCallback callback,
++                 std::vector<ChromeSource> sources);
++  void OnProgress(const std::string& source_id, uint8_t percent);
++  void OnFinished(const std::string& source_id,
++                  bool success,
++                  const base::FilePath& profile_path);
++  // The file name the page shows for `source_id` ("" when none is chosen).
++  std::string CsvName(const std::string& source_id) const;
++
++  mojo::Receiver<eg::mojom::WelcomePageHandler> receiver_;
++  mojo::Remote<eg::mojom::WelcomePage> page_;
++  const raw_ptr<Profile> profile_;
++  const raw_ptr<content::WebContents> web_contents_;
++  std::unique_ptr<WelcomeImporter> importer_;
++  // Ids GetChromeProfiles() returned; the only ones the page may send back.
++  std::set<std::string> known_ids_;
++  // Chosen password CSV per source id. Why kept here: the path never goes to
++  // the renderer, only the file name does.
++  std::map<std::string, base::FilePath> csv_paths_;
++  // Sources of the running import, and whether one of them failed.
++  std::set<std::string> pending_;
++  bool batch_failed_ = false;
++  // Xenon profiles this page imported into; Done writes the services choice
++  // to them too.
++  std::vector<base::FilePath> imported_profiles_;
++  scoped_refptr<ui::SelectFileDialog> dialog_;
++  std::string dialog_source_id_;
++  ChoosePasswordsCsvCallback dialog_callback_;
++  base::WeakPtrFactory<EgWelcomePageHandler> weak_factory_{this};
++};
++
++}  // namespace eg::welcome
++
++#endif  // CHROME_BROWSER_EG_WEBUI_WELCOME_EG_WELCOME_PAGE_HANDLER_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/welcome/eg_welcome_ui.cc
+@@ -0,0 +1,56 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/welcome/eg_welcome_ui.h"
++
++#include <utility>
++
++#include "chrome/browser/eg/webui/eg_webui_hosts.h"
++#include "chrome/browser/eg/webui/shared/eg_webui_shared.h"
++#include "chrome/browser/eg/webui/welcome/eg_welcome_importer.h"
++#include "chrome/browser/eg/webui/welcome/eg_welcome_page_handler.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/grit/eg_welcome_resources.h"
++#include "chrome/grit/eg_welcome_resources_map.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/web_ui_data_source.h"
++#include "content/public/common/url_constants.h"
++#include "ui/webui/webui_util.h"
++
++namespace eg::webui {
++
++EgWelcomeUIConfig::EgWelcomeUIConfig()
++    : DefaultWebUIConfig(content::kChromeUIScheme, kWelcomeHost) {}
++
++EgWelcomeUI::EgWelcomeUI(content::WebUI* web_ui)
++    : ui::MojoWebUIController(web_ui) {
++  content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
++      Profile::FromWebUI(web_ui), kWelcomeHost);
++  // Why the Chromium default CSP (rule B7): SetupWebUIDataSource keeps it;
++  // the page loads only its own module and the shared EG styles.
++  ::webui::SetupWebUIDataSource(source, kEgWelcomeResources,
++                                IDR_EG_WELCOME_EG_WELCOME_HTML);
++  AddSharedResources(source);
++}
++
++EgWelcomeUI::~EgWelcomeUI() = default;
++
++WEB_UI_CONTROLLER_TYPE_IMPL(EgWelcomeUI)
++
++void EgWelcomeUI::BindInterface(
++    mojo::PendingReceiver<eg::mojom::WelcomePageHandlerFactory> receiver) {
++  // Why reset: a reload binds a new factory in the same controller.
++  factory_receiver_.reset();
++  factory_receiver_.Bind(std::move(receiver));
++}
++
++void EgWelcomeUI::CreateWelcomePageHandler(
++    mojo::PendingRemote<eg::mojom::WelcomePage> page,
++    mojo::PendingReceiver<eg::mojom::WelcomePageHandler> handler) {
++  handler_ = std::make_unique<eg::welcome::EgWelcomePageHandler>(
++      std::move(handler), std::move(page), Profile::FromWebUI(web_ui()),
++      web_ui()->GetWebContents(), eg::welcome::WelcomeImporter::Create());
++}
++
++}  // namespace eg::webui
+--- /dev/null
++++ b/chrome/browser/eg/webui/welcome/eg_welcome_ui.h
+@@ -0,0 +1,67 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-welcome, Xenon's first-run page (P2-15, architecture 5.1). It
++// replaces Helium's chrome://setup as the page the first start opens. Main
++// action: "Import from Chrome". Registered through the EG WebUI registry
++// (chrome/browser/eg/webui/eg_webui_configs.cc).
++
++#ifndef CHROME_BROWSER_EG_WEBUI_WELCOME_EG_WELCOME_UI_H_
++#define CHROME_BROWSER_EG_WEBUI_WELCOME_EG_WELCOME_UI_H_
++
++#include <memory>
++
++#include "chrome/browser/eg/webui/eg_pages.mojom.h"
++#include "content/public/browser/webui_config.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "ui/webui/mojo_web_ui_controller.h"
++
++namespace content {
++class WebUI;
++}  // namespace content
++
++namespace eg::welcome {
++class EgWelcomePageHandler;
++}  // namespace eg::welcome
++
++namespace eg::webui {
++
++class EgWelcomeUI;
++
++class EgWelcomeUIConfig : public content::DefaultWebUIConfig<EgWelcomeUI> {
++ public:
++  EgWelcomeUIConfig();
++};
++
++class EgWelcomeUI : public ui::MojoWebUIController,
++                    public eg::mojom::WelcomePageHandlerFactory {
++ public:
++  explicit EgWelcomeUI(content::WebUI* web_ui);
++
++  EgWelcomeUI(const EgWelcomeUI&) = delete;
++  EgWelcomeUI& operator=(const EgWelcomeUI&) = delete;
++
++  ~EgWelcomeUI() override;
++
++  // Called by the binder registered in PopulateWebUIFrameBinders().
++  void BindInterface(
++      mojo::PendingReceiver<eg::mojom::WelcomePageHandlerFactory> receiver);
++
++  // eg::mojom::WelcomePageHandlerFactory:
++  void CreateWelcomePageHandler(
++      mojo::PendingRemote<eg::mojom::WelcomePage> page,
++      mojo::PendingReceiver<eg::mojom::WelcomePageHandler> handler) override;
++
++ private:
++  std::unique_ptr<eg::welcome::EgWelcomePageHandler> handler_;
++  mojo::Receiver<eg::mojom::WelcomePageHandlerFactory> factory_receiver_{this};
++
++  WEB_UI_CONTROLLER_TYPE_DECL();
++};
++
++}  // namespace eg::webui
++
++#endif  // CHROME_BROWSER_EG_WEBUI_WELCOME_EG_WELCOME_UI_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/welcome/resources/BUILD.gn
+@@ -0,0 +1,25 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++import("//ui/webui/resources/tools/build_webui.gni")
++
++# Page files of chrome://eg-welcome -> $root_gen_dir/chrome/eg_welcome_resources.pak
++# (grit header chrome/grit/eg_welcome_resources.h).
++build_webui("build") {
++  grd_prefix = "eg_welcome"
++  static_files = [
++    "eg_welcome.css",
++    "eg_welcome.html",
++  ]
++  ts_files = [ "eg_welcome.ts" ]
++  ts_deps = [
++    "//ui/webui/resources/js:build_ts",
++    "//ui/webui/resources/mojo:build_ts",
++  ]
++  ts_composite = true
++  mojo_files_deps = [ "//chrome/browser/eg/webui:mojo_bindings_ts__generator" ]
++  mojo_files =
++      [ "$root_gen_dir/chrome/browser/eg/webui/eg_pages.mojom-webui.ts" ]
++  webui_context_type = "trusted"
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/welcome/resources/eg_welcome.css
+@@ -0,0 +1,62 @@
++/* Purpose: layout of chrome://eg-welcome only. Tokens and shared classes come
++   from eg-shared/tokens.css and eg-shared/global.css (rule W1: no raw values). */
++
++html,
++body {
++  overflow-x: clip;
++}
++
++.welcome {
++  margin-inline: auto;
++  max-width: var(--eg-page-max);
++  padding-block: var(--eg-space-6);
++  padding-inline: var(--eg-space-4);
++}
++
++.welcome h1,
++.welcome h2 {
++  margin: 0;
++}
++
++.welcome-fieldset {
++  border: 0;
++  margin: 0;
++  padding: 0;
++}
++
++.welcome-actions {
++  align-items: center;
++  gap: var(--eg-space-3);
++}
++
++.welcome-actions .eg-btn {
++  min-height: var(--eg-touch-min);
++}
++
++.welcome-source {
++  align-items: center;
++  gap: var(--eg-space-3);
++  min-height: var(--eg-row-height);
++}
++
++.welcome-source input {
++  accent-color: var(--eg-accent);
++  height: var(--eg-space-4);
++  width: var(--eg-space-4);
++}
++
++.welcome a {
++  color: var(--eg-accent);
++}
++
++.welcome-result {
++  margin-inline-start: auto;
++}
++
++.welcome-result[data-state='failed'] {
++  color: var(--eg-danger);
++}
++
++.welcome-result[data-state='done'] {
++  color: var(--eg-success);
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/welcome/resources/eg_welcome.html
+@@ -0,0 +1,59 @@
++<!doctype html>
++<!-- chrome://eg-welcome: Xenon first-run page (P2-15). Main action first: "Import from Chrome". -->
++<html lang="en" dir="ltr">
++<head>
++  <meta charset="utf-8">
++  <title>Welcome to Xenon</title>
++  <link rel="stylesheet" href="eg-shared/tokens.css">
++  <link rel="stylesheet" href="eg-shared/global.css">
++  <link rel="stylesheet" href="eg_welcome.css">
++  <script type="module" src="eg_welcome.js"></script>
++</head>
++<body>
++  <main class="eg-page eg-stack welcome" aria-labelledby="welcome-title">
++    <header class="eg-stack">
++      <h1 id="welcome-title">Welcome to Xenon</h1>
++      <p class="eg-muted">Bring your Chrome profiles over in one go, then pick your look.</p>
++    </header>
++
++    <section class="eg-panel eg-stack" aria-labelledby="import-title">
++      <h2 id="import-title">Import from Chrome</h2>
++      <p class="eg-muted" id="passwords-help">Each Chrome profile becomes its own Xenon profile with its bookmarks, history and addresses. Chrome keeps passwords encrypted, so to bring them too, open chrome://password-manager/settings in Chrome, choose Export passwords, then add that file to the profile here.</p>
++      <div id="sources" aria-busy="true">
++        <p class="eg-loading" id="sources-loading">Looking for Chrome profiles…</p>
++        <p class="eg-empty" id="sources-empty" hidden>No Chrome profiles found on this PC. You can import later from Settings.</p>
++        <p class="eg-failed" id="sources-failed" hidden>Couldn't read Chrome profiles. Close Chrome and reload this page.</p>
++        <fieldset class="welcome-fieldset" id="sources-set" hidden>
++          <legend class="eg-label">Chrome profiles to import</legend>
++          <ul class="eg-list" id="sources-list"></ul>
++        </fieldset>
++      </div>
++      <div class="eg-row welcome-actions">
++        <button type="button" class="eg-btn eg-btn--primary" id="import-button" disabled>Import from Chrome</button>
++        <p class="eg-muted" id="import-status" role="status" aria-live="polite"></p>
++      </div>
++    </section>
++
++    <section class="eg-panel eg-stack" aria-labelledby="next-title">
++      <h2 id="next-title">Make it yours</h2>
++      <ul class="eg-list">
++        <li class="eg-row"><a href="chrome://settings/appearance">Pick your accent colour and light or dark mode</a></li>
++        <li class="eg-row"><a href="chrome://eg-account">Set up an EG account to back up your data</a></li>
++      </ul>
++    </section>
++
++    <section class="eg-panel eg-stack" aria-labelledby="services-title">
++      <h2 id="services-title">Online services</h2>
++      <div class="eg-row welcome-source">
++        <input type="checkbox" role="switch" id="services-switch" checked aria-describedby="services-help">
++        <label for="services-switch">Use Xenon's online services</label>
++      </div>
++      <p class="eg-muted" id="services-help">Filter list updates, extension downloads and spellcheck. Turn off to stay fully offline.</p>
++    </section>
++
++    <div class="eg-row welcome-actions">
++      <button type="button" class="eg-btn" id="done-button">Done</button>
++    </div>
++  </main>
++</body>
++</html>
+--- /dev/null
++++ b/chrome/browser/eg/webui/welcome/resources/eg_welcome.ts
+@@ -0,0 +1,168 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Purpose: chrome://eg-welcome (P2-15). One Mojo call on load lists the
++// Chrome profiles (rule W2); import progress arrives as WelcomePage events.
++// DOM is built with textContent only (Trusted Types stay on).
++
++import type {ChromeProfileSource} from './eg_pages.mojom-webui.js';
++import {WelcomePageCallbackRouter, WelcomePageHandlerFactory, WelcomePageHandlerRemote} from './eg_pages.mojom-webui.js';
++
++function byId<T extends HTMLElement>(id: string): T {
++  const el = document.getElementById(id);
++  if (!el) {
++    throw new Error(`eg-welcome: missing #${id}`);
++  }
++  return el as T;
++}
++
++const handler = new WelcomePageHandlerRemote();
++const router = new WelcomePageCallbackRouter();
++WelcomePageHandlerFactory.getRemote().createWelcomePageHandler(
++    router.$.bindNewPipeAndPassRemote(),
++    handler.$.bindNewPipeAndPassReceiver());
++
++const sourcesBox = byId<HTMLElement>('sources');
++const loading = byId<HTMLElement>('sources-loading');
++const empty = byId<HTMLElement>('sources-empty');
++const failed = byId<HTMLElement>('sources-failed');
++const set = byId<HTMLFieldSetElement>('sources-set');
++const list = byId<HTMLUListElement>('sources-list');
++const importButton = byId<HTMLButtonElement>('import-button');
++const status = byId<HTMLElement>('import-status');
++const doneButton = byId<HTMLButtonElement>('done-button');
++const servicesSwitch = byId<HTMLInputElement>('services-switch');
++
++// Why a map: events name the source by id; the row shows its result.
++const results = new Map<string, HTMLElement>();
++const pending = new Set<string>();
++
++function checkedIds(): string[] {
++  return Array.from(list.querySelectorAll<HTMLInputElement>('input:checked'))
++      .map(box => box.value);
++}
++
++function updateImportButton() {
++  importButton.disabled = pending.size > 0 || checkedIds().length === 0;
++  // Why: leaving mid-import would hide which profiles failed.
++  doneButton.disabled = pending.size > 0;
++}
++
++function showSources(sources: ChromeProfileSource[]) {
++  loading.hidden = true;
++  sourcesBox.removeAttribute('aria-busy');
++  if (sources.length === 0) {
++    empty.hidden = false;
++    return;
++  }
++  for (const source of sources) {
++    const row = document.createElement('li');
++    row.className = 'eg-row welcome-source';
++    const box = document.createElement('input');
++    box.type = 'checkbox';
++    box.id = `source-${source.sourceId}`;
++    box.value = source.sourceId;
++    // Why all on: the main action is "import everything" (design.md 4).
++    box.checked = true;
++    box.addEventListener('change', updateImportButton);
++    const label = document.createElement('label');
++    label.htmlFor = box.id;
++    label.textContent = source.name;
++    const csv = document.createElement('button');
++    csv.type = 'button';
++    csv.className = 'eg-btn';
++    csv.textContent = 'Add passwords CSV';
++    csv.setAttribute('aria-label', `Add passwords CSV for ${source.name}`);
++    csv.setAttribute('aria-describedby', 'passwords-help');
++    csv.addEventListener('click', () => choosePasswords(source, csv));
++    const result = document.createElement('span');
++    result.className = 'eg-muted welcome-result';
++    // Why polite: each row's result is announced when it changes.
++    result.setAttribute('aria-live', 'polite');
++    results.set(source.sourceId, result);
++    row.append(box, label, csv, result);
++    list.append(row);
++  }
++  set.hidden = false;
++  updateImportButton();
++}
++
++// Why the browser picks the file: the page only ever learns its name, the
++// path stays in the browser for the import.
++async function choosePasswords(
++    source: ChromeProfileSource, button: HTMLButtonElement) {
++  button.disabled = true;
++  button.setAttribute('aria-busy', 'true');
++  try {
++    const {fileName} = await handler.choosePasswordsCsv(source.sourceId);
++    button.textContent =
++        fileName ? `Passwords: ${fileName}` : 'Add passwords CSV';
++    button.setAttribute(
++        'aria-label',
++        fileName ? `Passwords: ${fileName}, for ${source.name}. Change file` :
++                   `Add passwords CSV for ${source.name}`);
++  } finally {
++    button.disabled = false;
++    button.removeAttribute('aria-busy');
++  }
++}
++
++function setResult(sourceId: string, text: string, state: string) {
++  const result = results.get(sourceId);
++  if (!result) {
++    return;
++  }
++  result.textContent = text;
++  result.dataset['state'] = state;
++}
++
++router.onImportProgress.addListener((sourceId: string, percent: number) => {
++  setResult(sourceId, `Importing… ${percent}%`, 'busy');
++});
++
++router.onImportFinished.addListener((sourceId: string, success: boolean) => {
++  pending.delete(sourceId);
++  setResult(
++      sourceId,
++      success ? 'Imported into a new profile' :
++                'Not imported. Close Chrome and try again.',
++      success ? 'done' : 'failed');
++  if (pending.size === 0) {
++    importButton.removeAttribute('aria-busy');
++    status.textContent = 'Import finished.';
++  }
++  updateImportButton();
++});
++
++importButton.addEventListener('click', () => {
++  const ids = checkedIds();
++  if (ids.length === 0) {
++    return;
++  }
++  for (const id of ids) {
++    pending.add(id);
++    setResult(id, 'Waiting…', 'busy');
++  }
++  importButton.setAttribute('aria-busy', 'true');
++  status.textContent = 'Importing from Chrome…';
++  updateImportButton();
++  handler.importChromeProfiles(ids);
++});
++
++doneButton.addEventListener('click', async () => {
++  doneButton.disabled = true;
++  doneButton.setAttribute('aria-busy', 'true');
++  // Why wait for the reply: the prefs are saved before the page goes away.
++  await handler.finishWelcome(servicesSwitch.checked);
++  // Why the new tab page: the welcome page is shown only until Done.
++  window.location.href = 'chrome://newtab/';
++});
++
++handler.getChromeProfiles()
++    .then(({sources}) => showSources(sources))
++    .catch(() => {
++      loading.hidden = true;
++      sourcesBox.removeAttribute('aria-busy');
++      failed.hidden = false;
++    });

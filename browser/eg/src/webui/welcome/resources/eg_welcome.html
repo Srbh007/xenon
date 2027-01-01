@@ -1,0 +1,59 @@
+<!doctype html>
+<!-- chrome://eg-welcome: Xenon first-run page (P2-15). Main action first: "Import from Chrome". -->
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <title>Welcome to Xenon</title>
+  <link rel="stylesheet" href="eg-shared/tokens.css">
+  <link rel="stylesheet" href="eg-shared/global.css">
+  <link rel="stylesheet" href="eg_welcome.css">
+  <script type="module" src="eg_welcome.js"></script>
+</head>
+<body>
+  <main class="eg-page eg-stack welcome" aria-labelledby="welcome-title">
+    <header class="eg-stack">
+      <h1 id="welcome-title">Welcome to Xenon</h1>
+      <p class="eg-muted">Bring your Chrome profiles over in one go, then pick your look.</p>
+    </header>
+
+    <section class="eg-panel eg-stack" aria-labelledby="import-title">
+      <h2 id="import-title">Import from Chrome</h2>
+      <p class="eg-muted" id="passwords-help">Each Chrome profile becomes its own Xenon profile with its bookmarks, history and addresses. Chrome keeps passwords encrypted, so to bring them too, open chrome://password-manager/settings in Chrome, choose Export passwords, then add that file to the profile here.</p>
+      <div id="sources" aria-busy="true">
+        <p class="eg-loading" id="sources-loading">Looking for Chrome profiles…</p>
+        <p class="eg-empty" id="sources-empty" hidden>No Chrome profiles found on this PC. You can import later from Settings.</p>
+        <p class="eg-failed" id="sources-failed" hidden>Couldn't read Chrome profiles. Close Chrome and reload this page.</p>
+        <fieldset class="welcome-fieldset" id="sources-set" hidden>
+          <legend class="eg-label">Chrome profiles to import</legend>
+          <ul class="eg-list" id="sources-list"></ul>
+        </fieldset>
+      </div>
+      <div class="eg-row welcome-actions">
+        <button type="button" class="eg-btn eg-btn--primary" id="import-button" disabled>Import from Chrome</button>
+        <p class="eg-muted" id="import-status" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section class="eg-panel eg-stack" aria-labelledby="next-title">
+      <h2 id="next-title">Make it yours</h2>
+      <ul class="eg-list">
+        <li class="eg-row"><a href="chrome://settings/appearance">Pick your accent colour and light or dark mode</a></li>
+        <li class="eg-row"><a href="chrome://eg-account">Set up an EG account to back up your data</a></li>
+      </ul>
+    </section>
+
+    <section class="eg-panel eg-stack" aria-labelledby="services-title">
+      <h2 id="services-title">Online services</h2>
+      <div class="eg-row welcome-source">
+        <input type="checkbox" role="switch" id="services-switch" checked aria-describedby="services-help">
+        <label for="services-switch">Use Xenon's online services</label>
+      </div>
+      <p class="eg-muted" id="services-help">Filter list updates, extension downloads and spellcheck. Turn off to stay fully offline.</p>
+    </section>
+
+    <div class="eg-row welcome-actions">
+      <button type="button" class="eg-btn" id="done-button">Done</button>
+    </div>
+  </main>
+</body>
+</html>

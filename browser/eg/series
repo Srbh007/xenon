@@ -50,3 +50,14 @@ webui/eg-profiles-page.patch
 # ephemeral profiles, deleted when the last window closes. Keep this order (shared profiles/BUILD.gn hunk).
 profiles/profile-lock.patch
 profiles/temp-profile.patch
+# Build 5 lane 3 (P2-15): chrome://eg-welcome first-run page ("Import from Chrome"), registered
+# through the EG WebUI registry (webui host, lane 2). Helium's onboarding-page.patch stays applied
+# (series-remove.txt says why); this patch points its first-run redirect at chrome://eg-welcome.
+webui/eg-welcome-page.patch
+# Build 5 lane 6 (P2-12, F30): import every Chrome profile at once. eg::ImportChromeProfiles() /
+# ImportAllChromeProfiles() create one Xenon profile per Chrome profile (same name) and bring
+# bookmarks and history through Helium's Brave importer (brave/custom-importer.patch, unedited),
+# passwords from each profile's CSV export via Chromium's sandboxed CSV parser, and addresses
+# from Chrome's Web Data. Only new files plus one group in chrome/browser/importer/BUILD.gn;
+# the eg-welcome and eg-profiles pages link //chrome/browser/eg/importer.
+profiles/chrome-multi-import.patch
