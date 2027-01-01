@@ -31,4 +31,11 @@ bool WasImported(const base::DictValue& profiles_meta,
   return meta && meta->FindString(kImportedFromKey);
 }
 
+bool GetMetaFlag(const base::DictValue& profiles_meta,
+                 std::string_view eg_profile_id,
+                 std::string_view key) {
+  const base::DictValue* meta = profiles_meta.FindDict(eg_profile_id);
+  return meta && meta->FindBool(key).value_or(false);
+}
+
 }  // namespace eg::importer

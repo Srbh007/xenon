@@ -23,6 +23,11 @@ namespace eg::importer {
 
 // EgProfileMeta key: the Chrome source_id this profile was imported from.
 inline constexpr char kImportedFromKey[] = "imported_from";
+// EgProfileMeta keys (bool): set once the Chrome bookmarks / history reached
+// this profile. A merge skips them then, because Chromium's importer would
+// add a second "Google Chrome" folder and the visits again.
+inline constexpr char kBookmarksImportedKey[] = "bookmarks_imported";
+inline constexpr char kHistoryImportedKey[] = "history_imported";
 
 // Architecture section 4.1 soft cap: the import creates no profile past it.
 inline constexpr size_t kMaxProfiles = 50;
@@ -38,6 +43,11 @@ std::string FindProfileImportedFrom(const base::DictValue& profiles_meta,
 // True if the EgProfileMeta of `eg_profile_id` has any imported_from.
 bool WasImported(const base::DictValue& profiles_meta,
                  std::string_view eg_profile_id);
+
+// The bool `key` of the EgProfileMeta of `eg_profile_id`; false if missing.
+bool GetMetaFlag(const base::DictValue& profiles_meta,
+                 std::string_view eg_profile_id,
+                 std::string_view key);
 
 }  // namespace eg::importer
 

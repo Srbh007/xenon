@@ -11,6 +11,8 @@
 #ifndef CHROME_BROWSER_EG_IMPORTER_EG_CHROME_ADDRESSES_H_
 #define CHROME_BROWSER_EG_IMPORTER_EG_CHROME_ADDRESSES_H_
 
+#include <stddef.h>
+
 #include <vector>
 
 #include "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
@@ -24,6 +26,9 @@ namespace eg::importer {
 // Most addresses taken from one Chrome profile; the rest are dropped. Why:
 // a cap on what another program's file can make us allocate and write.
 inline constexpr size_t kMaxImportedAddresses = 1000;
+// Longest field value kept (UTF-16 units); longer values are dropped. The SQL
+// also reads at most 5000 address rows and 100 fields per address.
+inline constexpr size_t kMaxAddressValueLength = 1024;
 
 // Reads the addresses in the SQLite file at `web_data_path`. Works on a
 // temporary copy, so Chrome may stay open. Each address gets a new guid and
