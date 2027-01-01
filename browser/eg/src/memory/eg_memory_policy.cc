@@ -24,6 +24,7 @@
 #include "components/performance_manager/public/graph/process_node.h"
 #include "components/performance_manager/public/performance_manager.h"
 #include "components/prefs/pref_service.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 
 namespace eg::memory {
@@ -44,6 +45,8 @@ constexpr uint64_t kMiB = 1024 * 1024;
 // Why 1 minute: a tab the user just left must not sleep at once when the
 // budget is passed; Chromium's urgent discards use a similar guard.
 constexpr base::TimeDelta kMinHiddenForBudget = base::Minutes(1);
+// How long the budget step waits for fresh process numbers after a discard.
+constexpr base::TimeDelta kFreshMetricsWaitLimit = base::Minutes(3);
 
 // The memory prefs, read fresh on every check so a change in
 // chrome://eg-memory or Settings applies within kCheckInterval.
@@ -76,6 +79,17 @@ MemoryPrefs ReadPrefs() {
 bool IsOnBattery() {
   base::PowerMonitor* monitor = base::PowerMonitor::GetInstance();
   return monitor && monitor->IsInitialized() && monitor->IsOnBatteryPower();
+}
+
+// The tab's stable id, or Null for a page that is not a tab strip tab.
+tabs::TabHandle HandleOf(const PageNode* page_node) {
+  content::WebContents* contents = page_node->GetWebContents().get();
+  if (!contents) {
+    return tabs::TabHandle::Null();
+  }
+  const tabs::TabInterface* tab =
+      tabs::TabInterface::MaybeGetFromContents(contents);
+  return tab ? tab->GetHandle() : tabs::TabHandle::Null();
 }
 
 bool IsSleeping(const PageNode* page_node) {
@@ -122,7 +136,6 @@ EgMemoryPolicy* EgMemoryPolicy::Get() {
 
 void EgMemoryPolicy::OnPassedToGraph(Graph* graph) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  graph->AddPageNodeObserver(this);
   metrics_interest_ = performance_manager::ProcessMetricsDecorator::
       RegisterInterestForProcessMetrics(graph);
   // Why base::Unretained: the timer is a member, so it stops before `this`
@@ -136,12 +149,7 @@ void EgMemoryPolicy::OnTakenFromGraph(Graph* graph) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   check_timer_.Stop();
   metrics_interest_.reset();
-  last_awake_bytes_.clear();
-  graph->RemovePageNodeObserver(this);
-}
-
-void EgMemoryPolicy::OnBeforePageNodeRemoved(const PageNode* page_node) {
-  last_awake_bytes_.erase(page_node);
+  tabs_.clear();
 }
 
 EgMemorySnapshot EgMemoryPolicy::GetSnapshot() const {
@@ -177,12 +185,15 @@ EgMemorySnapshot EgMemoryPolicy::GetSnapshot() const {
     tab.url = page->GetMainFrameUrl();
     tab.sleeping = IsSleeping(page);
     tab.keep_awake = IsKeepAwake(contents);
+    // Why the record: it keeps the awake size across a discard, and the
+    // never-sleep result of the last check (no second eligibility pass).
+    auto it = tabs_.find(HandleOf(page));
+    const TabRecord* record = it == tabs_.end() ? nullptr : &it->second;
     if (tab.sleeping) {
-      auto it = last_awake_bytes_.find(page);
-      tab.saved_bytes = it == last_awake_bytes_.end() ? 0 : it->second;
+      tab.saved_bytes = record ? record->awake_bytes : 0;
     } else {
       tab.bytes = page->EstimatePrivateFootprintSize().InBytes();
-      tab.can_sleep = CanSleep(page, base::TimeDelta());
+      tab.can_sleep = record && record->can_sleep;
     }
 
     EgProfileMemory& profile = by_profile[tab.profile_path];
@@ -212,22 +223,21 @@ int EgMemoryPolicy::FreeMemoryNow() {
   }
   std::vector<const PageNode*> pages;
   for (const PageNode* page : graph->GetAllPageNodes()) {
-    if (CanSleep(page, base::TimeDelta())) {
-      last_awake_bytes_[page] = page->EstimatePrivateFootprintSize().InBytes();
-      pages.push_back(page);
+    const tabs::TabHandle handle = HandleOf(page);
+    if (handle == tabs::TabHandle::Null() || IsSleeping(page) ||
+        !CanSleep(page, base::TimeDelta())) {
+      continue;
     }
+    TabRecord& record = tabs_[handle];
+    record.awake_bytes = page->EstimatePrivateFootprintSize().InBytes();
+    record.sleeping = true;
+    record.can_sleep = false;
+    pages.push_back(page);
   }
   Sleep(pages);
-  // Why ask for fresh numbers: the meter should show the freed memory now,
-  // not at the next 2-minute metrics refresh.
-  auto* metrics =
-      performance_manager::ProcessMetricsDecorator::GetFromGraph(graph);
-  if (metrics) {
-    metrics->RequestImmediateMetrics(base::BindOnce(
-        &EgMemoryPolicy::NotifyObservers, weak_factory_.GetWeakPtr()));
-  } else {
-    NotifyObservers();
-  }
+  // Why fresh numbers: the meter should show the freed memory now, not at
+  // the next 2-minute metrics refresh.
+  RequestFreshMetrics();
   return static_cast<int>(pages.size());
 }
 
@@ -266,45 +276,106 @@ void EgMemoryPolicy::Check() {
   if (!graph) {
     return;
   }
+  const base::TimeTicks now = base::TimeTicks::Now();
   const MemoryPrefs prefs = ReadPrefs();
   BudgetInput input;
   input.total_bytes = TotalPrivateBytes(graph);
-  input.budget_enabled = prefs.budget_enabled;
   input.budget_bytes =
       static_cast<uint64_t>(ClampBudgetMb(prefs.budget_mb)) * kMiB;
   input.idle_limit = IdleLimit(prefs.idle_sleep_min, prefs.battery_sleep_min,
                                IsOnBattery());
+  // Why a limit: if the metrics answer never comes, the budget must not stay
+  // off for good.
+  if (awaiting_fresh_metrics_ &&
+      now - metrics_requested_at_ > kFreshMetricsWaitLimit) {
+    awaiting_fresh_metrics_ = false;
+  }
+  // Closed tabs: their handle no longer resolves.
+  std::erase_if(tabs_, [](const auto& entry) { return !entry.first.Get(); });
 
   std::vector<const PageNode*> pages;
   std::vector<SleepCandidate> candidates;
-  const base::TimeTicks now = base::TimeTicks::Now();
   for (const PageNode* page : graph->GetAllPageNodes()) {
-    if (page->GetType() != PageType::kTab || IsSleeping(page)) {
+    if (page->GetType() != PageType::kTab) {
       continue;
     }
-    const uint64_t bytes = page->EstimatePrivateFootprintSize().InBytes();
-    last_awake_bytes_[page] = bytes;
-    if (!CanSleep(page, kMinHiddenForBudget)) {
+    const tabs::TabHandle handle = HandleOf(page);
+    if (handle == tabs::TabHandle::Null()) {
+      continue;
+    }
+    TabRecord& record = tabs_[handle];
+    if (IsSleeping(page)) {
+      record.sleeping = true;
+      record.can_sleep = false;
+      continue;
+    }
+    if (record.sleeping) {
+      // Asleep at the last check, awake now: it woke (hover-wake, a click or
+      // a reload) at most kCheckInterval ago.
+      record.sleeping = false;
+      record.last_wake = now;
+    }
+    record.awake_bytes = page->EstimatePrivateFootprintSize().InBytes();
+    record.can_sleep = CanSleep(page, kMinHiddenForBudget);
+    if (!record.can_sleep) {
+      continue;
+    }
+    // A woken tab stays awake for at least the idle time, so a tab woken by
+    // hover-wake and not opened is not slept again at once (loop guard).
+    if (!record.last_wake.is_null() &&
+        now - record.last_wake < input.idle_limit) {
       continue;
     }
     SleepCandidate candidate;
     candidate.id = static_cast<int>(pages.size());
-    candidate.bytes = bytes;
-    candidate.hidden_for = now - page->GetLastVisibilityChangeTime();
+    candidate.bytes = record.awake_bytes;
+    candidate.hidden_for =
+        HiddenFor(now, page->GetLastVisibilityChangeTime(), record.last_wake);
     pages.push_back(page);
     candidates.push_back(candidate);
   }
 
+  budget_exhausted_ =
+      UpdateBudgetExhausted(budget_exhausted_, input.total_bytes,
+                            input.budget_bytes, candidates.size());
+  // The budget step runs only on fresh numbers and while something is left
+  // to sleep; the idle rule always runs.
+  input.budget_enabled = prefs.budget_enabled && !awaiting_fresh_metrics_ &&
+                         !budget_exhausted_;
+
   std::vector<const PageNode*> to_sleep;
   for (int id : PickTabsToSleep(input, std::move(candidates))) {
-    to_sleep.push_back(pages[static_cast<size_t>(id)]);
+    const PageNode* page = pages[static_cast<size_t>(id)];
+    tabs_[HandleOf(page)].sleeping = true;
+    to_sleep.push_back(page);
   }
-  if (!to_sleep.empty()) {
-    VLOG(1) << "EG memory: sleeping " << to_sleep.size() << " tabs, total "
-            << input.total_bytes / kMiB << " MB, budget "
-            << input.budget_bytes / kMiB << " MB";
-    Sleep(to_sleep);
+  if (to_sleep.empty()) {
+    NotifyObservers();
+    return;
   }
+  VLOG(1) << "EG memory: sleeping " << to_sleep.size() << " tabs, total "
+          << input.total_bytes / kMiB << " MB, budget "
+          << input.budget_bytes / kMiB << " MB";
+  Sleep(to_sleep);
+  RequestFreshMetrics();
+}
+
+void EgMemoryPolicy::RequestFreshMetrics() {
+  auto* metrics = performance_manager::ProcessMetricsDecorator::GetFromGraph(
+      GetOwningGraph());
+  if (!metrics) {
+    NotifyObservers();
+    return;
+  }
+  awaiting_fresh_metrics_ = true;
+  metrics_requested_at_ = base::TimeTicks::Now();
+  metrics->RequestImmediateMetrics(base::BindOnce(
+      &EgMemoryPolicy::OnFreshMetrics, weak_factory_.GetWeakPtr()));
+}
+
+void EgMemoryPolicy::OnFreshMetrics() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  awaiting_fresh_metrics_ = false;
   NotifyObservers();
 }
 

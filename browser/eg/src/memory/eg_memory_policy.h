@@ -32,6 +32,7 @@
 #include "components/performance_manager/public/graph/graph.h"
 #include "components/performance_manager/public/graph/graph_registered.h"
 #include "components/performance_manager/public/graph/page_node.h"
+#include "components/tabs/public/tab_interface.h"
 #include "url/gurl.h"
 
 namespace content {
@@ -55,7 +56,8 @@ struct EgTabMemory {
   // While sleeping: the memory the tab used when it was last awake.
   uint64_t saved_bytes = 0;
   bool sleeping = false;
-  // True if the never-sleep rules allow this tab to sleep now.
+  // True if the never-sleep rules allowed this tab to sleep at the last
+  // check (about every 30 s).
   bool can_sleep = false;
   // The per-tab "keep awake" switch (F46).
   bool keep_awake = false;
@@ -94,8 +96,7 @@ struct EgMemorySnapshot {
 };
 
 class EgMemoryPolicy
-    : public performance_manager::GraphOwnedAndRegistered<EgMemoryPolicy>,
-      public performance_manager::PageNodeObserver {
+    : public performance_manager::GraphOwnedAndRegistered<EgMemoryPolicy> {
  public:
   // For the RAM meter and chrome://eg-memory (rule W2: events, not polls).
   class Observer : public base::CheckedObserver {
@@ -138,11 +139,25 @@ class EgMemoryPolicy
   void OnPassedToGraph(performance_manager::Graph* graph) override;
   void OnTakenFromGraph(performance_manager::Graph* graph) override;
 
-  // PageNodeObserver:
-  void OnBeforePageNodeRemoved(
-      const performance_manager::PageNode* page_node) override;
-
  private:
+  // What the policy remembers about one tab between checks. Why keyed by
+  // TabHandle, not PageNode: a discard can replace the tab's WebContents and
+  // PageNode, and "saved by sleeping" must survive that.
+  struct TabRecord {
+    // Memory when the tab was last seen awake.
+    uint64_t awake_bytes = 0;
+    bool sleeping = false;
+    // CanSleep() result of the last check, reused by GetSnapshot().
+    bool can_sleep = false;
+    // When the tab was last seen waking from sleep (hover-wake or click).
+    base::TimeTicks last_wake;
+  };
+
+  // Asks ProcessMetricsDecorator for fresh process numbers (after a discard)
+  // and pauses the budget step until they arrive.
+  void RequestFreshMetrics();
+  // Called when ProcessMetricsDecorator has fresh process numbers.
+  void OnFreshMetrics();
   // Runs every kCheckInterval: records awake sizes, sleeps idle and
   // over-budget tabs, then tells observers.
   void Check();
@@ -158,10 +173,13 @@ class EgMemoryPolicy
   std::unique_ptr<performance_manager::ProcessMetricsDecorator::
                       ScopedMetricsInterestToken>
       metrics_interest_;
-  // Last awake memory of each page, for "saved by sleeping".
-  std::map<raw_ptr<const performance_manager::PageNode, CtnExperimental>,
-           uint64_t>
-      last_awake_bytes_;
+  std::map<tabs::TabHandle, TabRecord> tabs_;
+  // Why: after a budget discard the process numbers are up to 2 minutes old;
+  // the budget step waits for fresh ones so it does not discard twice.
+  bool awaiting_fresh_metrics_ = false;
+  base::TimeTicks metrics_requested_at_;
+  // See UpdateBudgetExhausted() in eg_memory_budget.h.
+  bool budget_exhausted_ = false;
   base::RepeatingTimer check_timer_;
   base::ObserverList<Observer> observers_;
 

@@ -55,6 +55,23 @@ struct BudgetInput {
 std::vector<int> PickTabsToSleep(const BudgetInput& input,
                                  std::vector<SleepCandidate> candidates);
 
+// Time a tab counts as unused: since it was last visible or last woke from
+// sleep, whichever is later. Why the wake time: a tab woken by hover-wake
+// reloads while hidden and must not count as idle since long before.
+base::TimeDelta HiddenFor(base::TimeTicks now,
+                          base::TimeTicks last_visibility_change,
+                          base::TimeTicks last_wake);
+
+// True while the budget step should pause: every tab that may sleep is
+// already asleep and the total is still over budget (the shared processes of
+// many profiles). Without the pause each newly hidden tab would sleep after
+// 1 minute and reload on return. The pause ends when the total drops below
+// 90% of the budget; until then only the idle rule applies.
+bool UpdateBudgetExhausted(bool was_exhausted,
+                           uint64_t total_bytes,
+                           uint64_t budget_bytes,
+                           size_t awake_candidates);
+
 // Clamps a pref value into its allowed range.
 int ClampBudgetMb(int mb);
 int ClampSleepMinutes(int minutes);

@@ -26,6 +26,7 @@ source_set("memory") {
   public_deps = [
     "//base",
     "//components/performance_manager",
+    "//components/tabs:public",
     "//url",
   ]
   deps = [

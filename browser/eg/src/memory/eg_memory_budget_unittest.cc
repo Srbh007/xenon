@@ -63,6 +63,30 @@ TEST(EgMemoryBudgetTest, CapsSleepsPerTick) {
             2u);
 }
 
+// A tab woken from sleep counts as unused only since it woke.
+TEST(EgMemoryBudgetTest, HiddenForUsesLaterOfVisibleAndWake) {
+  const base::TimeTicks now = base::TimeTicks() + base::Hours(2);
+  EXPECT_EQ(HiddenFor(now, now - base::Minutes(60), now - base::Minutes(1)),
+            base::Minutes(1));
+  EXPECT_EQ(HiddenFor(now, now - base::Minutes(5), base::TimeTicks()),
+            base::Minutes(5));
+  EXPECT_EQ(HiddenFor(now, now + base::Minutes(1), base::TimeTicks()),
+            base::TimeDelta());
+}
+
+// The budget step pauses when nothing is left to sleep, and resumes only
+// below 90% of the budget.
+TEST(EgMemoryBudgetTest, BudgetExhaustedHysteresis) {
+  const uint64_t budget = 1000 * kMB;
+  EXPECT_TRUE(UpdateBudgetExhausted(false, 1200 * kMB, budget, 0));
+  EXPECT_FALSE(UpdateBudgetExhausted(false, 1200 * kMB, budget, 2));
+  // Still paused at 95% and while over budget with new candidates.
+  EXPECT_TRUE(UpdateBudgetExhausted(true, 950 * kMB, budget, 3));
+  EXPECT_TRUE(UpdateBudgetExhausted(true, 1200 * kMB, budget, 3));
+  // Resumes below 90%.
+  EXPECT_FALSE(UpdateBudgetExhausted(true, 850 * kMB, budget, 0));
+}
+
 // DM11: on battery the shorter idle time applies.
 TEST(EgMemoryBudgetTest, BatteryUsesShorterIdleTime) {
   EXPECT_EQ(IdleLimit(15, 5, /*on_battery=*/false), base::Minutes(15));

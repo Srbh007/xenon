@@ -50,6 +50,28 @@ std::vector<int> PickTabsToSleep(const BudgetInput& input,
   return picked;
 }
 
+base::TimeDelta HiddenFor(base::TimeTicks now,
+                          base::TimeTicks last_visibility_change,
+                          base::TimeTicks last_wake) {
+  const base::TimeTicks since = std::max(last_visibility_change, last_wake);
+  return now > since ? now - since : base::TimeDelta();
+}
+
+bool UpdateBudgetExhausted(bool was_exhausted,
+                           uint64_t total_bytes,
+                           uint64_t budget_bytes,
+                           size_t awake_candidates) {
+  // Why 90%: a gap below the budget stops the pause from flapping on and off
+  // around the budget line.
+  if (total_bytes < budget_bytes / 10 * 9) {
+    return false;
+  }
+  if (total_bytes > budget_bytes && awake_candidates == 0) {
+    return true;
+  }
+  return was_exhausted;
+}
+
 int ClampBudgetMb(int mb) {
   return std::clamp(mb, kBudgetMbMin, kBudgetMbMax);
 }
