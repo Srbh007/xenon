@@ -1,0 +1,89 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon Shields in the request path (P3-06, P3-07). "site_mode" is the
+# per-site Shields mode that every Shields surface reads and writes;
+# "policy" holds the proxy's pure decisions (unit tested); "net" is the
+# URLLoaderFactory proxy that ChromeContentBrowserClient installs, with the
+# per-tab blocked count for the Shields row (P5-01). The
+# shields:adblock group depends on "net", so chrome/browser can include it.
+
+source_set("site_mode") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_shields_site_mode.cc",
+    "eg_shields_site_mode.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser/eg/prefs",
+    "//components/prefs",
+    "//url",
+  ]
+}
+
+source_set("policy") {
+  visibility = [ ":*" ]
+  sources = [
+    "eg_shields_request_policy.cc",
+    "eg_shields_request_policy.h",
+  ]
+  public_deps = [
+    ":site_mode",
+    "//services/network/public/mojom",
+  ]
+}
+
+source_set("net") {
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_shields_blocked_counter.cc",
+    "eg_shields_blocked_counter.h",
+    "eg_shields_url_loader_factory.cc",
+    "eg_shields_url_loader_factory.h",
+  ]
+  public_deps = [
+    ":site_mode",
+    "//content/public/browser",
+  ]
+  deps = [
+    ":policy",
+    "//base",
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/eg/shields:service",
+    "//chrome/browser/profiles:profile",
+    "//components/prefs",
+    "//mojo/public/cpp/base",
+    "//mojo/public/cpp/bindings",
+    "//mojo/public/cpp/system",
+    "//net",
+    "//services/network/public/cpp",
+    "//services/network/public/cpp:web_platform",
+    "//services/network/public/mojom",
+    "//url",
+  ]
+}
+
+# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
+# comes later; the target is ready for that one-line dep.
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "eg_shields_request_policy_unittest.cc",
+    "eg_shields_site_mode_unittest.cc",
+  ]
+  deps = [
+    ":policy",
+    ":site_mode",
+    "//base",
+    "//base/test:test_support",
+    "//chrome/browser/eg/prefs",
+    "//components/prefs",
+    "//components/prefs:test_support",
+    "//services/network/public/mojom",
+    "//testing/gtest",
+    "//url",
+  ]
+}

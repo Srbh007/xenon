@@ -146,3 +146,13 @@ tabs/full-page-screenshot.patch
 ui/webui-look.patch
 ui/theme-mode.patch
 ui/picker-ntp-look.patch
+# Build 5 lane 8 (P3-06, P3-07). request-proxy puts a URLLoaderFactory proxy in front of the
+# network service (ChromeContentBrowserClient::WillCreateURLLoaderFactory): each http(s) request
+# is checked by EgAdblockService on its engine sequence, then blocked, answered with its $redirect
+# resource, or sent on with the $csp directives added. site-shields-mode reads the per-site mode
+# (eg.shields.sites: off, standard, strict) and eg.shields.enabled for every Shields surface.
+# The proxy also keeps blocked counts, per tab (GetBlockedCount) for the Shields row (P5-01) and per
+# profile and site (GetProfileBlockedTotal, GetSiteBlockedCount) for chrome://eg-shields, and
+# the list updater skips downloads while helium.services.ublock_assets is off (filter-list-updater).
+shields/request-proxy.patch
+shields/site-shields-mode.patch

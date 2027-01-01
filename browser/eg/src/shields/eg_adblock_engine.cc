@@ -29,6 +29,27 @@ std::optional<std::string> ToOptional(const adblock::OptionalString& value) {
   return std::string(value.value);
 }
 
+// The hosts and party that adblock-rust's queries take for one request.
+struct RequestParties {
+  std::string host;
+  std::string source_host;
+  bool third_party = false;
+};
+
+RequestParties PartiesFor(const GURL& url, const GURL& source_url) {
+  RequestParties parties;
+  parties.host = std::string(url.host());
+  const bool has_source = source_url.is_valid() && source_url.has_host();
+  parties.source_host =
+      has_source ? std::string(source_url.host()) : parties.host;
+  parties.third_party =
+      has_source &&
+      !net::registry_controlled_domains::SameDomainOrHost(
+          url, source_url,
+          net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
+  return parties;
+}
+
 }  // namespace
 
 EgAdblockMatch::EgAdblockMatch() = default;
@@ -120,19 +141,12 @@ EgAdblockMatch EgAdblockEngine::Matches(const GURL& url,
   if (!has_rules_ || !url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
     return match;
   }
-  const std::string host(url.host());
-  const bool has_source = source_url.is_valid() && source_url.has_host();
-  const std::string source_host = has_source ? std::string(source_url.host())
-                                             : host;
-  const bool third_party =
-      has_source &&
-      !net::registry_controlled_domains::SameDomainOrHost(
-          url, source_url,
-          net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
+  const RequestParties parties = PartiesFor(url, source_url);
 
   const adblock::BlockerResult result = engine_->matches(
-      url.spec(), host, source_host, std::string(request_type), third_party,
-      std::string(method), /*previously_matched_rule=*/false,
+      url.spec(), parties.host, parties.source_host, std::string(request_type),
+      parties.third_party, std::string(method),
+      /*previously_matched_rule=*/false,
       /*force_check_exceptions=*/false);
   match.matched = result.matched;
   match.important = result.important;
@@ -140,6 +154,21 @@ EgAdblockMatch EgAdblockEngine::Matches(const GURL& url,
   match.redirect = ToOptional(result.redirect);
   match.rewritten_url = ToOptional(result.rewritten_url);
   return match;
+}
+
+std::string EgAdblockEngine::GetCspDirectives(const GURL& url,
+                                              const GURL& source_url,
+                                              std::string_view request_type,
+                                              std::string_view method) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!has_rules_ || !url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
+    return std::string();
+  }
+  const RequestParties parties = PartiesFor(url, source_url);
+  const rust::String csp = engine_->get_csp_directives(
+      url.spec(), parties.host, parties.source_host, std::string(request_type),
+      parties.third_party, std::string(method));
+  return std::string(csp);
 }
 
 void EgAdblockEngine::ApplyResources() {

@@ -3,9 +3,13 @@
 # browser-wide EgAdblockService.
 
 # Why a group: chrome/browser's browser_process_impl depends on this name
-# (shields/adblock-cxx.patch); public_deps let it include the service header.
+# (shields/adblock-cxx.patch); public_deps let it include the service header
+# and chrome_content_browser_client.cc the request proxy (net/, P3-06).
 group("adblock") {
-  public_deps = [ ":service" ]
+  public_deps = [
+    ":service",
+    "//chrome/browser/eg/shields/net",
+  ]
 }
 
 # EgAdblockEngine (P3-03): adblock-rust behind the cxx binding, used on one
