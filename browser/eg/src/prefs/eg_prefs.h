@@ -133,6 +133,9 @@ inline constexpr DefaultFilterList kDefaultFilterLists[] = {
     {"easyprivacy", "https://svc.example.com/filters/easyprivacy.txt"},
     {"ublock-filters", "https://svc.example.com/filters/ublock-filters.txt"},
     {"ublock-unbreak", "https://svc.example.com/filters/ublock-unbreak.txt"},
+    // P5-03 (F35): EasyList Cookie hides cookie-consent banners.
+    {"easylist-cookie",
+     "https://svc.example.com/filters/easylist-cookie.txt"},
 };
 
 inline constexpr int kFilterUpdateHoursDefault = 24;

@@ -154,7 +154,7 @@
 +}  // namespace eg::pref_names
 --- /dev/null
 +++ b/chrome/browser/eg/prefs/eg_prefs.h
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,171 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -290,6 +290,9 @@
 +    {"easyprivacy", "https://svc.example.com/filters/easyprivacy.txt"},
 +    {"ublock-filters", "https://svc.example.com/filters/ublock-filters.txt"},
 +    {"ublock-unbreak", "https://svc.example.com/filters/ublock-unbreak.txt"},
++    // P5-03 (F35): EasyList Cookie hides cookie-consent banners.
++    {"easylist-cookie",
++     "https://svc.example.com/filters/easylist-cookie.txt"},
 +};
 +
 +inline constexpr int kFilterUpdateHoursDefault = 24;
