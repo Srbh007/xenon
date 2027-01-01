@@ -17,14 +17,27 @@ source_set("profiles") {
   public_deps = [
     "//base",
     "//chrome/browser/eg/webui:mojo_bindings",
+    "//chrome/browser/profiles:profile_util",
+    "//components/prefs",
     "//content/public/browser",
     "//mojo/public/cpp/bindings",
     "//ui/webui",
   ]
   deps = [
+    "//chrome/browser:browser_process",
+    "//chrome/browser/device_reauth",
+    "//chrome/browser/eg/links",
+    "//chrome/browser/eg/links:rules",
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/eg/profile_lock",
+    "//chrome/browser/eg/profiles",
+    "//chrome/browser/eg/startup",
+    "//chrome/browser/eg/temp_profile",
     "//chrome/browser/eg/webui:hosts",
     "//chrome/browser/eg/webui/profiles/resources:resources",
     "//chrome/browser/eg/webui/shared",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//components/device_reauth",
   ]
 }

@@ -6,10 +6,12 @@
 
 #include <utility>
 
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/eg/webui/eg_webui_hosts.h"
 #include "chrome/browser/eg/webui/profiles/eg_profiles_page_handler.h"
 #include "chrome/browser/eg/webui/shared/eg_webui_shared.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/grit/eg_profiles_resources.h"
 #include "chrome/grit/eg_profiles_resources_map.h"
 #include "content/public/browser/web_ui.h"
@@ -44,8 +46,12 @@ void EgProfilesUI::BindInterface(
 void EgProfilesUI::CreateProfilesPageHandler(
     mojo::PendingRemote<eg::mojom::ProfilesPage> page,
     mojo::PendingReceiver<eg::mojom::ProfilesPageHandler> handler) {
+  // Why the original profile: an incognito window of a profile still marks
+  // that profile as "This profile".
+  Profile* profile = Profile::FromWebUI(web_ui())->GetOriginalProfile();
   handler_ = std::make_unique<EgProfilesPageHandler>(
-      Profile::FromWebUI(web_ui()), std::move(page), std::move(handler));
+      g_browser_process->profile_manager(), g_browser_process->local_state(), profile->GetPath(), std::move(page),
+      std::move(handler));
 }
 
 WEB_UI_CONTROLLER_TYPE_IMPL(EgProfilesUI)
