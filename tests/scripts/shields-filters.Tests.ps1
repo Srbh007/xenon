@@ -17,9 +17,9 @@ function Get-CppDefaultLists([string]$Header) {
 }
 
 Describe 'shields-filters' {
-    It 'lists.json has the four default lists with eg-services https urls' {
+    It 'lists.json has the five default lists (P5-03 adds easylist-cookie) with eg-services https urls' {
         $j = [IO.File]::ReadAllText($listsJson) | ConvertFrom-Json
-        (@($j.lists | ForEach-Object { $_.id }) -join ',') | Should Be 'easylist,easyprivacy,ublock-filters,ublock-unbreak'
+        (@($j.lists | ForEach-Object { $_.id }) -join ',') | Should Be 'easylist,easyprivacy,ublock-filters,ublock-unbreak,easylist-cookie'
         foreach ($l in $j.lists) {
             $l.url | Should Match ('^https://[^/]+/filters/' + [regex]::Escape($l.id) + '\.txt$')
             $l.enabled | Should Be $true

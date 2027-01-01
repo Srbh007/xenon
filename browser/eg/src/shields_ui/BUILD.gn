@@ -1,0 +1,61 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon address bar Shields switch (P5-01). "site_mode" is the eg.shields.sites
+# logic (no views) so it is unit tested and the blocker can share it;
+# "shields_ui" is the page info row and the blocked-count hook.
+source_set("site_mode") {
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_shields_site_mode.cc",
+    "eg_shields_site_mode.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser/eg/prefs",
+    "//components/prefs",
+    "//url",
+  ]
+}
+
+source_set("shields_ui") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_shields_blocked_count.cc",
+    "eg_shields_blocked_count.h",
+    "eg_shields_page_info_row.cc",
+    "eg_shields_page_info_row.h",
+  ]
+  public_deps = [
+    ":site_mode",
+    "//base",
+    "//ui/base",
+  ]
+  deps = [
+    "//chrome/browser/ui/views/controls",
+    "//components/prefs",
+    "//components/user_prefs",
+    "//content/public/browser",
+    "//ui/base/metadata",
+    "//ui/gfx/geometry",
+    "//ui/views",
+    "//url",
+  ]
+}
+
+# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
+# comes later; the target is ready for that one-line dep.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_shields_site_mode_unittest.cc" ]
+  deps = [
+    ":site_mode",
+    "//base",
+    "//chrome/browser/eg/prefs",
+    "//components/prefs:test_support",
+    "//testing/gtest",
+    "//url",
+  ]
+}
