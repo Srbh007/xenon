@@ -11,6 +11,10 @@ import {loadTimeData} from '../i18n_setup.js';
 import type {EgOption, SelectKey, SettingsEgPageElement} from './eg_page.js';
 
 // One labelled <select> row; the label names the control for screen readers.
+// Why both ?selected and .value: ?selected sets the first render (the
+// options do not exist yet when .value is first set); .value keeps the
+// control in step after the user touched it (other windows, a rolled-back
+// save).
 function selectRow(
     this: SettingsEgPageElement, key: SelectKey, labelId: string,
     items: EgOption[]) {
@@ -20,7 +24,9 @@ function selectRow(
         ${loadTimeData.getString(labelId)}
       </div>
       <select class="md-select" id="${key}" data-key="${key}"
-          aria-labelledby="${key}Label" @change="${this.onSelectChange_}">
+          aria-labelledby="${key}Label"
+          .value="${this.settings_ ? String(this.settings_[key]) : ''}"
+          @change="${this.onSelectChange_}">
         ${items.map(item => html`
           <option value="${item.value}"
               ?selected="${this.isSelected_(key, item.value)}">
@@ -87,7 +93,7 @@ export function getHtml(this: SettingsEgPageElement) {
       ${this.toolbarOptions_.map(item => html`
         <div class="cr-row continuation">
           <cr-checkbox data-id="${item.value}"
-              ?checked="${this.hasButton_(item.value)}"
+              .checked="${this.hasButton_(item.value)}"
               @change="${this.onToolbarChange_}">
             ${item.label}
           </cr-checkbox>
@@ -105,7 +111,7 @@ export function getHtml(this: SettingsEgPageElement) {
     </div>
     <cr-toggle id="leakCheck" aria-label="$i18n{egLeakCheck}"
         aria-description="$i18n{egLeakCheckSub}"
-        ?checked="${!!this.leakCheck_?.enabled}"
+        .checked="${!!this.leakCheck_?.enabled}"
         ?disabled="${!this.leakCheck_ || this.leakCheck_.managed}"
         @change="${this.onLeakCheckChange_}">
     </cr-toggle>
