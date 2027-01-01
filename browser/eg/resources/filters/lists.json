@@ -4,6 +4,7 @@
     { "id": "easylist", "url": "https://svc.example.com/filters/easylist.txt", "enabled": true, "sha256": "", "last_updated": "0", "size_kb": 0 },
     { "id": "easyprivacy", "url": "https://svc.example.com/filters/easyprivacy.txt", "enabled": true, "sha256": "", "last_updated": "0", "size_kb": 0 },
     { "id": "ublock-filters", "url": "https://svc.example.com/filters/ublock-filters.txt", "enabled": true, "sha256": "", "last_updated": "0", "size_kb": 0 },
-    { "id": "ublock-unbreak", "url": "https://svc.example.com/filters/ublock-unbreak.txt", "enabled": true, "sha256": "", "last_updated": "0", "size_kb": 0 }
+    { "id": "ublock-unbreak", "url": "https://svc.example.com/filters/ublock-unbreak.txt", "enabled": true, "sha256": "", "last_updated": "0", "size_kb": 0 },
+    { "id": "easylist-cookie", "url": "https://svc.example.com/filters/easylist-cookie.txt", "enabled": true, "sha256": "", "last_updated": "0", "size_kb": 0 }
   ]
 }
