@@ -38,3 +38,9 @@ profiles/profile-color-titlebar.patch
 # profiles. startup-set's hunks sit next to link-rules' lines, so keep this order.
 profiles/link-rules.patch
 profiles/startup-set.patch
+# Build 5 lane 17 (P5-05, P5-06). profile-lock: a profile with EgProfileMeta.lock_with_hello asks for
+# Windows Hello / the Windows password before its first window opens (profile_window.cc) and never opens
+# by itself at startup (startup_browser_creator.cc). temp-profile: eg::temp_profile on Chromium's
+# ephemeral profiles, deleted when the last window closes. Keep this order (shared profiles/BUILD.gn hunk).
+profiles/profile-lock.patch
+profiles/temp-profile.patch
