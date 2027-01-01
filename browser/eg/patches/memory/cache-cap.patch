@@ -1,0 +1,108 @@
+--- a/chrome/browser/net/BUILD.gn
++++ b/chrome/browser/net/BUILD.gn
+@@ -181,6 +181,7 @@
+     "//chrome/browser/component_updater",
+     "//chrome/browser/content_settings:content_settings_factory",
+     "//chrome/browser/domain_reliability",
++    "//chrome/browser/eg/memory:cache_cap",
+     "//chrome/browser/glic/public:request_headers",
+     "//chrome/browser/policy:path_parser",
+     "//chrome/browser/prefs:util",
+--- a/chrome/browser/net/profile_network_context_service.cc
++++ b/chrome/browser/net/profile_network_context_service.cc
+@@ -37,6 +37,7 @@
+ #include "chrome/browser/content_settings/cookie_settings_factory.h"
+ #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+ #include "chrome/browser/domain_reliability/service_factory.h"
++#include "chrome/browser/eg/memory/eg_cache_cap.h"
+ #include "chrome/browser/net/disk_cache_dir_util.h"
+ #include "chrome/browser/net/system_network_context_manager.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -1388,7 +1389,9 @@
+     if (!disk_cache_dir.empty()) {
+       base_cache_path = disk_cache_dir.Append(base_cache_path.BaseName());
+     }
+-    const int disk_cache_size = local_state->GetInteger(prefs::kDiskCacheSize);
++    // EG P3-14 (F50): 40 MB per profile, 2 GB shared by all profiles.
++    const int disk_cache_size = eg::memory::GetCappedHttpCacheSize(
++        local_state->GetInteger(prefs::kDiskCacheSize));
+     network_context_params->http_cache_max_size = disk_cache_size;
+     if (disk_cache_size > 0) {
+       network_context_params->shared_dictionary_cache_max_size =
+--- /dev/null
++++ b/chrome/browser/eg/memory/eg_cache_cap.cc
+@@ -0,0 +1,50 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon disk cache cap; see eg_cache_cap.h.
++
++#include "chrome/browser/eg/memory/eg_cache_cap.h"
++
++#include <cstddef>
++
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/memory/eg_memory_budget.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/pref_service.h"
++
++namespace eg::memory {
++
++namespace {
++
++// Local State dict with one entry per profile (prefs::kProfileAttributes in
++// chrome/common/pref_names.h). Why the literal: it avoids a dependency on
++// the profiles targets, which would create a cycle with //chrome/browser/net.
++constexpr char kProfileAttributesPref[] = "profile.info_cache";
++
++size_t CountProfiles(PrefService* local_state) {
++  if (!local_state->FindPreference(kProfileAttributesPref)) {
++    return 1;
++  }
++  return local_state->GetDict(kProfileAttributesPref).size();
++}
++
++}  // namespace
++
++int GetCappedHttpCacheSize(int chromium_disk_cache_size) {
++  PrefService* local_state =
++      g_browser_process ? g_browser_process->local_state() : nullptr;
++  if (!local_state) {
++    return HttpCacheCapBytes(chromium_disk_cache_size,
++                             pref_names::kMemoryProfileCacheMbDefault,
++                             pref_names::kMemoryTotalCacheMbDefault, 1);
++  }
++  return HttpCacheCapBytes(
++      chromium_disk_cache_size,
++      local_state->GetInteger(pref_names::kMemoryProfileCacheMb),
++      local_state->GetInteger(pref_names::kMemoryTotalCacheMb),
++      CountProfiles(local_state));
++}
++
++}  // namespace eg::memory
+--- /dev/null
++++ b/chrome/browser/eg/memory/eg_cache_cap.h
+@@ -0,0 +1,21 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon disk cache cap (P3-14, F50): each profile's HTTP cache is capped at
++// eg.memory.profile_cache_mb (40 MB), and all profiles share
++// eg.memory.total_cache_mb (2 GB), because the owner's disk is small.
++
++#ifndef CHROME_BROWSER_EG_MEMORY_EG_CACHE_CAP_H_
++#define CHROME_BROWSER_EG_MEMORY_EG_CACHE_CAP_H_
++
++namespace eg::memory {
++
++// Returns the HTTP cache size in bytes for a profile's NetworkContext, given
++// Chromium's own size from prefs::kDiskCacheSize (0 means automatic). Called
++// by ProfileNetworkContextService when a profile's network context is made.
++int GetCappedHttpCacheSize(int chromium_disk_cache_size);
++
++}  // namespace eg::memory
++
++#endif  // CHROME_BROWSER_EG_MEMORY_EG_CACHE_CAP_H_
