@@ -64,10 +64,11 @@ export function openFromOutside(userDataDir: string, url: string, profileDirecto
 export async function openAndWait(
   context: BrowserContext, userDataDir: string, url: string, profileDirectory?: string,
 ): Promise<Page> {
-  const opened = context.waitForEvent('page', { predicate: (p) => p.url().startsWith(url), timeout: 30_000 });
+  const opened = context.waitForEvent('page', { timeout: 30_000 });
   openFromOutside(userDataDir, url, profileDirectory);
   const page = await opened;
-  await page.waitForLoadState();
+  // Why after: a new window starts at about:blank before it has the link.
+  await page.waitForURL((u) => u.href.startsWith(url), { timeout: 30_000 });
   return page;
 }
 

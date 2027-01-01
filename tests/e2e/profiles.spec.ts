@@ -6,17 +6,19 @@ import * as path from 'node:path';
 import {
   egProfileId, launch, localState, newUserDataDir, openAndWait, removeUserDataDir, setLocalStatePref,
 } from './helpers/xenon';
-import { startServer } from './helpers/server';
+import { startServer, type TestServer } from './helpers/server';
 import { NAMES } from './helpers/pages';
 
 const WORK = 'Profile 1';
 
 test('link rule: a matching link opens in its profile, others do not', async () => {
-  const server = await startServer();
   const dir = newUserDataDir();
-  const ruled = (q = '') => server.url('work.xenon.test', `/who${q}`);
-  const other = (q = '') => server.url('other.xenon.test', `/who${q}`);
+  let server: TestServer | undefined;
   try {
+    server = await startServer();
+    const { url: at } = server;
+    const ruled = (q = '') => at('work.xenon.test', `/who${q}`);
+    const other = (q = '') => at('other.xenon.test', `/who${q}`);
     // Session 1: two profiles, each stores its own name for both hosts.
     let context = await launch(dir);
     const home = context.pages()[0] ?? (await context.newPage());
@@ -35,21 +37,24 @@ test('link rule: a matching link opens in its profile, others do not', async () 
 
     // Session 2: the home profile is in front; the link arrives from outside.
     context = await launch(dir, ['--profile-directory=Default']);
+    // Why first and with no profile switch: a rule that matches too much would take it to 'work'.
+    const plain = await openAndWait(context, dir, other());
+    await expect(plain.locator('#who')).toHaveText('home');
     const link = await openAndWait(context, dir, ruled());
     await expect(link.locator('#who')).toHaveText('work');
-    const plain = await openAndWait(context, dir, other(), 'Default');
-    await expect(plain.locator('#who')).toHaveText('home');
     await context.close();
   } finally {
-    await server.close();
+    await server?.close();
     removeUserDataDir(dir);
   }
 });
 
 // Why CI only: the importer reads Chrome's real folder, which no switch can move. On a PC that has
-// one (the owner's), this test never runs and never looks inside it.
+// one (the owner's), this test never runs and never looks inside it. Writing there also needs the
+// explicit EG_E2E_ALLOW_APPDATA=1.
 const chromeData = path.join(process.env.LOCALAPPDATA ?? '', 'Google', 'Chrome', 'User Data');
-const disposable = process.env.CI === 'true' && !!process.env.LOCALAPPDATA && !fs.existsSync(chromeData);
+const disposable = process.env.CI === 'true' && process.env.EG_E2E_ALLOW_APPDATA === '1'
+  && !!process.env.LOCALAPPDATA && !fs.existsSync(chromeData);
 
 const SOURCES = [
   { dir: 'Default', name: 'Import One' },
@@ -82,10 +87,10 @@ function writeChromeProfiles(root: string): void {
 }
 
 test('import: all three Chrome profiles become Xenon profiles', async () => {
-  test.skip(!disposable, 'needs a CI runner with no Chrome user data (never run on a real PC)');
+  test.skip(!disposable, 'needs EG_E2E_ALLOW_APPDATA=1 on a CI runner with no Chrome user data');
   const dir = newUserDataDir();
-  writeChromeProfiles(chromeData);
   try {
+    writeChromeProfiles(chromeData);
     const context = await launch(dir);
     const page: Page = context.pages()[0] ?? (await context.newPage());
     await page.goto('chrome://eg-welcome');

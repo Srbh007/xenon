@@ -54,7 +54,7 @@ function Find-Secrets {
         'github_pat_[A-Za-z0-9_]{22,}',
         '(?<![\w-])sk-[A-Za-z0-9_-]{20,}'
     )
-    $skipDirs = '^(browser/helium|audits/logs|\.git)/|(^|/)node_modules/'
+    $skipDirs = '^(browser/helium|audits/logs|\.git|tests/e2e/(\.tmp|test-results))/|(^|/)node_modules/'
     $binary = '\.(png|jpe?g|gif|webp|ico|bmp|pdf|zip|7z|gz|xz|exe|dll|pdb|msi|woff2?|ttf|mp4|wasm)$'
     foreach ($file in @(Get-ChildItem -LiteralPath $root -Recurse -File -Force)) {
         $shown = $file.FullName.Substring($root.Length + 1).Replace('\', '/')

@@ -8,10 +8,11 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as net from 'node:net';
 import * as path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
-  launch, localState, newUserDataDir, openAndWait, removeUserDataDir, setLocalStatePref,
+  egProfileId, launch, localState, newUserDataDir, openAndWait, removeUserDataDir, setLocalStatePref,
 } from './helpers/xenon';
-import { startServer } from './helpers/server';
+import { startServer, type TestServer } from './helpers/server';
 import { NAMES } from './helpers/pages';
 
 const PROFILES = Number(process.env.EG_E2E_SYNC_PROFILES ?? 50);
@@ -38,10 +39,49 @@ async function startSync(bin: string, dataDir: string) {
   };
   const server: ChildProcess = spawn(bin, [], { env, stdio: 'ignore' });
   const url = `http://127.0.0.1:${port}`;
-  await expect.poll(() => fetch(`${url}/health`).then((r) => r.status).catch(() => 0)).toBe(200);
-  const printed = execFileSync(bin, ['invite', '-email', EMAIL], { env, encoding: 'utf8' });
-  const invite = printed.trim().split(/\s+/).pop()!;
-  return { url, invite, stop: () => server.kill() };
+  const stop = () => new Promise<void>((resolve) => {
+    if (server.exitCode !== null || !server.pid) return resolve();
+    server.once('exit', () => resolve());
+    server.kill();
+  });
+  try {
+    await expect.poll(() => fetch(`${url}/health`).then((r) => r.status).catch(() => 0)).toBe(200);
+    const printed = execFileSync(bin, ['invite', '-email', EMAIL], { env, encoding: 'utf8' });
+    return { url, invite: printed.trim().split(/\s+/).pop()!, stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}
+
+// What the server holds per vault. Objects are encrypted, so this counts them: everything but the
+// key envelope is the profile's data (a head plus at least one commit).
+function uploaded(db: string): { ready: string[]; stamp: string } {
+  const handle = new DatabaseSync(db, { readOnly: true });
+  try {
+    const rows = handle.prepare(
+      'SELECT vault_uuid AS vault, COUNT(*) AS objects, group_concat(revision) AS revisions ' +
+      "FROM vault_objects WHERE id <> 'helium-vault-key-envelope-v1' GROUP BY vault_uuid ORDER BY vault_uuid",
+    ).all() as { vault: string; objects: number; revisions: string }[];
+    return {
+      ready: rows.filter((r) => r.objects >= 2).map((r) => r.vault),
+      stamp: JSON.stringify(rows),
+    };
+  } finally {
+    handle.close();
+  }
+}
+
+// Waits until every expected vault has its data and no write has happened for 30 s.
+async function waitForUpload(db: string, vaults: string[]): Promise<void> {
+  let last = '';
+  let since = Date.now();
+  await expect.poll(() => {
+    const now = uploaded(db);
+    if (now.stamp !== last) [last, since] = [now.stamp, Date.now()];
+    const missing = vaults.filter((v) => !now.ready.includes(v)).length;
+    return missing === 0 && Date.now() - since >= 30_000;
+  }, { message: 'every profile uploaded', timeout: 15 * 60_000, intervals: [5000] }).toBe(true);
 }
 
 async function accountPage(context: BrowserContext): Promise<Page> {
@@ -67,9 +107,11 @@ test('fresh install, one log in, every profile restored', async () => {
   const source = newUserDataDir();
   const fresh = newUserDataDir();
   const data = newUserDataDir();
-  const site = await startServer();
-  const sync = await startSync(bin!, data);
+  let site: TestServer | undefined;
+  let sync: Awaited<ReturnType<typeof startSync>> | undefined;
   try {
+    site = await startServer();
+    sync = await startSync(bin!, data);
     // Source PC: profiles with one bookmark each, then an account that uploads them.
     const directories = Array.from({ length: PROFILES }, (_, i) => (i === 0 ? 'Default' : `Profile ${i}`));
     setLocalStatePref(source, 'eg.sync.server_url', sync.url);
@@ -97,12 +139,8 @@ test('fresh install, one log in, every profile restored', async () => {
     await page.getByLabel(NAMES.confirmPassphrase).fill(PASSPHRASE);
     await page.getByLabel(NAMES.invite).fill(sync.invite);
     await page.getByRole('button', { name: NAMES.createAccount }).click();
-    // Why: every profile's vault must reach the server before the "PC" is switched.
-    await expect.poll(async () => {
-      await page.reload();
-      return page.getByText(/back up now|up to date|synced/i).count();
-    }, { timeout: 10 * 60_000, intervals: [10_000] }).toBeGreaterThan(0);
-    await page.waitForTimeout(60_000);
+    // Why: every profile's vault (uuid = eg_profile_id) must reach the server before the switch.
+    await waitForUpload(path.join(data, 'eg-sync.db'), directories.map((d) => egProfileId(source, d)));
     const names = profileNames(source);
     await context.close();
 
@@ -126,8 +164,8 @@ test('fresh install, one log in, every profile restored', async () => {
     expect(JSON.stringify(localState(fresh).browser?.enabled_labs_experiments ?? []))
       .not.toMatch(/sync-vault-provider|ApiSyncVaultProvider/i);
   } finally {
-    sync.stop();
-    await site.close();
+    await sync?.stop();
+    await site?.close();
     for (const dir of [source, fresh, data]) removeUserDataDir(dir);
   }
 });
