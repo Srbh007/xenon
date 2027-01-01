@@ -1,0 +1,64 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon quick profile switcher (P2-17, DM2): Ctrl+Shift+M opens a small
+# dialog with a search field and the profile list. "match" is pure logic (no
+# browser deps) so its unit test runs without a browser; "switcher" is the
+# Views dialog that browser_command_controller.cc shows.
+source_set("match") {
+  visibility = [ ":*" ]
+  sources = [
+    "eg_switcher_match.cc",
+    "eg_switcher_match.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [ "//base:i18n" ]
+}
+
+source_set("switcher") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_quick_switcher.cc",
+    "eg_quick_switcher.h",
+  ]
+  public_deps = [
+    "//base",
+    "//ui/gfx",
+  ]
+
+  # Why no //chrome/browser/ui dep: browser_command_controller_impl depends
+  # on this target, so a dep back on the ui targets would be a cycle. The
+  # caller passes the parent window and the profile instead.
+  deps = [
+    ":match",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/eg/profiles",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_util",
+    "//chrome/browser/ui/color:color_headers",
+    "//components/constrained_window",
+    "//components/prefs",
+    "//skia",
+    "//ui/accessibility",
+    "//ui/base",
+    "//ui/color",
+    "//ui/events",
+    "//ui/views",
+  ]
+}
+
+# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
+# comes later; the target is ready for that one-line dep.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_switcher_match_unittest.cc" ]
+  deps = [
+    ":match",
+    "//base",
+    "//testing/gtest",
+  ]
+}

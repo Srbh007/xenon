@@ -68,3 +68,8 @@ profiles/chrome-multi-import.patch
 # applies at once: mode via every loaded profile's ThemeService; the other prefs are read live by
 # the EG pages (the native accent needs the colour mixer to read eg.theme.accent: lane 19 follow-up).
 webui/settings-eg-section.patch
+# Build 5 lane 5 (P2-17). quick-switcher: Ctrl+Shift+M opens the quick profile switcher (search
+# field over the profiles, name and EgProfileMeta colour; Enter opens or focuses that profile's
+# window) instead of the profile menu. The profile menu stays on the avatar button and on
+# Helium's shortcuts page without a default key.
+profiles/quick-switcher.patch
