@@ -5,7 +5,8 @@
 # Xenon Shields in the request path (P3-06, P3-07). "site_mode" is the
 # per-site Shields mode that every Shields surface reads and writes;
 # "policy" holds the proxy's pure decisions (unit tested); "net" is the
-# URLLoaderFactory proxy that ChromeContentBrowserClient installs. The
+# URLLoaderFactory proxy that ChromeContentBrowserClient installs, with the
+# per-tab blocked count for the Shields row (P5-01). The
 # shields:adblock group depends on "net", so chrome/browser can include it.
 
 source_set("site_mode") {
@@ -38,6 +39,8 @@ source_set("policy") {
 source_set("net") {
   visibility = [ "//chrome/browser/*" ]
   sources = [
+    "eg_shields_blocked_counter.cc",
+    "eg_shields_blocked_counter.h",
     "eg_shields_url_loader_factory.cc",
     "eg_shields_url_loader_factory.h",
   ]

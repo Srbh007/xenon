@@ -23,6 +23,7 @@
 
 namespace content {
 class BrowserContext;
+class RenderFrameHost;
 }  // namespace content
 
 namespace net {
@@ -42,11 +43,13 @@ namespace eg::shields {
 // Adds the Shields proxy to `factory_builder` for the factory types whose
 // requests come from web pages and workers (navigations, document, worker
 // and service worker subresources). Downloads, prefetch, DevTools and early
-// hints are left alone. `request_initiator` and `isolation_info` are the
-// factory's, used to find the top-level site when a request does not say.
-// Must be called on the UI thread.
+// hints are left alone. `frame` (may be null, e.g. for workers) is the tab's
+// frame whose blocked count (eg_shields_blocked_counter.h) goes up.
+// `request_initiator` and `isolation_info` are the factory's, used to find
+// the top-level site when a request does not say. UI thread only.
 void MaybeProxyURLLoaderFactory(
     content::BrowserContext* browser_context,
+    content::RenderFrameHost* frame,
     content::ContentBrowserClient::URLLoaderFactoryType type,
     const url::Origin& request_initiator,
     const net::IsolationInfo& isolation_info,

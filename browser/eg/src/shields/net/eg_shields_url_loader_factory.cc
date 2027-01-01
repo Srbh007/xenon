@@ -20,10 +20,13 @@
 #include "base/memory/weak_ptr.h"
 #include "base/sequence_checker.h"
 #include "chrome/browser/eg/shields/eg_adblock_service.h"
+#include "chrome/browser/eg/shields/net/eg_shields_blocked_counter.h"
 #include "chrome/browser/eg/shields/net/eg_shields_request_policy.h"
 #include "chrome/browser/eg/shields/net/eg_shields_site_mode.h"
 #include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/browser_context.h"
+#include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/render_frame_host.h"
 #include "mojo/public/cpp/base/big_buffer.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
@@ -213,11 +216,13 @@ class EgShieldsURLLoaderFactory : public network::mojom::URLLoaderFactory {
  public:
   EgShieldsURLLoaderFactory(
       base::WeakPtr<Profile> profile,
+      std::optional<content::GlobalRenderFrameHostId> frame_id,
       std::optional<url::Origin> factory_top_site,
       url::Origin factory_initiator,
       mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver,
       mojo::PendingRemote<network::mojom::URLLoaderFactory> target)
       : profile_(std::move(profile)),
+        frame_id_(std::move(frame_id)),
         factory_top_site_(std::move(factory_top_site)),
         factory_initiator_(std::move(factory_initiator)),
         target_(std::move(target)) {
@@ -361,6 +366,7 @@ class EgShieldsURLLoaderFactory : public network::mojom::URLLoaderFactory {
         mojo::Remote<network::mojom::URLLoaderClient> client(
             std::move(pending->client));
         BlockRequest(*client.get());
+        CountBlocked();
         return;
       }
       case ShieldsAction::kRedirect: {
@@ -370,6 +376,7 @@ class EgShieldsURLLoaderFactory : public network::mojom::URLLoaderFactory {
         if (!ServeRedirectResource(*client.get(), *result.redirect)) {
           BlockRequest(*client.get());
         }
+        CountBlocked();
         return;
       }
       case ShieldsAction::kAllow:
@@ -386,6 +393,12 @@ class EgShieldsURLLoaderFactory : public network::mojom::URLLoaderFactory {
             pending->request, std::move(client), pending->traffic_annotation);
   }
 
+  void CountBlocked() {
+    if (frame_id_) {
+      RecordBlockedRequest(*frame_id_);
+    }
+  }
+
   void OnDisconnect() {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     if (receivers_.empty() || !target_.is_connected()) {
@@ -394,6 +407,7 @@ class EgShieldsURLLoaderFactory : public network::mojom::URLLoaderFactory {
   }
 
   const base::WeakPtr<Profile> profile_;
+  const std::optional<content::GlobalRenderFrameHostId> frame_id_;
   const std::optional<url::Origin> factory_top_site_;
   const url::Origin factory_initiator_;
   mojo::ReceiverSet<network::mojom::URLLoaderFactory> receivers_;
@@ -427,6 +441,7 @@ bool ShouldProxy(FactoryType type) {
 
 void MaybeProxyURLLoaderFactory(
     content::BrowserContext* browser_context,
+    content::RenderFrameHost* frame,
     content::ContentBrowserClient::URLLoaderFactoryType type,
     const url::Origin& request_initiator,
     const net::IsolationInfo& isolation_info,
@@ -440,7 +455,11 @@ void MaybeProxyURLLoaderFactory(
   }
   auto [receiver, target] = factory_builder.Append();
   // Why new: the proxy owns itself and is deleted when its pipes close.
-  new EgShieldsURLLoaderFactory(profile->GetWeakPtr(),
+  std::optional<content::GlobalRenderFrameHostId> frame_id;
+  if (frame) {
+    frame_id = frame->GetGlobalId();
+  }
+  new EgShieldsURLLoaderFactory(profile->GetWeakPtr(), frame_id,
                                 isolation_info.top_frame_origin(),
                                 request_initiator, std::move(receiver),
                                 std::move(target));

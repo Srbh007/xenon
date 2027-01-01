@@ -80,8 +80,8 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
         policy {
           cookies_allowed: NO
           setting:
-            "Off when Helium services are turned off or not agreed to in "
-            "settings."
+            "Off when Helium services or ad-block filter list downloads are "
+            "turned off, or services are not agreed to, in settings."
           policy_exception_justification: "Not implemented."
         })");
 
@@ -95,6 +95,14 @@ bool ServicesAllowed(const PrefService& prefs) {
     if (!prefs.FindPreference(name) || !prefs.GetBoolean(name)) {
       return false;
     }
+  }
+  // Build 5: Helium's "Download ad-block filter lists" switch (formerly its
+  // uBlock assets switch) stops list downloads; the cached engine.dat keeps
+  // blocking. Why FindPreference: if the pref is not registered there is no
+  // such switch, so only the master switch above applies.
+  if (prefs.FindPreference(::prefs::kHeliumUBlockAssetsEnabled) &&
+      !prefs.GetBoolean(::prefs::kHeliumUBlockAssetsEnabled)) {
+    return false;
   }
   return true;
 }

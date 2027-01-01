@@ -14,7 +14,7 @@
      bool is_for_network_service) {
 +  // EG (P3-06): the Shields ad blocker sees each request first, so a blocked
 +  // one never reaches extensions or the network.
-+  eg::shields::MaybeProxyURLLoaderFactory(browser_context, type,
++  eg::shields::MaybeProxyURLLoaderFactory(browser_context, frame, type,
 +                                          request_initiator, isolation_info,
 +                                          factory_builder);
 +
@@ -23,7 +23,7 @@
        extensions::BrowserContextKeyedAPIFactory<extensions::WebRequestAPI>::Get(
 --- /dev/null
 +++ b/chrome/browser/eg/shields/net/BUILD.gn
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,87 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -31,7 +31,8 @@
 +# Xenon Shields in the request path (P3-06, P3-07). "site_mode" is the
 +# per-site Shields mode that every Shields surface reads and writes;
 +# "policy" holds the proxy's pure decisions (unit tested); "net" is the
-+# URLLoaderFactory proxy that ChromeContentBrowserClient installs. The
++# URLLoaderFactory proxy that ChromeContentBrowserClient installs, with the
++# per-tab blocked count for the Shields row (P5-01). The
 +# shields:adblock group depends on "net", so chrome/browser can include it.
 +
 +source_set("site_mode") {
@@ -64,6 +65,8 @@
 +source_set("net") {
 +  visibility = [ "//chrome/browser/*" ]
 +  sources = [
++    "eg_shields_blocked_counter.cc",
++    "eg_shields_blocked_counter.h",
 +    "eg_shields_url_loader_factory.cc",
 +    "eg_shields_url_loader_factory.h",
 +  ]
@@ -108,6 +111,122 @@
 +    "//url",
 +  ]
 +}
+--- /dev/null
++++ b/chrome/browser/eg/shields/net/eg_shields_blocked_counter.cc
+@@ -0,0 +1,74 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/shields/net/eg_shields_blocked_counter.h"
++
++#include "chrome/browser/eg/shields/eg_adblock_service.h"
++#include "content/public/browser/page.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "content/public/browser/web_contents_user_data.h"
++
++namespace eg::shields {
++
++namespace {
++
++// Lives on the tab once something was blocked there; resets on each new
++// primary page so the count always describes what the user sees.
++class EgShieldsBlockedCounter
++    : public content::WebContentsObserver,
++      public content::WebContentsUserData<EgShieldsBlockedCounter> {
++ public:
++  EgShieldsBlockedCounter(const EgShieldsBlockedCounter&) = delete;
++  EgShieldsBlockedCounter& operator=(const EgShieldsBlockedCounter&) = delete;
++  ~EgShieldsBlockedCounter() override = default;
++
++  void Increment() { ++count_; }
++  int count() const { return count_; }
++
++  // content::WebContentsObserver:
++  void PrimaryPageChanged(content::Page& page) override { count_ = 0; }
++
++ private:
++  friend class content::WebContentsUserData<EgShieldsBlockedCounter>;
++
++  explicit EgShieldsBlockedCounter(content::WebContents* web_contents)
++      : content::WebContentsObserver(web_contents),
++        content::WebContentsUserData<EgShieldsBlockedCounter>(*web_contents) {
++  }
++
++  int count_ = 0;
++
++  WEB_CONTENTS_USER_DATA_KEY_DECL();
++};
++
++WEB_CONTENTS_USER_DATA_KEY_IMPL(EgShieldsBlockedCounter);
++
++}  // namespace
++
++std::optional<int> GetBlockedCount(content::WebContents* web_contents) {
++  if (!web_contents || !EgAdblockService::Get()) {
++    return std::nullopt;
++  }
++  const EgShieldsBlockedCounter* counter =
++      EgShieldsBlockedCounter::FromWebContents(web_contents);
++  return counter ? counter->count() : 0;
++}
++
++void RecordBlockedRequest(const content::GlobalRenderFrameHostId& frame_id) {
++  content::RenderFrameHost* frame = content::RenderFrameHost::FromID(frame_id);
++  if (!frame) {
++    return;
++  }
++  content::WebContents* web_contents =
++      content::WebContents::FromRenderFrameHost(frame);
++  if (!web_contents) {
++    return;
++  }
++  EgShieldsBlockedCounter::GetOrCreateForWebContents(web_contents)
++      ->Increment();
++}
++
++}  // namespace eg::shields
+--- /dev/null
++++ b/chrome/browser/eg/shields/net/eg_shields_blocked_counter.h
+@@ -0,0 +1,36 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Per-tab count of requests the Shields proxy (P3-06) blocked or answered
++// with a stub, for the address bar Shields row (P5-01). The count belongs to
++// the page the tab shows now: it starts at 0 each time the primary page
++// changes. A blocked top-level navigation is not counted (its error page
++// starts a new page). Requests from workers, which have no tab, are not
++// counted either.
++
++#ifndef CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_BLOCKED_COUNTER_H_
++#define CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_BLOCKED_COUNTER_H_
++
++#include <optional>
++
++#include "content/public/browser/global_routing_id.h"
++
++namespace content {
++class WebContents;
++}  // namespace content
++
++namespace eg::shields {
++
++// How many requests were blocked on the page `web_contents` shows now; 0
++// when none. nullopt when the ad blocker is not running (no engine). Fits
++// eg::shields_ui::BlockedCountProvider. UI thread only.
++std::optional<int> GetBlockedCount(content::WebContents* web_contents);
++
++// Called by the proxy when it blocks or stubs a request made for the frame
++// `frame_id`. Does nothing when the frame or its tab is gone. UI thread only.
++void RecordBlockedRequest(const content::GlobalRenderFrameHostId& frame_id);
++
++}  // namespace eg::shields
++
++#endif  // CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_BLOCKED_COUNTER_H_
 --- /dev/null
 +++ b/chrome/browser/eg/shields/net/eg_shields_request_policy.cc
 @@ -0,0 +1,82 @@
@@ -352,7 +471,7 @@
 +}  // namespace eg::shields
 --- /dev/null
 +++ b/chrome/browser/eg/shields/net/eg_shields_url_loader_factory.cc
-@@ -0,0 +1,449 @@
+@@ -0,0 +1,468 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -375,10 +494,13 @@
 +#include "base/memory/weak_ptr.h"
 +#include "base/sequence_checker.h"
 +#include "chrome/browser/eg/shields/eg_adblock_service.h"
++#include "chrome/browser/eg/shields/net/eg_shields_blocked_counter.h"
 +#include "chrome/browser/eg/shields/net/eg_shields_request_policy.h"
 +#include "chrome/browser/eg/shields/net/eg_shields_site_mode.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "content/public/browser/browser_context.h"
++#include "content/public/browser/global_routing_id.h"
++#include "content/public/browser/render_frame_host.h"
 +#include "mojo/public/cpp/base/big_buffer.h"
 +#include "mojo/public/cpp/bindings/pending_receiver.h"
 +#include "mojo/public/cpp/bindings/pending_remote.h"
@@ -568,11 +690,13 @@
 + public:
 +  EgShieldsURLLoaderFactory(
 +      base::WeakPtr<Profile> profile,
++      std::optional<content::GlobalRenderFrameHostId> frame_id,
 +      std::optional<url::Origin> factory_top_site,
 +      url::Origin factory_initiator,
 +      mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver,
 +      mojo::PendingRemote<network::mojom::URLLoaderFactory> target)
 +      : profile_(std::move(profile)),
++        frame_id_(std::move(frame_id)),
 +        factory_top_site_(std::move(factory_top_site)),
 +        factory_initiator_(std::move(factory_initiator)),
 +        target_(std::move(target)) {
@@ -716,6 +840,7 @@
 +        mojo::Remote<network::mojom::URLLoaderClient> client(
 +            std::move(pending->client));
 +        BlockRequest(*client.get());
++        CountBlocked();
 +        return;
 +      }
 +      case ShieldsAction::kRedirect: {
@@ -725,6 +850,7 @@
 +        if (!ServeRedirectResource(*client.get(), *result.redirect)) {
 +          BlockRequest(*client.get());
 +        }
++        CountBlocked();
 +        return;
 +      }
 +      case ShieldsAction::kAllow:
@@ -741,6 +867,12 @@
 +            pending->request, std::move(client), pending->traffic_annotation);
 +  }
 +
++  void CountBlocked() {
++    if (frame_id_) {
++      RecordBlockedRequest(*frame_id_);
++    }
++  }
++
 +  void OnDisconnect() {
 +    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 +    if (receivers_.empty() || !target_.is_connected()) {
@@ -749,6 +881,7 @@
 +  }
 +
 +  const base::WeakPtr<Profile> profile_;
++  const std::optional<content::GlobalRenderFrameHostId> frame_id_;
 +  const std::optional<url::Origin> factory_top_site_;
 +  const url::Origin factory_initiator_;
 +  mojo::ReceiverSet<network::mojom::URLLoaderFactory> receivers_;
@@ -782,6 +915,7 @@
 +
 +void MaybeProxyURLLoaderFactory(
 +    content::BrowserContext* browser_context,
++    content::RenderFrameHost* frame,
 +    content::ContentBrowserClient::URLLoaderFactoryType type,
 +    const url::Origin& request_initiator,
 +    const net::IsolationInfo& isolation_info,
@@ -795,7 +929,11 @@
 +  }
 +  auto [receiver, target] = factory_builder.Append();
 +  // Why new: the proxy owns itself and is deleted when its pipes close.
-+  new EgShieldsURLLoaderFactory(profile->GetWeakPtr(),
++  std::optional<content::GlobalRenderFrameHostId> frame_id;
++  if (frame) {
++    frame_id = frame->GetGlobalId();
++  }
++  new EgShieldsURLLoaderFactory(profile->GetWeakPtr(), frame_id,
 +                                isolation_info.top_frame_origin(),
 +                                request_initiator, std::move(receiver),
 +                                std::move(target));
@@ -804,7 +942,7 @@
 +}  // namespace eg::shields
 --- /dev/null
 +++ b/chrome/browser/eg/shields/net/eg_shields_url_loader_factory.h
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,60 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -830,6 +968,7 @@
 +
 +namespace content {
 +class BrowserContext;
++class RenderFrameHost;
 +}  // namespace content
 +
 +namespace net {
@@ -849,11 +988,13 @@
 +// Adds the Shields proxy to `factory_builder` for the factory types whose
 +// requests come from web pages and workers (navigations, document, worker
 +// and service worker subresources). Downloads, prefetch, DevTools and early
-+// hints are left alone. `request_initiator` and `isolation_info` are the
-+// factory's, used to find the top-level site when a request does not say.
-+// Must be called on the UI thread.
++// hints are left alone. `frame` (may be null, e.g. for workers) is the tab's
++// frame whose blocked count (eg_shields_blocked_counter.h) goes up.
++// `request_initiator` and `isolation_info` are the factory's, used to find
++// the top-level site when a request does not say. UI thread only.
 +void MaybeProxyURLLoaderFactory(
 +    content::BrowserContext* browser_context,
++    content::RenderFrameHost* frame,
 +    content::ContentBrowserClient::URLLoaderFactoryType type,
 +    const url::Origin& request_initiator,
 +    const net::IsolationInfo& isolation_info,
