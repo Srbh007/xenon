@@ -1,0 +1,20 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Changing a profile's eg_profile_id, which only a .egbak restore may do
+# (P4-15). Shipped by profiles/profile-id.patch, which owns the id.
+source_set("profile_id") {
+  # Why: only EG code (the restore) may change an id.
+  visibility = [ "//chrome/browser/eg/*" ]
+  sources = [
+    "eg_profile_id_restore.cc",
+    "eg_profile_id_restore.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/profiles:profile_util",
+    "//components/prefs",
+  ]
+}

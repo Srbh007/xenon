@@ -10,6 +10,7 @@
 #include "content/public/browser/web_ui_controller_interface_binder.h"
 #include "content/public/browser/webui_config_map.h"
 // EG-PAGES include: one line per page, sorted.
+#include "chrome/browser/eg/webui/account/eg_account_ui.h"
 #include "chrome/browser/eg/webui/memory/eg_memory_ui.h"
 #include "chrome/browser/eg/webui/profiles/eg_profiles_ui.h"
 #include "chrome/browser/eg/webui/shields/eg_shields_ui.h"
@@ -24,6 +25,7 @@ void RegisterWebUIConfigs() {
   map.AddWebUIConfig(std::make_unique<EgWelcomeUIConfig>());
   map.AddWebUIConfig(std::make_unique<eg::EgMemoryUIConfig>());
   map.AddWebUIConfig(std::make_unique<eg::EgShieldsUIConfig>());
+  map.AddWebUIConfig(std::make_unique<EgAccountUIConfig>());
 }
 
 void PopulateWebUIFrameBinders(
@@ -39,6 +41,8 @@ void PopulateWebUIFrameBinders(
       eg::mojom::MemoryPageHandlerFactory, eg::EgMemoryUI>(map);
   content::RegisterWebUIControllerInterfaceBinder<
       eg::mojom::ShieldsPageHandlerFactory, eg::EgShieldsUI>(map);
+  content::RegisterWebUIControllerInterfaceBinder<
+      eg::mojom::AccountPageHandlerFactory, EgAccountUI>(map);
 }
 
 }  // namespace eg::webui

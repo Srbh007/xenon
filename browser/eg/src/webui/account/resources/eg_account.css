@@ -1,0 +1,53 @@
+/* Copyright 2026 Electro Global. All rights reserved.
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file. */
+
+/* chrome://eg-account styles. The page renders into the document (no shadow
+   root), so eg-shared/global.css classes apply; this file adds only the few
+   page rules. Tokens only (rule W1): every value is a var(--eg-*). */
+
+.eg-account-section > h2 {
+  margin-block-end: var(--eg-space-2);
+}
+
+.eg-account-form {
+  display: grid;
+  gap: var(--eg-space-3);
+  max-inline-size: calc(var(--eg-size-grid-min) * 2);
+}
+
+.eg-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--eg-space-3);
+}
+
+.eg-account-check {
+  display: flex;
+  align-items: center;
+  gap: var(--eg-space-2);
+  min-block-size: var(--eg-touch-min);
+}
+
+.eg-account-words {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--eg-space-7) * 3)), 1fr));
+  gap: var(--eg-space-2);
+  padding-inline-start: var(--eg-space-5);
+  font-family: var(--eg-font-mono);
+}
+
+.eg-account-warning {
+  color: var(--eg-warning);
+  font-weight: var(--eg-weight-strong);
+}
+
+.eg-account-ok {
+  color: var(--eg-success);
+}
+
+.eg-account-grow {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}

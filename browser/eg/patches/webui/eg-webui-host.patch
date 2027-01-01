@@ -113,7 +113,7 @@
    # START ios/ section.
 --- /dev/null
 +++ b/chrome/browser/eg/webui/eg_webui_configs.cc
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,48 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -126,6 +126,7 @@
 +#include "content/public/browser/web_ui_controller_interface_binder.h"
 +#include "content/public/browser/webui_config_map.h"
 +// EG-PAGES include: one line per page, sorted.
++#include "chrome/browser/eg/webui/account/eg_account_ui.h"
 +#include "chrome/browser/eg/webui/memory/eg_memory_ui.h"
 +#include "chrome/browser/eg/webui/profiles/eg_profiles_ui.h"
 +#include "chrome/browser/eg/webui/shields/eg_shields_ui.h"
@@ -140,6 +141,7 @@
 +  map.AddWebUIConfig(std::make_unique<EgWelcomeUIConfig>());
 +  map.AddWebUIConfig(std::make_unique<eg::EgMemoryUIConfig>());
 +  map.AddWebUIConfig(std::make_unique<eg::EgShieldsUIConfig>());
++  map.AddWebUIConfig(std::make_unique<EgAccountUIConfig>());
 +}
 +
 +void PopulateWebUIFrameBinders(
@@ -155,6 +157,8 @@
 +      eg::mojom::MemoryPageHandlerFactory, eg::EgMemoryUI>(map);
 +  content::RegisterWebUIControllerInterfaceBinder<
 +      eg::mojom::ShieldsPageHandlerFactory, eg::EgShieldsUI>(map);
++  content::RegisterWebUIControllerInterfaceBinder<
++      eg::mojom::AccountPageHandlerFactory, EgAccountUI>(map);
 +}
 +
 +}  // namespace eg::webui
@@ -220,7 +224,7 @@
 +#endif  // CHROME_BROWSER_EG_WEBUI_EG_WEBUI_HOSTS_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/eg_webui_paks.gni
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,29 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -235,6 +239,7 @@
 +  # EG-PAGES pak: one line per page.
 +  "$root_gen_dir/chrome/eg_memory_resources.pak",
 +  "$root_gen_dir/chrome/eg_profiles_resources.pak",
++  "$root_gen_dir/chrome/eg_account_resources.pak",
 +  "$root_gen_dir/chrome/eg_shields_resources.pak",
 +  "$root_gen_dir/chrome/eg_welcome_resources.pak",
 +]
@@ -245,6 +250,7 @@
 +  # EG-PAGES pak dep: one line per page.
 +  "//chrome/browser/eg/webui/memory/resources:resources",
 +  "//chrome/browser/eg/webui/profiles/resources:resources",
++  "//chrome/browser/eg/webui/account/resources:resources",
 +  "//chrome/browser/eg/webui/shields/resources:resources",
 +  "//chrome/browser/eg/webui/welcome/resources:resources",
 +]
