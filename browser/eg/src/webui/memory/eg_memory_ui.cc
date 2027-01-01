@@ -8,25 +8,34 @@
 
 #include <utility>
 
+#include "chrome/browser/eg/webui/eg_webui_hosts.h"
 #include "chrome/browser/eg/webui/memory/eg_memory_page_handler.h"
 #include "chrome/browser/eg/webui/memory/eg_memory_source.h"
+#include "chrome/browser/eg/webui/shared/eg_webui_shared.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/grit/eg_memory_resources.h"
 #include "chrome/grit/eg_memory_resources_map.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_data_source.h"
+#include "content/public/common/url_constants.h"
 #include "ui/webui/webui_util.h"
 
 namespace eg {
+
+EgMemoryUIConfig::EgMemoryUIConfig()
+    : DefaultWebUIConfig(content::kChromeUIScheme, webui::kMemoryHost) {}
 
 EgMemoryUI::EgMemoryUI(content::WebUI* web_ui)
     : ui::MojoWebUIController(web_ui) {
   // Why SetupWebUIDataSource: Chromium's default CSP (trusted types, no
   // inline script) for every EG page (rule B7).
   content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
-      Profile::FromWebUI(web_ui), kEgMemoryHost);
-  webui::SetupWebUIDataSource(source, kEgMemoryResources,
-                              IDR_EG_MEMORY_EG_MEMORY_HTML);
+      Profile::FromWebUI(web_ui), webui::kMemoryHost);
+  // Why ::webui: inside eg, webui:: names eg::webui (eg_webui_hosts.h).
+  ::webui::SetupWebUIDataSource(source, kEgMemoryResources,
+                                IDR_EG_MEMORY_EG_MEMORY_HTML);
+  // tokens.css and global.css, linked from eg_memory.html.
+  webui::AddSharedResources(source);
 }
 
 EgMemoryUI::~EgMemoryUI() = default;

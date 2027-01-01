@@ -38,6 +38,12 @@ profiles/profile-color-titlebar.patch
 # profiles. startup-set's hunks sit next to link-rules' lines, so keep this order.
 profiles/link-rules.patch
 profiles/startup-set.patch
+# Build 5 lane 2 (B5-D5, P2-14). eg-webui-host: the one registry of chrome://eg-* pages
+# (chrome/browser/eg/webui/eg_webui_configs.cc) called from RegisterChromeWebUIConfigs() and
+# PopulateChromeWebUIFrameBinders(), the shared tokens.css/global.css pak, the pak list
+# (eg_webui_paks.gni) and resource_ids for all five pages. eg-profiles-page: chrome://eg-profiles.
+webui/eg-webui-host.patch
+webui/eg-profiles-page.patch
 # Build 5 lane 11 (P3-11..P3-14). memory-budget: EgMemoryPolicy in the Performance Manager graph
 # (passed in by TabManager::Start) sleeps idle and over-budget tabs in every profile through
 # Chromium's discard, with its never-sleep rules; battery mode (P3-13) is its shorter idle time on
@@ -48,8 +54,7 @@ memory/memory-budget.patch
 memory/hover-wake.patch
 memory/cache-cap.patch
 # Build 5 lane 14 (P3-17): chrome://eg-memory and chrome://eg-shields (TypeScript + Lit pages with
-# MemoryPageHandler and ShieldsPageHandler from webui/eg-mojom.patch). paks registers both grds in
-# resource_ids.spec and chrome_paks.gni; the WebUI configs and factory binders join lane 2's registry.
-webui/eg-memory-shields-paks.patch
+# MemoryPageHandler and ShieldsPageHandler from webui/eg-mojom.patch), registered on the EG-PAGES
+# lines of webui/eg-webui-host.patch; eg-memory reads lane 11's EgMemoryPolicy.
 webui/eg-memory-page.patch
 webui/eg-shields-page.patch

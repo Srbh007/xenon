@@ -2,17 +2,16 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-# chrome://eg-shields (P3-17): the C++ controller and handler, and the page
-# (TypeScript + Lit) built by build_webui into eg_shields_resources.pak.
-# Why one BUILD.gn: chrome/chrome_paks.gni names ":resources", which loads
-# this file, so the C++ target is in the build graph before the WebUI
-# registry links it.
-
-import("//ui/webui/resources/tools/build_webui.gni")
+# chrome://eg-shields (P3-17): the C++ controller and handler; the page
+# (TypeScript + Lit) is in resources/. The registry
+# //chrome/browser/eg/webui:host creates it (EG-PAGES lines).
 
 source_set("shields") {
-  # Why: only chrome/browser code may depend on these EG internals.
-  visibility = [ "//chrome/browser/*" ]
+  # Why: only the registry creates pages; unit_tests reach the handler.
+  visibility = [
+    ":unit_tests",
+    "//chrome/browser/eg/webui:host",
+  ]
   sources = [
     "eg_shields_page_handler.cc",
     "eg_shields_page_handler.h",
@@ -31,34 +30,23 @@ source_set("shields") {
     "//ui/webui",
   ]
   deps = [
-    ":resources",
     "//chrome/browser:browser_process",
     "//chrome/browser/eg/prefs",
+    "//chrome/browser/eg/webui:hosts",
+    "//chrome/browser/eg/webui/shared",
+    "//chrome/browser/eg/webui/shields/resources:resources",
     "//chrome/browser/profiles:profile",
     "//url",
   ]
 }
 
-build_webui("build") {
-  grd_prefix = "eg_shields"
-  static_files = [
-    "eg_shields.html",
-    "eg_tokens.css",
-    "eg_global.css",
+# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
+# comes later; the target is ready for that one-line dep.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_shields_page_handler_unittest.cc" ]
+  deps = [
+    ":shields",
+    "//testing/gtest",
   ]
-  ts_files = [
-    "app.html.ts",
-    "app.ts",
-    "browser_proxy.ts",
-  ]
-  ts_composite = true
-  ts_deps = [
-    "//third_party/lit/v3_0:build_ts",
-    "//ui/webui/resources/js:build_ts",
-    "//ui/webui/resources/mojo:build_ts",
-  ]
-  webui_context_type = "trusted"
-  mojo_files_deps = [ "//chrome/browser/eg/webui:mojo_bindings_ts__generator" ]
-  mojo_files =
-      [ "$root_gen_dir/chrome/browser/eg/webui/eg_pages.mojom-webui.ts" ]
 }

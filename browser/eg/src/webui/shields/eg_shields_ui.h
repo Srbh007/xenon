@@ -3,11 +3,8 @@
 // found in the LICENSE file.
 
 // chrome://eg-shields (P3-17): Shields on or off per site, blocked counts,
-// filter lists and their last update. The config is added to the EG WebUI
-// registry (lane 2, eg_webui_configs.cc) and the factory binder to
-// Chromium's WebUI binders:
-//   RegisterWebUIControllerInterfaceBinder<
-//       eg::mojom::ShieldsPageHandlerFactory, eg::EgShieldsUI>(map);
+// filter lists and their last update. The config and the factory binder are on the EG-PAGES lines
+// of chrome/browser/eg/webui/eg_webui_configs.cc (docs/webui-pages.md).
 
 #ifndef CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_UI_H_
 #define CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_UI_H_
@@ -16,7 +13,6 @@
 
 #include "chrome/browser/eg/webui/eg_pages.mojom.h"
 #include "content/public/browser/webui_config.h"
-#include "content/public/common/url_constants.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/receiver.h"
@@ -31,12 +27,9 @@ namespace eg {
 class EgShieldsPageHandler;
 class EgShieldsUI;
 
-inline constexpr char kEgShieldsHost[] = "eg-shields";
-
 class EgShieldsUIConfig : public content::DefaultWebUIConfig<EgShieldsUI> {
  public:
-  EgShieldsUIConfig()
-      : DefaultWebUIConfig(content::kChromeUIScheme, kEgShieldsHost) {}
+  EgShieldsUIConfig();
 };
 
 class EgShieldsUI : public ui::MojoWebUIController,

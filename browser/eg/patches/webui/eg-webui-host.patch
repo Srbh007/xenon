@@ -1,0 +1,566 @@
+--- a/chrome/browser/ui/webui/chrome_web_ui_configs.cc
++++ b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+@@ -9,6 +9,7 @@
+ #include "build/build_config.h"
+ #include "chrome/browser/browser_actuator/internals/browser_actuator_internals_ui.h"
+ #include "chrome/browser/contextual_tasks/contextual_tasks_ui.h"
++#include "chrome/browser/eg/webui/eg_webui_configs.h"
+ #include "chrome/browser/glic/experimental_opt_in/glic_experimental_opt_in_ui.h"
+ #include "chrome/browser/glic/host/glic_ui.h"
+ #include "chrome/browser/optimization_guide/optimization_guide_internals_ui.h"
+@@ -455,4 +456,7 @@
+     BUILDFLAG(IS_CHROMEOS)
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+         // BUILDFLAG(IS_CHROMEOS)
++
++  // Xenon (B5-D5): every chrome://eg-* page, from one EG registry.
++  eg::webui::RegisterWebUIConfigs();
+ }
+--- a/chrome/browser/ui/webui/BUILD.gn
++++ b/chrome/browser/ui/webui/BUILD.gn
+@@ -51,6 +51,7 @@
+     "//chrome/browser/actor/ui:actor_overlay",
+     "//chrome/browser/browser_actuator/internals",
+     "//chrome/browser/contextual_tasks:ui",
++    "//chrome/browser/eg/webui:host",
+     "//chrome/browser/eg/webui:mojo_bindings",
+     "//chrome/browser/glic",
+     "//chrome/browser/ui/webui/about",
+--- a/chrome/browser/chrome_browser_interface_binders_webui.cc
++++ b/chrome/browser/chrome_browser_interface_binders_webui.cc
+@@ -13,6 +13,7 @@
+ #include "chrome/browser/contextual_tasks/contextual_tasks_toolbar.mojom.h"
+ #include "chrome/browser/contextual_tasks/contextual_tasks_ui.h"
+ #include "chrome/browser/contextual_tasks/contextual_tasks_ui_post_rearchitecture.h"
++#include "chrome/browser/eg/webui/eg_webui_configs.h"
+ #include "chrome/browser/media/media_engagement_score_details.mojom.h"
+ #include "chrome/browser/optimization_guide/optimization_guide_internals_ui.h"
+ #include "chrome/browser/ui/webui/actor_internals/actor_internals_ui.h"
+@@ -471,6 +472,9 @@
+                                          skills::SkillsUI>(map);
+ #endif
+ 
++  // Xenon (B5-D5): the Mojo factory of every chrome://eg-* page.
++  eg::webui::PopulateWebUIFrameBinders(map);
++
+   // When possible, please one one of the Parts functions above and avoid making
+   // this function longer.
+ }
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1151,6 +1151,7 @@
+     "//chrome/browser/data_sharing",
+     "//chrome/browser/devtools",
+     "//chrome/browser/digital_credentials",
++    "//chrome/browser/eg/webui:host",
+     "//chrome/browser/enterprise/connectors/device_trust:features",
+     "//chrome/browser/enterprise/network_header_injection",
+     "//chrome/browser/enterprise/platform_auth:features",
+--- a/chrome/chrome_paks.gni
++++ b/chrome/chrome_paks.gni
+@@ -6,6 +6,7 @@
+ import("//build/config/chrome_build.gni")
+ import("//build/config/locales.gni")
+ import("//chrome/browser/buildflags.gni")
++import("//chrome/browser/eg/webui/eg_webui_paks.gni")
+ import("//chrome/common/features.gni")
+ import("//components/compose/features.gni")
+ import("//components/enterprise/buildflags/buildflags.gni")
+@@ -605,6 +606,10 @@
+       sources += [ "$root_gen_dir/chrome/reset_password_resources.pak" ]
+       deps += [ "//chrome/browser/resources/reset_password:resources" ]
+     }
++
++    # Xenon (B5-D5): the pak of every chrome://eg-* page (eg_webui_paks.gni).
++    sources += eg_webui_paks
++    deps += eg_webui_pak_deps
+   }
+ }
+ 
+--- a/tools/gritsettings/resource_ids.spec
++++ b/tools/gritsettings/resource_ids.spec
+@@ -1425,6 +1425,31 @@
+    "META": {"sizes": {"includes": [48],}},
+     "includes": [7510],
+   },
++  # Xenon (B5-D5): the shared styles and one entry per chrome://eg-* page
++  # (chrome/browser/eg/webui/<page>/resources), reserved for all five.
++  "chrome/browser/eg/webui/shared/eg_shared_resources.grd": {
++    "includes": [7560],
++  },
++  "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/eg/webui/profiles/resources/resources.grd": {
++    "META": {"sizes": {"includes": [20]}},
++    "includes": [7565],
++  },
++  "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/eg/webui/welcome/resources/resources.grd": {
++    "META": {"sizes": {"includes": [20]}},
++    "includes": [7585],
++  },
++  "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/eg/webui/memory/resources/resources.grd": {
++    "META": {"sizes": {"includes": [20]}},
++    "includes": [7605],
++  },
++  "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/eg/webui/shields/resources/resources.grd": {
++    "META": {"sizes": {"includes": [20]}},
++    "includes": [7625],
++  },
++  "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/eg/webui/account/resources/resources.grd": {
++    "META": {"sizes": {"includes": [20]}},
++    "includes": [7645],
++  },
+   # END components/ section.
+ 
+   # START ios/ section.
+--- /dev/null
++++ b/chrome/browser/eg/webui/eg_webui_configs.cc
+@@ -0,0 +1,40 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/eg_webui_configs.h"
++
++#include <memory>
++
++#include "chrome/browser/eg/webui/eg_pages.mojom.h"
++#include "content/public/browser/web_ui_controller_interface_binder.h"
++#include "content/public/browser/webui_config_map.h"
++// EG-PAGES include: one line per page, sorted.
++#include "chrome/browser/eg/webui/memory/eg_memory_ui.h"
++#include "chrome/browser/eg/webui/profiles/eg_profiles_ui.h"
++#include "chrome/browser/eg/webui/shields/eg_shields_ui.h"
++
++namespace eg::webui {
++
++void RegisterWebUIConfigs() {
++  auto& map = content::WebUIConfigMap::GetInstance();
++  // EG-PAGES config: one line per page.
++  map.AddWebUIConfig(std::make_unique<EgProfilesUIConfig>());
++  map.AddWebUIConfig(std::make_unique<eg::EgMemoryUIConfig>());
++  map.AddWebUIConfig(std::make_unique<eg::EgShieldsUIConfig>());
++}
++
++void PopulateWebUIFrameBinders(
++    mojo::BinderMapWithContext<content::RenderFrameHost*>* map) {
++  // Why per controller type: a factory is reachable only from its own page,
++  // never from a web page or another WebUI.
++  // EG-PAGES binder: one line per page.
++  content::RegisterWebUIControllerInterfaceBinder<
++      eg::mojom::ProfilesPageHandlerFactory, EgProfilesUI>(map);
++  content::RegisterWebUIControllerInterfaceBinder<
++      eg::mojom::MemoryPageHandlerFactory, eg::EgMemoryUI>(map);
++  content::RegisterWebUIControllerInterfaceBinder<
++      eg::mojom::ShieldsPageHandlerFactory, eg::EgShieldsUI>(map);
++}
++
++}  // namespace eg::webui
+--- /dev/null
++++ b/chrome/browser/eg/webui/eg_webui_configs.h
+@@ -0,0 +1,32 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The one registry of Xenon WebUI pages (build 5 decision B5-D5). Chromium
++// calls these two functions from one hunk each (webui/eg-webui-host.patch),
++// so a new chrome://eg-* page never edits a Chromium file: it adds one line
++// to each function in eg_webui_configs.cc instead.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_EG_WEBUI_CONFIGS_H_
++#define CHROME_BROWSER_EG_WEBUI_EG_WEBUI_CONFIGS_H_
++
++#include "mojo/public/cpp/bindings/binder_map.h"
++
++namespace content {
++class RenderFrameHost;
++}  // namespace content
++
++namespace eg::webui {
++
++// Adds the WebUIConfig of every EG page to content::WebUIConfigMap.
++// Called at the end of RegisterChromeWebUIConfigs().
++void RegisterWebUIConfigs();
++
++// Registers the Mojo factory of every EG page, bound only in a frame of that
++// page's WebUIController. Called from PopulateChromeWebUIFrameBinders().
++void PopulateWebUIFrameBinders(
++    mojo::BinderMapWithContext<content::RenderFrameHost*>* map);
++
++}  // namespace eg::webui
++
++#endif  // CHROME_BROWSER_EG_WEBUI_EG_WEBUI_CONFIGS_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/eg_webui_hosts.h
+@@ -0,0 +1,22 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Host names of every Xenon chrome:// page (docs/architecture.md section
++// 5.1). One list, so a route is named once and every page, test and link
++// uses the same string (rule R2).
++
++#ifndef CHROME_BROWSER_EG_WEBUI_EG_WEBUI_HOSTS_H_
++#define CHROME_BROWSER_EG_WEBUI_EG_WEBUI_HOSTS_H_
++
++namespace eg::webui {
++
++inline constexpr char kProfilesHost[] = "eg-profiles";
++inline constexpr char kMemoryHost[] = "eg-memory";
++inline constexpr char kShieldsHost[] = "eg-shields";
++inline constexpr char kWelcomeHost[] = "eg-welcome";
++inline constexpr char kAccountHost[] = "eg-account";
++
++}  // namespace eg::webui
++
++#endif  // CHROME_BROWSER_EG_WEBUI_EG_WEBUI_HOSTS_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/eg_webui_paks.gni
+@@ -0,0 +1,25 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# Purpose: the resource paks of every Xenon chrome://eg-* page. chrome_paks.gni
++# adds these two lists to resources.pak (webui/eg-webui-host.patch), so a new
++# page adds one line to each list here, not to a Chromium file.
++# Why both lists: repack needs the pak path and the grit target that makes it.
++eg_webui_paks = [
++  "$root_gen_dir/chrome/eg_shared_resources.pak",
++
++  # EG-PAGES pak: one line per page.
++  "$root_gen_dir/chrome/eg_memory_resources.pak",
++  "$root_gen_dir/chrome/eg_profiles_resources.pak",
++  "$root_gen_dir/chrome/eg_shields_resources.pak",
++]
++
++eg_webui_pak_deps = [
++  "//chrome/browser/eg/webui/shared:resources",
++
++  # EG-PAGES pak dep: one line per page.
++  "//chrome/browser/eg/webui/memory/resources:resources",
++  "//chrome/browser/eg/webui/profiles/resources:resources",
++  "//chrome/browser/eg/webui/shields/resources:resources",
++]
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/BUILD.gn
+@@ -0,0 +1,28 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++import("//tools/grit/grit_rule.gni")
++
++# Xenon shared page styles (rule B7): tokens.css and global.css, copies of
++# design/ (tests/scripts/webui-shared-css.Tests.ps1 keeps them equal). Every
++# chrome://eg-* page serves them at eg-shared/ through AddSharedResources().
++grit("resources") {
++  source = "eg_shared_resources.grd"
++  outputs = [
++    "grit/eg_shared_resources.h",
++    "eg_shared_resources.pak",
++  ]
++  output_dir = "$root_gen_dir/chrome"
++}
++
++source_set("shared") {
++  # Why: only EG pages serve these files.
++  visibility = [ "//chrome/browser/eg/webui/*" ]
++  sources = [
++    "eg_webui_shared.cc",
++    "eg_webui_shared.h",
++  ]
++  public_deps = [ "//content/public/browser" ]
++  deps = [ ":resources" ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/eg_shared_resources.grd
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!-- Xenon shared page styles for every chrome://eg-* page (rule B7). -->
++<grit latest_public_release="0" current_release="1" output_all_resource_defines="false">
++  <outputs>
++    <output filename="grit/eg_shared_resources.h" type="rc_header">
++      <emit emit_type='prepend'></emit>
++    </output>
++    <output filename="eg_shared_resources.pak" type="data_package" />
++  </outputs>
++  <release seq="1">
++    <includes>
++      <include name="IDR_EG_SHARED_TOKENS_CSS" file="tokens.css" type="BINDATA" />
++      <include name="IDR_EG_SHARED_GLOBAL_CSS" file="global.css" type="BINDATA" />
++    </includes>
++  </release>
++</grit>
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/eg_webui_shared.cc
+@@ -0,0 +1,17 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/shared/eg_webui_shared.h"
++
++#include "chrome/grit/eg_shared_resources.h"
++#include "content/public/browser/web_ui_data_source.h"
++
++namespace eg::webui {
++
++void AddSharedResources(content::WebUIDataSource* source) {
++  source->AddResourcePath("eg-shared/tokens.css", IDR_EG_SHARED_TOKENS_CSS);
++  source->AddResourcePath("eg-shared/global.css", IDR_EG_SHARED_GLOBAL_CSS);
++}
++
++}  // namespace eg::webui
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/eg_webui_shared.h
+@@ -0,0 +1,24 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// What every chrome://eg-* page shares (rule B7): design/tokens.css and
++// design/global.css, served from each page's own origin so the default
++// WebUI CSP needs no change.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_SHARED_EG_WEBUI_SHARED_H_
++#define CHROME_BROWSER_EG_WEBUI_SHARED_EG_WEBUI_SHARED_H_
++
++namespace content {
++class WebUIDataSource;
++}  // namespace content
++
++namespace eg::webui {
++
++// Adds eg-shared/tokens.css and eg-shared/global.css to `source`. A page
++// links both from its .html before its own script.
++void AddSharedResources(content::WebUIDataSource* source);
++
++}  // namespace eg::webui
++
++#endif  // CHROME_BROWSER_EG_WEBUI_SHARED_EG_WEBUI_SHARED_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/global.css
+@@ -0,0 +1,93 @@
++/* Xenon shared classes for every EG page (chrome://eg-*).
++   Purpose: one look for all pages. Uses only variables from tokens.css (design rule 1: tokens only).
++   Why: pages stay consistent, and a token change restyles everything. */
++
++/* Base */
++html, body { overflow-x: clip; } /* Why: design rule 3, no sideways scroll */
++body {
++  margin: 0;
++  background: var(--eg-bg);
++  color: var(--eg-text);
++  font-family: var(--eg-font-ui);
++  font-size: var(--eg-size-md);
++  line-height: var(--eg-line-height);
++}
++*, *::before, *::after { box-sizing: border-box; }
++h1, h2, h3 { font-weight: var(--eg-weight-strong); color: var(--eg-text); margin: 0 0 var(--eg-space-3); overflow-wrap: anywhere; }
++h1 { font-size: var(--eg-size-xl); }
++h2 { font-size: var(--eg-size-lg); }
++h3 { font-size: var(--eg-size-md); }
++
++/* Layout: one container width (design rule 8 and 10) */
++.eg-page { max-width: var(--eg-page-max); margin: 0 auto; padding: var(--eg-space-6) var(--eg-space-5); }
++.eg-stack > * + * { margin-top: var(--eg-space-4); }
++.eg-row { display: flex; align-items: center; gap: var(--eg-space-3); min-height: var(--eg-row-height); }
++.eg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--eg-size-grid-min)), 1fr)); gap: var(--eg-space-4); }
++
++/* Panel: the one surface style (no cards inside cards, design rule 13) */
++.eg-panel {
++  background: var(--eg-surface);
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-lg);
++  padding: var(--eg-space-5);
++}
++.eg-muted { color: var(--eg-text-muted); font-size: var(--eg-size-sm); }
++
++/* Buttons: one primary style (design rule 10); every state (design rule 11) */
++.eg-btn {
++  display: inline-flex; align-items: center; justify-content: center; gap: var(--eg-space-2);
++  min-height: var(--eg-control-height); min-width: var(--eg-touch-min);
++  padding: 0 var(--eg-space-4);
++  border: 1px solid var(--eg-border); border-radius: var(--eg-radius-md);
++  background: var(--eg-surface-2); color: var(--eg-text);
++  font: inherit; font-size: var(--eg-size-sm); font-weight: var(--eg-weight-strong);
++  cursor: pointer;
++  transition: transform var(--eg-motion-fast) var(--eg-ease), opacity var(--eg-motion-fast) var(--eg-ease); /* Why: design rule 2, only transform and opacity animate */
++}
++.eg-btn:hover { background: var(--eg-border); }
++.eg-btn:active { transform: scale(.98); }
++.eg-btn--primary { background: var(--eg-accent); border-color: var(--eg-accent); color: var(--eg-on-accent); }
++.eg-btn--primary:hover { background: var(--eg-accent-hover); }
++.eg-btn--danger { color: var(--eg-danger); }
++.eg-btn:disabled, .eg-btn[aria-disabled="true"] { opacity: .5; cursor: not-allowed; transform: none; }
++.eg-btn[aria-busy="true"] { cursor: progress; opacity: .8; }
++
++/* Focus: always visible (design rule 4) */
++:focus-visible { outline: var(--eg-focus-ring) solid var(--eg-focus); outline-offset: var(--eg-focus-ring); }
++
++/* Inputs: labelled; error state */
++.eg-field { display: grid; gap: var(--eg-space-1); }
++.eg-label { font-size: var(--eg-size-sm); font-weight: var(--eg-weight-strong); }
++.eg-input {
++  min-height: var(--eg-control-height);
++  padding: 0 var(--eg-space-3);
++  border: 1px solid var(--eg-border); border-radius: var(--eg-radius-md);
++  background: var(--eg-bg); color: var(--eg-text); font: inherit;
++}
++.eg-input[aria-invalid="true"] { border-color: var(--eg-danger); }
++.eg-error { color: var(--eg-danger); font-size: var(--eg-size-sm); }
++
++/* Lists: rows with loading, empty and error states (design.md list rule) */
++.eg-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--eg-border); border-radius: var(--eg-radius-lg); }
++.eg-list > li { display: flex; align-items: center; gap: var(--eg-space-3); min-height: var(--eg-row-height); padding: 0 var(--eg-space-4); }
++.eg-list > li + li { border-top: 1px solid var(--eg-border); }
++.eg-empty, .eg-loading, .eg-failed { padding: var(--eg-space-6); text-align: center; color: var(--eg-text-muted); }
++.eg-failed { color: var(--eg-danger); }
++
++/* Profile dot: the profile's colour (DM3) */
++.eg-profile-dot { inline-size: var(--eg-size-dot); block-size: var(--eg-size-dot); border-radius: var(--eg-radius-full); background: var(--eg-profile-color, var(--eg-accent)); flex: none; }
++
++/* Sleeping state (DM12): only the icon fades; text keeps full contrast (4.5:1) */
++.eg-sleeping { color: var(--eg-sleeping); }
++.eg-sleeping .eg-icon, .eg-sleeping img { opacity: .6; }
++
++/* Meter: RAM use against budget (DM5) */
++.eg-meter { block-size: var(--eg-size-meter); background: var(--eg-surface-2); border-radius: var(--eg-radius-sm); overflow: hidden; }
++.eg-meter > span { display: block; block-size: 100%; background: var(--eg-accent); transform-origin: left; transition: transform var(--eg-motion-normal) var(--eg-ease); }
++.eg-meter[data-level="high"] > span { background: var(--eg-warning); }
++.eg-meter[data-level="over"] > span { background: var(--eg-danger); }
++
++/* Reduced motion (design rule 5) */
++@media (prefers-reduced-motion: reduce) {
++  *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/tokens.css
+@@ -0,0 +1,126 @@
++/* Xenon design tokens.
++   Purpose: the only place colours, fonts, sizes, radius, shadows and motion live for every EG page.
++   GENERATED from design/tokens.json by scripts/gen-tokens.ps1. Do not edit; edit tokens.json.
++   Why: one change (or a Settings > Appearance choice at runtime) restyles every page and the toolbar. */
++
++:root {
++  /* Colours: light (default) */
++  --eg-bg: #FFFFFF;
++  --eg-surface: #F6F7F9;
++  --eg-surface-2: #ECEEF2;
++  --eg-border: #D9DDE3;
++  --eg-text: #14171C;
++  --eg-text-muted: #5B6470;
++  --eg-accent: #0E7C66;
++  /* Why: hover is derived, so a user-chosen accent always gets a matching hover */
++  --eg-accent-hover: color-mix(in srgb, var(--eg-accent) 85%, black);
++  --eg-on-accent: #FFFFFF;
++  --eg-focus: #1A73E8;
++  --eg-success: #1E7B34;
++  --eg-warning: #9A5B00;
++  --eg-danger: #B3261E;
++  --eg-sleeping: #6B7280;
++  --eg-shadow-sm: 0 1px 2px rgba(20, 23, 28, .08);
++  --eg-shadow-md: 0 4px 16px rgba(20, 23, 28, .12);
++
++  /* Type */
++  --eg-font-ui: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
++  --eg-font-mono: "Cascadia Mono", Consolas, monospace;
++  --eg-font-scale: 1; /* Why: eg.theme.font_scale sets this (100% = 1) */
++  --eg-size-xs: calc(12px * var(--eg-font-scale));
++  --eg-size-sm: calc(14px * var(--eg-font-scale));
++  --eg-size-md: calc(16px * var(--eg-font-scale));
++  --eg-size-lg: calc(20px * var(--eg-font-scale));
++  --eg-size-xl: calc(28px * var(--eg-font-scale));
++  --eg-weight-regular: 400;
++  --eg-weight-strong: 600;
++  --eg-line-height: 1.5;
++
++  /* Space */
++  --eg-space-1: 4px;
++  --eg-space-2: 8px;
++  --eg-space-3: 12px;
++  --eg-space-4: 16px;
++  --eg-space-5: 24px;
++  --eg-space-6: 32px;
++  --eg-space-7: 48px;
++
++  /* Density: comfortable (default) */
++  --eg-control-height: 40px;
++  --eg-row-height: 48px;
++
++  /* Radius: normal (default) */
++  --eg-radius-sm: 4px;
++  --eg-radius-md: 8px;
++  --eg-radius-lg: 12px;
++
++  --eg-radius-full: 999px;
++
++  /* Fixed sizes */
++  --eg-size-dot: 12px;
++  --eg-size-meter: 8px;
++  --eg-size-grid-min: 260px;
++  --eg-focus-ring: 2px;
++
++  /* Profile palette (the 10 profile colours offered in the picker) */
++  --eg-profile-1: #0E7C66; --eg-profile-2: #1A73E8; --eg-profile-3: #C2410C; --eg-profile-4: #9333EA; --eg-profile-5: #B91C1C;
++  --eg-profile-6: #0369A1; --eg-profile-7: #A16207; --eg-profile-8: #15803D; --eg-profile-9: #BE185D; --eg-profile-10: #4B5563;
++
++  /* Motion and layout */
++  --eg-motion-fast: 120ms;
++  --eg-motion-normal: 200ms;
++  --eg-ease: cubic-bezier(.2, 0, 0, 1);
++  --eg-page-max: 1120px;
++  --eg-touch-min: 44px;
++
++  color-scheme: light dark;
++}
++
++/* Dark mode: system choice, unless the user picked a mode (eg.theme.mode sets data-eg-mode) */
++@media (prefers-color-scheme: dark) {
++  :root:not([data-eg-mode="light"]) {
++    --eg-bg: #121417;
++    --eg-surface: #1B1E23;
++    --eg-surface-2: #252A31;
++    --eg-border: #343A43;
++    --eg-text: #ECEEF1;
++    --eg-text-muted: #A3ABB6;
++    --eg-accent: #3FBF9F;
++    --eg-accent-hover: color-mix(in srgb, var(--eg-accent) 80%, white);
++    --eg-on-accent: #0B1512;
++    --eg-focus: #8AB4F8;
++    --eg-success: #6CCB83;
++    --eg-warning: #F0B25A;
++    --eg-danger: #F2857D;
++    --eg-sleeping: #8B929C;
++    --eg-shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
++    --eg-shadow-md: 0 4px 16px rgba(0, 0, 0, .5);
++  }
++}
++:root[data-eg-mode="dark"] {
++  --eg-bg: #121417;
++  --eg-surface: #1B1E23;
++  --eg-surface-2: #252A31;
++  --eg-border: #343A43;
++  --eg-text: #ECEEF1;
++  --eg-text-muted: #A3ABB6;
++  --eg-accent: #3FBF9F;
++  --eg-accent-hover: color-mix(in srgb, var(--eg-accent) 80%, white);
++  --eg-on-accent: #0B1512;
++  --eg-focus: #8AB4F8;
++  --eg-success: #6CCB83;
++  --eg-warning: #F0B25A;
++  --eg-danger: #F2857D;
++  --eg-sleeping: #8B929C;
++  --eg-shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
++  --eg-shadow-md: 0 4px 16px rgba(0, 0, 0, .5);
++}
++
++/* Density and radius choices (eg.theme.density, eg.theme.radius set these attributes) */
++:root[data-eg-density="compact"] { --eg-control-height: 32px; --eg-row-height: 36px; }
++:root[data-eg-radius="sharp"] { --eg-radius-sm: 2px; --eg-radius-md: 4px; --eg-radius-lg: 6px; }
++:root[data-eg-radius="round"] { --eg-radius-sm: 8px; --eg-radius-md: 14px; --eg-radius-lg: 20px; }
++
++/* Accent: the browser writes the user's or profile's accent inline on :root (style="--eg-accent: ...")
++   at page load, so no rebuild is needed when the user changes it. Hover follows through color-mix().
++   In dark mode the browser writes the lighter shade of the chosen accent (contrast checked, design.md §1). */
