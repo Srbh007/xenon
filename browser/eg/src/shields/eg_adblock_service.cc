@@ -21,6 +21,7 @@
 #include "base/time/time.h"
 #include "chrome/browser/eg/prefs/eg_prefs.h"
 #include "chrome/browser/eg/shields/eg_adblock_engine.h"
+#include "chrome/browser/eg/shields/eg_once_reply.h"
 #include "chrome/common/chrome_paths.h"
 #include "components/prefs/pref_service.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
@@ -212,6 +213,13 @@ void EgAdblockService::GetUrlCosmeticResources(
     std::move(callback).Run(std::string());
     return;
   }
+  // Why a 50 ms cap: the renderer waits on this answer synchronously; if
+  // the engine sequence is busy (a long network query queue), the page gets
+  // no cosmetics rather than a stall. The late engine reply is dropped.
+  constexpr base::TimeDelta kCosmeticReplyTimeout = base::Milliseconds(50);
+  auto reply =
+      base::MakeRefCounted<EgOnceReply<std::string>>(std::move(callback));
+  reply->StartTimeout(kCosmeticReplyTimeout, std::string());
   // Why Unretained: as in Match(), engine_ outlives every task posted here.
   engine_task_runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
@@ -220,7 +228,7 @@ void EgAdblockService::GetUrlCosmeticResources(
             return engine->UrlCosmeticResources(document_url);
           },
           base::Unretained(engine_.get()), url),
-      std::move(callback));
+      base::BindOnce(&EgOnceReply<std::string>::Run, std::move(reply)));
 }
 
 void EgAdblockService::GetHiddenClassIdSelectors(
@@ -329,11 +337,21 @@ void EgAdblockService::OnFilterListsChanged() {
 
 void EgAdblockService::OnResourcesChanged() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  engine_task_runner_->PostTask(
+  // P3-08: a scriptlet bundle reload counts as engine work, so cosmetic
+  // queries answer at once until it is done.
+  ++engine_loads_in_flight_;
+  engine_task_runner_->PostTaskAndReply(
       FROM_HERE,
       base::BindOnce(&UseResourcesOnEngineSequence,
                      base::Unretained(engine_.get()),
-                     data_dir_.Append(kResourcesFile)));
+                     data_dir_.Append(kResourcesFile)),
+      base::BindOnce(&EgAdblockService::OnEngineWorkDone,
+                     weak_ptr_factory_.GetWeakPtr()));
+}
+
+void EgAdblockService::OnEngineWorkDone() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  --engine_loads_in_flight_;
 }
 
 }  // namespace eg::shields

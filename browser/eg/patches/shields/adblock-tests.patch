@@ -1,17 +1,20 @@
 --- /dev/null
 +++ b/chrome/browser/eg/shields/test/BUILD.gn
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,27 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
 +
-+# EgAdblockEngine unit tests (P3-10) with small fixture lists in data/, read
++# EgAdblockEngine and EgOnceReply unit tests (P3-10, P3-08) with small fixture lists in data/, read
 +# from the source tree at test time (no downloads). Why not yet in
 +# //chrome/test:unit_tests: as links:unit_tests, the browser test run that
 +# adds it comes later; the target is ready for that one-line dep.
 +source_set("unit_tests") {
 +  testonly = true
-+  sources = [ "eg_adblock_engine_unittest.cc" ]
++  sources = [
++    "eg_adblock_engine_unittest.cc",
++    "eg_once_reply_unittest.cc",
++  ]
 +  data = [
 +    "data/easylist-sample.txt",
 +    "data/resources-sample.json",
@@ -19,6 +22,7 @@
 +  ]
 +  deps = [
 +    "//base",
++    "//base/test:test_support",
 +    "//chrome/browser/eg/shields:engine",
 +    "//testing/gtest",
 +    "//url",
@@ -224,6 +228,84 @@
 +  const std::string* script = watch.FindString("injected_script");
 +  ASSERT_TRUE(script);
 +  EXPECT_NE(std::string::npos, script->find("egSetConstant"));
++}
++
++}  // namespace eg::shields
+--- /dev/null
++++ b/chrome/browser/eg/shields/test/eg_once_reply_unittest.cc
+@@ -0,0 +1,75 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Unit tests for EgOnceReply (P3-08): the cosmetic reply to the renderer
++// runs exactly once, with the engine's answer or with "" after the timeout.
++
++#include "chrome/browser/eg/shields/eg_once_reply.h"
++
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/test/task_environment.h"
++#include "base/time/time.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace eg::shields {
++
++namespace {
++
++constexpr base::TimeDelta kTimeout = base::Milliseconds(50);
++
++class EgOnceReplyTest : public testing::Test {
++ protected:
++  scoped_refptr<EgOnceReply<std::string>> MakeReply() {
++    auto reply = base::MakeRefCounted<EgOnceReply<std::string>>(
++        base::BindOnce(
++            [](std::vector<std::string>* answers, std::string value) {
++              answers->push_back(std::move(value));
++            },
++            &answers_));
++    reply->StartTimeout(kTimeout, std::string());
++    return reply;
++  }
++
++  base::test::TaskEnvironment task_environment_{
++      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
++  std::vector<std::string> answers_;
++};
++
++}  // namespace
++
++TEST_F(EgOnceReplyTest, EngineAnswerInTimeWins) {
++  scoped_refptr<EgOnceReply<std::string>> reply = MakeReply();
++  task_environment_.FastForwardBy(base::Milliseconds(10));
++  reply->Run("{\"hide_selectors\":[]}");
++  EXPECT_TRUE(reply->has_run());
++  // The timeout no longer fires.
++  task_environment_.FastForwardBy(kTimeout * 2);
++  EXPECT_EQ((std::vector<std::string>{"{\"hide_selectors\":[]}"}), answers_);
++}
++
++TEST_F(EgOnceReplyTest, TimeoutAnswersEmptyAndDropsLateReply) {
++  scoped_refptr<EgOnceReply<std::string>> reply = MakeReply();
++  task_environment_.FastForwardBy(kTimeout - base::Milliseconds(1));
++  EXPECT_FALSE(reply->has_run());
++  task_environment_.FastForwardBy(base::Milliseconds(2));
++  EXPECT_TRUE(reply->has_run());
++  // The engine's late answer is dropped.
++  reply->Run("late");
++  EXPECT_EQ((std::vector<std::string>{""}), answers_);
++}
++
++TEST_F(EgOnceReplyTest, SecondAnswerIsDropped) {
++  scoped_refptr<EgOnceReply<std::string>> reply = MakeReply();
++  reply->Run("first");
++  reply->Run("second");
++  task_environment_.FastForwardBy(kTimeout * 2);
++  EXPECT_EQ((std::vector<std::string>{"first"}), answers_);
 +}
 +
 +}  // namespace eg::shields

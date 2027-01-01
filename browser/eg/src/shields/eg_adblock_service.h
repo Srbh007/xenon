@@ -120,6 +120,8 @@ class EgAdblockService {
   void OnEngineLoaded(LoadState state);
   void OnFilterListsChanged();
   void OnResourcesChanged();
+  // P3-08: a resources reload finished on the engine sequence.
+  void OnEngineWorkDone();
 
   raw_ptr<PrefService> local_state_;
   const base::FilePath data_dir_;
