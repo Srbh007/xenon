@@ -28,8 +28,16 @@ void SetLockedInMeta(base::DictValue& profiles,
   profiles.EnsureDict(eg_profile_id)->Set(kLockWithHelloKey, locked);
 }
 
-bool MustAskToUnlock(bool locked, bool has_open_window, bool just_unlocked) {
-  return locked && !has_open_window && !just_unlocked;
+bool MustAskToUnlock(bool locked,
+                     bool has_open_window,
+                     bool recently_unlocked) {
+  return locked && !has_open_window && !recently_unlocked;
+}
+
+bool IsUnlockGrantFresh(base::TimeTicks granted_at, base::TimeTicks now) {
+  // Why the lower bound too: a grant from the future (a clock bug) is stale.
+  return !granted_at.is_null() && now >= granted_at &&
+         now - granted_at <= kUnlockGrantLifetime;
 }
 
 }  // namespace eg::profile_lock
