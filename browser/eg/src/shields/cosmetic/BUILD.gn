@@ -64,6 +64,9 @@ source_set("renderer") {
   ]
   deps = [
     ":resources",
+
+    # Why: chrome_isolated_world_ids.h (the DOM-change observer's world).
+    "//chrome/common",
     "//third_party/blink/public:blink",
     "//url",
   ]
