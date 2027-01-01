@@ -22,6 +22,7 @@
 #include "ui/webui/mojo_web_ui_controller.h"
 
 namespace content {
+class BrowserContext;
 class WebUI;
 }  // namespace content
 
@@ -36,6 +37,13 @@ class EgMemoryUIConfig : public content::DefaultWebUIConfig<EgMemoryUI> {
  public:
   EgMemoryUIConfig()
       : DefaultWebUIConfig(content::kChromeUIScheme, kEgMemoryHost) {}
+
+  // Why on for every profile, incognito included: the RAM meter (P3-16)
+  // opens this page from incognito windows too. The page shows the
+  // original profiles' numbers either way.
+  bool IsWebUIEnabled(content::BrowserContext* browser_context) override {
+    return true;
+  }
 };
 
 class EgMemoryUI : public ui::MojoWebUIController,

@@ -32,6 +32,7 @@ source_set("memory") {
   deps = [
     ":resources",
     "//chrome/browser:browser_process",
+    "//chrome/browser/eg/memory",
     "//chrome/browser/eg/prefs",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",

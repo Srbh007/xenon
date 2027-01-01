@@ -25,7 +25,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/eg_pages.mojom
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,292 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -247,8 +247,9 @@
 +
 +// Page side of chrome://eg-memory.
 +interface MemoryPage {
-+  // New numbers. The browser pushes them at most every 10 s while the page
-+  // is open, and once after FreeMemoryNow(); the page never polls.
++  // New numbers. The browser pushes them after each memory check (about
++  // every 30 s, or every 10 s without the RAM budget policy) and after
++  // FreeMemoryNow(); the page never polls.
 +  OnPageDataChanged(MemoryPageData data);
 +};
 +

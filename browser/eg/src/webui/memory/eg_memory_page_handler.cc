@@ -16,8 +16,9 @@ namespace eg {
 
 namespace {
 
-// Why 10 s: memory moves slowly, a memory dump costs a little CPU in every
-// process, and the page only needs a glance-level number.
+// Why 10 s (when the source cannot push): memory moves slowly, a memory
+// dump costs a little CPU in every process, and the page only needs a
+// glance-level number.
 constexpr base::TimeDelta kPushInterval = base::Seconds(10);
 // Why 2 s: discarded tabs give their memory back over a second or so.
 constexpr base::TimeDelta kAfterFreeDelay = base::Seconds(2);
@@ -33,9 +34,15 @@ EgMemoryPageHandler::EgMemoryPageHandler(
       page_(std::move(page)),
       profile_(profile),
       source_(std::move(source)) {
-  push_timer_.Start(FROM_HERE, kPushInterval,
-                    base::BindRepeating(&EgMemoryPageHandler::PushPageData,
-                                        base::Unretained(this)));
+  // Why base::Unretained: the source and the timers are members, so they
+  // stop calling back before this object is gone.
+  const auto push = base::BindRepeating(&EgMemoryPageHandler::PushPageData,
+                                        base::Unretained(this));
+  // Why the timer only as a fallback: lane 11's policy tells its observers
+  // after every check (about every 30 s) and after FreeMemoryNow().
+  if (!source_->SetOnChanged(push)) {
+    push_timer_.Start(FROM_HERE, kPushInterval, push);
+  }
 }
 
 EgMemoryPageHandler::~EgMemoryPageHandler() = default;

@@ -4,7 +4,8 @@
 
 // Browser side of chrome://eg-memory (P3-17): eg.mojom.MemoryPageHandler.
 // One GetPageData() on load (rule W2); afterwards the browser pushes new
-// numbers to the page at most every 10 s, so the page never polls.
+// numbers to the page (on each EgMemoryPolicy update, or every 10 s when the
+// policy does not run), so the page never polls.
 
 #ifndef CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_PAGE_HANDLER_H_
 #define CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_PAGE_HANDLER_H_

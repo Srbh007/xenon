@@ -3,8 +3,9 @@
 // found in the LICENSE file.
 
 // Where chrome://eg-memory gets its numbers (P3-17). The page handler talks
-// only to this small interface, so the tab sleeping service of P3-11 can
-// replace the default source without touching the page.
+// only to this small interface. The default source uses lane 11's
+// EgMemoryPolicy (P3-11) when it runs, and Chromium's own memory metrics
+// when it does not (early startup, tests).
 
 #ifndef CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_SOURCE_H_
 #define CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_SOURCE_H_
@@ -12,7 +13,7 @@
 #include <cstdint>
 #include <memory>
 
-#include "base/functional/callback_forward.h"
+#include "base/functional/callback.h"
 #include "chrome/browser/eg/webui/eg_pages.mojom.h"
 
 class Profile;
@@ -34,11 +35,16 @@ class EgMemorySource {
   // slept. Never the active, pinned (while eg.memory.never_sleep_pinned is
   // on), audible or already sleeping tab.
   virtual uint32_t SleepBackgroundTabs() = 0;
+
+  // Asks the source to run `on_changed` whenever it has new numbers.
+  // Returns false when it cannot; the handler then refreshes on a timer.
+  virtual bool SetOnChanged(base::RepeatingClosure on_changed) = 0;
 };
 
-// Chromium's own numbers: the memory_instrumentation private footprint per
-// process, renderers mapped to profiles, and discards through the tab
-// lifecycle units.
+// EgMemoryPolicy's snapshot and FreeMemoryNow() when the policy exists;
+// otherwise the memory_instrumentation private footprint per process,
+// renderers mapped to profiles, and discards through the tab lifecycle
+// units.
 std::unique_ptr<EgMemorySource> CreateDefaultMemorySource();
 
 }  // namespace eg
