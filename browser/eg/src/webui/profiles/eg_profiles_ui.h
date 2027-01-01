@@ -19,6 +19,7 @@
 #include "ui/webui/mojo_web_ui_controller.h"
 
 namespace content {
+class BrowserContext;
 class WebUI;
 }  // namespace content
 
@@ -30,6 +31,9 @@ class EgProfilesUI;
 class EgProfilesUIConfig : public content::DefaultWebUIConfig<EgProfilesUI> {
  public:
   EgProfilesUIConfig();
+
+  // content::WebUIConfig:
+  bool IsWebUIEnabled(content::BrowserContext* browser_context) override;
 };
 
 class EgProfilesUI : public ui::MojoWebUIController,

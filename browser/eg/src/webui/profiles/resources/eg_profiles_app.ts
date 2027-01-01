@@ -5,7 +5,7 @@
 // <eg-profiles-app>: the root of chrome://eg-profiles. Makes the one
 // GetPageData() call on load and then follows OnPageDataChanged (rule W2).
 
-import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 
 import {ProfilesBrowserProxy} from './browser_proxy.js';
 import type {ProfilesPageData} from './eg_pages.mojom-webui.js';

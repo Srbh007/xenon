@@ -22,13 +22,22 @@ namespace eg::webui {
 EgProfilesUIConfig::EgProfilesUIConfig()
     : DefaultWebUIConfig(content::kChromeUIScheme, kProfilesHost) {}
 
+bool EgProfilesUIConfig::IsWebUIEnabled(
+    content::BrowserContext* browser_context) {
+  // Why not guest or incognito: their changes would be lost or would leak
+  // into real profiles. A temporary profile is a real profile: allowed.
+  const Profile* profile = Profile::FromBrowserContext(browser_context);
+  return profile && !profile->IsOffTheRecord() && !profile->IsGuestSession();
+}
+
 EgProfilesUI::EgProfilesUI(content::WebUI* web_ui)
     : ui::MojoWebUIController(web_ui) {
   content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
       Profile::FromWebUI(web_ui), kProfilesHost);
   // Why SetupWebUIDataSource: the Chromium default CSP with Trusted Types,
   // which Lit needs, and every generated file of resources/.
-  webui::SetupWebUIDataSource(source, kEgProfilesResources,
+  // Why "::webui": inside eg::webui a bare "webui::" names this namespace.
+  ::webui::SetupWebUIDataSource(source, kEgProfilesResources,
                               IDR_EG_PROFILES_EG_PROFILES_HTML);
   AddSharedResources(source);
 }
