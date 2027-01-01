@@ -1,0 +1,11 @@
+--- a/third_party/lit/v3_0/BUILD.gn
++++ b/third_party/lit/v3_0/BUILD.gn
+@@ -24,6 +24,8 @@
+     # dependency to CrOS-only UIs (to reduce coupling between Desktop and CrOS
+     # and reduce the maintenance burden for the Desktop WebUI team).
+ 
++    # Xenon: every chrome://eg-* page (chrome/browser/eg/webui/<page>/resources).
++    "//chrome/browser/eg/webui/*",
+     "//chrome/browser/resources/about_sys:build_ts",
+     "//chrome/browser/resources/access_code_cast:build_ts",
+     "//chrome/browser/resources/actor_overlay:build_ts",

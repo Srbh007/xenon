@@ -31,4 +31,5 @@ These host files ship in `eg-webui-host.patch` / `eg-mojom.patch`; after editing
 ## Already reserved (no Chromium edit needed)
 - Hosts in `eg_webui_hosts.h`: `eg-profiles`, `eg-memory`, `eg-shields`, `eg-welcome`, `eg-account`.
 - `tools/gritsettings/resource_ids.spec` entries for `chrome/browser/eg/webui/{profiles,welcome,memory,shields,account}/resources/resources.grd` (20 ids each) and the shared grd. Use exactly that folder layout.
+- Lit visibility: `//third_party/lit/v3_0:build_ts` lists `//chrome/browser/eg/webui/*` (`webui/eg-webui-visibility.patch`, the one patch that widens a Chromium target's visibility for EG), so a new page's `ts_deps` needs no Chromium edit.
 - `browser/eg/src/webui/shared/{tokens,global}.css` are copies of `design/`; `tests/scripts/webui-shared-css.Tests.ps1` fails when they drift.

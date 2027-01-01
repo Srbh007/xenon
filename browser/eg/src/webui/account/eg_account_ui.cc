@@ -28,8 +28,8 @@ EgAccountUI::EgAccountUI(content::WebUI* web_ui)
       Profile::FromWebUI(web_ui), kAccountHost);
   // Why SetupWebUIDataSource: the Chromium default CSP with Trusted Types,
   // which Lit needs, and every generated file of resources/.
-  webui::SetupWebUIDataSource(source, kEgAccountResources,
-                              IDR_EG_ACCOUNT_EG_ACCOUNT_HTML);
+  ::webui::SetupWebUIDataSource(source, kEgAccountResources,
+                                IDR_EG_ACCOUNT_EG_ACCOUNT_HTML);
   AddSharedResources(source);
 }
 
