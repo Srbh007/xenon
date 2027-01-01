@@ -1,0 +1,47 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon full-page screenshot (P5-08). "plan" is pure logic (no browser deps)
+# so its unit test runs without a browser; "capture" talks to DevTools and
+# writes the PNG.
+source_set("plan") {
+  visibility = [ ":*" ]
+  sources = [
+    "eg_capture_plan.cc",
+    "eg_capture_plan.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
+source_set("capture") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_full_page_capture.cc",
+    "eg_full_page_capture.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    ":plan",
+    "//chrome/browser:primitives",
+    "//chrome/browser/devtools",
+    "//chrome/browser/download",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui:simple_message_box_headers",
+    "//content/public/browser",
+    "//url",
+  ]
+}
+
+# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
+# comes later; the target is ready for that one-line dep.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_capture_plan_unittest.cc" ]
+  deps = [
+    ":plan",
+    "//base",
+    "//testing/gtest",
+  ]
+}

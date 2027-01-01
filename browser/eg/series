@@ -127,3 +127,13 @@ webui/eg-shields-page.patch
 # profiles/profile-id.patch (listed above) also gained SetEgProfileIdForRestore() and
 # chrome/browser/eg/profile_id/, so a restored profile takes back its old id.
 webui/eg-account-page.patch
+# Build 5 lane 18 (P5-07, P5-08). P5-07 needs no patch: Helium already ships vertical tabs as a
+# setting (Settings > Appearance > Layout: "Vertical", pref helium.browser.layout, plus the layout
+# items in the toolbar and tab strip context menus and IDC_BROWSER_LAYOUT_VERTICAL); it drives
+# Chromium 159's own vertical tab strip in place of 159's vertical_tabs.enabled pref.
+# P5-08: "Full-page screenshot" in the page context menu (next to Save as and Print) captures the
+# whole page through DevTools' Page.captureScreenshot (captureBeyondViewport) and saves a PNG to
+# the download folder, then shows it in Explorer. It shrinks the image (to half size at most) and
+# then cuts the page so the PNG stays within 16384 px a side and 64 MP at any display scaling,
+# tells the user in a small dialog on failure or a cut, and is off when DevTools is off by policy.
+tabs/full-page-screenshot.patch

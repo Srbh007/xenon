@@ -1,0 +1,1000 @@
+--- a/chrome/browser/renderer_context_menu/BUILD.gn
++++ b/chrome/browser/renderer_context_menu/BUILD.gn
+@@ -127,6 +127,7 @@
+       "//chrome/browser/custom_handlers",
+       "//chrome/browser/devtools",
+       "//chrome/browser/dictation",
++      "//chrome/browser/eg/capture",
+       "//chrome/browser/eg/links",
+       "//chrome/browser/glic",
+       "//chrome/browser/glic/browser_ui",
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -61,6 +61,7 @@
+ #include "chrome/browser/dictation/features.h"
+ #include "chrome/browser/download/download_prefs.h"
+ #include "chrome/browser/download/download_stats.h"
++#include "chrome/browser/eg/capture/eg_full_page_capture.h"
+ #include "chrome/browser/eg/links/eg_link_profile.h"
+ #include "chrome/browser/enterprise/data_protection/data_protection_clipboard_utils.h"
+ #include "chrome/browser/enterprise/isolated_mode/isolated_mode_settings_service_factory.h"
+@@ -1714,6 +1715,11 @@
+ }
+ 
+ void RenderViewContextMenu::RecordUsedItem(int id) {
++  // EG (P5-08): the full-page screenshot item has no UMA value.
++  if (id == eg::capture::kCommandIdFullPageScreenshot) {
++    return;
++  }
++
+   // Log general ID.
+ 
+   int enum_id =
+@@ -2711,6 +2717,11 @@
+     menu_model_.AddItemWithStringId(IDC_SAVE_PAGE,
+                                     IDS_CONTENT_CONTEXT_SAVEPAGEAS);
+     menu_model_.AddItemWithStringId(IDC_PRINT, IDS_CONTENT_CONTEXT_PRINT);
++    // EG (P5-08): full-page screenshot, next to Save as and Print.
++    if (eg::capture::CanCaptureFullPage(embedder_web_contents_)) {
++      menu_model_.AddItem(eg::capture::kCommandIdFullPageScreenshot,
++                          eg::capture::GetFullPageScreenshotLabel());
++    }
+ 
+     // Translate to language
+     if (CanTranslate(/*menu_logging=*/true)) {
+@@ -2737,6 +2748,11 @@
+   menu_model_.AddItemWithStringId(IDC_SAVE_PAGE,
+                                   IDS_CONTENT_CONTEXT_SAVEPAGEAS);
+   menu_model_.AddItemWithStringId(IDC_PRINT, IDS_CONTENT_CONTEXT_PRINT);
++  // EG (P5-08): full-page screenshot, next to Save as and Print.
++  if (eg::capture::CanCaptureFullPage(embedder_web_contents_)) {
++    menu_model_.AddItem(eg::capture::kCommandIdFullPageScreenshot,
++                        eg::capture::GetFullPageScreenshotLabel());
++  }
+   AppendLiveCaptionItem();
+ 
+   if (features::IsReadAnythingMenuShuffleExperimentEnabled()) {
+@@ -3775,6 +3791,9 @@
+     case IDC_PRINT:
+       return IsPrintPreviewEnabled();
+ 
++    case eg::capture::kCommandIdFullPageScreenshot:
++      return eg::capture::CanCaptureFullPage(embedder_web_contents_);
++
+     case IDC_CONTENT_CONTEXT_SEARCHWEBFOR:
+     case IDC_CONTENT_CONTEXT_SEARCHWEBFORNEWTAB:
+       return navigation_allowed &&
+@@ -4304,6 +4323,10 @@
+       ExecPrint();
+       break;
+ 
++    case eg::capture::kCommandIdFullPageScreenshot:
++      eg::capture::CaptureFullPage(embedder_web_contents_);
++      break;
++
+     case IDC_ROUTE_MEDIA:
+       ExecRouteMedia();
+       break;
+--- /dev/null
++++ b/chrome/browser/eg/capture/BUILD.gn
+@@ -0,0 +1,47 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# Xenon full-page screenshot (P5-08). "plan" is pure logic (no browser deps)
++# so its unit test runs without a browser; "capture" talks to DevTools and
++# writes the PNG.
++source_set("plan") {
++  visibility = [ ":*" ]
++  sources = [
++    "eg_capture_plan.cc",
++    "eg_capture_plan.h",
++  ]
++  public_deps = [ "//base" ]
++}
++
++source_set("capture") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_full_page_capture.cc",
++    "eg_full_page_capture.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [
++    ":plan",
++    "//chrome/browser:primitives",
++    "//chrome/browser/devtools",
++    "//chrome/browser/download",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/ui:simple_message_box_headers",
++    "//content/public/browser",
++    "//url",
++  ]
++}
++
++# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
++# comes later; the target is ready for that one-line dep.
++source_set("unit_tests") {
++  testonly = true
++  sources = [ "eg_capture_plan_unittest.cc" ]
++  deps = [
++    ":plan",
++    "//base",
++    "//testing/gtest",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/capture/eg_capture_plan.cc
+@@ -0,0 +1,226 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/capture/eg_capture_plan.h"
++
++#include <algorithm>
++#include <cmath>
++#include <utility>
++
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/strings/stringprintf.h"
++
++namespace eg::capture {
++
++namespace {
++
++// Why a cap: a host name is at most 253 characters, and a long one would
++// push the date out of sight in a file list.
++constexpr size_t kMaxHostChars = 64;
++
++// Why: WriteJson only fails on binary values or deep nesting, neither of
++// which these small dicts have, so an empty string never reaches DevTools.
++std::string ToJson(const base::DictValue& dict) {
++  return base::WriteJson(dict).value_or(std::string());
++}
++
++// Why a cap before the int cast: a broken reply must not overflow int.
++constexpr double kMaxCssSide = 1e7;
++
++// Why: device factors outside this range are not real screens.
++constexpr double kMinDeviceFactor = 0.25;
++constexpr double kMaxDeviceFactor = 8.0;
++
++// Why 0.999: rounding each side up adds a few thousand pixels; aiming just
++// under the limit keeps a fitting page from being cut for that.
++constexpr double kAreaTarget = kMaxCapturePixels * 0.999;
++
++bool Usable(double value) {
++  return std::isfinite(value) && value >= 1.0;
++}
++
++int64_t PhysicalArea(int width, int height, double factor, double scale) {
++  return static_cast<int64_t>(PhysicalSide(width, factor, scale)) *
++         PhysicalSide(height, factor, scale);
++}
++
++}  // namespace
++
++std::string BuildLayoutMetricsRequest() {
++  base::DictValue message;
++  message.Set("id", kLayoutMetricsId);
++  message.Set("method", "Page.getLayoutMetrics");
++  return ToJson(message);
++}
++
++std::string BuildScreenshotRequest(const CaptureClip& clip) {
++  base::DictValue clip_dict;
++  clip_dict.Set("x", 0);
++  clip_dict.Set("y", 0);
++  clip_dict.Set("width", clip.width);
++  clip_dict.Set("height", clip.height);
++  clip_dict.Set("scale", clip.scale);
++
++  base::DictValue params;
++  params.Set("format", "png");
++  // Why: without it only the visible viewport is painted. Side effect: the
++  // page's view is resized to the clip while it paints, so the page may see
++  // a resize (and reflow) for a moment, then it is put back.
++  params.Set("captureBeyondViewport", true);
++  params.Set("fromSurface", true);
++  params.Set("clip", std::move(clip_dict));
++
++  base::DictValue message;
++  message.Set("id", kScreenshotId);
++  message.Set("method", "Page.captureScreenshot");
++  message.Set("params", std::move(params));
++  return ToJson(message);
++}
++
++bool IsReplyTo(std::string_view json, int id) {
++  const std::string prefix = base::StringPrintf("{\"id\":%d", id);
++  if (!json.starts_with(prefix)) {
++    return false;
++  }
++  // Why: "id":2 must not match "id":20.
++  const std::string_view rest = json.substr(prefix.size());
++  return rest.starts_with(",") || rest.starts_with("}");
++}
++
++ResponseKind ParseResponse(std::string_view json,
++                           int id,
++                           base::DictValue* result,
++                           std::string* error) {
++  std::optional<base::DictValue> message =
++      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
++  if (!message) {
++    *error = "reply is not a JSON object";
++    return ResponseKind::kError;
++  }
++  // Why: events have no id, and replies to other requests are not ours.
++  std::optional<int> message_id = message->FindInt("id");
++  if (!message_id || *message_id != id) {
++    return ResponseKind::kOther;
++  }
++  if (const base::DictValue* error_dict = message->FindDict("error")) {
++    const std::string* text = error_dict->FindString("message");
++    *error = text ? *text : "protocol error";
++    return ResponseKind::kError;
++  }
++  base::DictValue* result_dict = message->FindDict("result");
++  if (!result_dict) {
++    *error = "reply has no result";
++    return ResponseKind::kError;
++  }
++  *result = std::move(*result_dict);
++  return ResponseKind::kResult;
++}
++
++int PhysicalSide(int css_side, double device_factor, double scale) {
++  return static_cast<int>(std::ceil(css_side * device_factor * scale));
++}
++
++std::optional<CaptureClip> FitClip(double css_width,
++                                   double css_height,
++                                   double device_factor) {
++  if (!Usable(css_width) || !Usable(css_height)) {
++    return std::nullopt;
++  }
++  const double factor =
++      std::isfinite(device_factor)
++          ? std::clamp(device_factor, kMinDeviceFactor, kMaxDeviceFactor)
++          : 1.0;
++  CaptureClip clip;
++  clip.width = static_cast<int>(std::ceil(std::min(css_width, kMaxCssSide)));
++  clip.height =
++      static_cast<int>(std::ceil(std::min(css_height, kMaxCssSide)));
++
++  // Why kMaxCaptureSide - 1: rounding up in PhysicalSide() must not step
++  // past the limit.
++  const double side_limit = kMaxCaptureSide - 1;
++  const double physical_w = clip.width * factor;
++  const double physical_h = clip.height * factor;
++  double scale = std::min({1.0, side_limit / physical_w,
++                           side_limit / physical_h,
++                           std::sqrt(kAreaTarget / (physical_w * physical_h))});
++  clip.scale = std::max(scale, kMinCaptureScale);
++
++  // Still too big at the smallest scale: cut the page (right, then bottom).
++  const double per_css = factor * clip.scale;
++  // Why the epsilon: side_limit / per_css is often a whole number that
++  // floating point lands just under.
++  const int max_css_side =
++      static_cast<int>(std::floor(side_limit / per_css + 1e-6));
++  if (clip.width > max_css_side) {
++    clip.width = max_css_side;
++    clip.truncated = true;
++  }
++  if (clip.height > max_css_side) {
++    clip.height = max_css_side;
++    clip.truncated = true;
++  }
++  if (PhysicalArea(clip.width, clip.height, factor, clip.scale) >
++      kMaxCapturePixels) {
++    const int physical_width = PhysicalSide(clip.width, factor, clip.scale);
++    clip.height = static_cast<int>(std::floor(
++        static_cast<double>(kMaxCapturePixels / physical_width) / per_css));
++    clip.truncated = true;
++    // Why a loop: rounding up may still leave it a row over.
++    while (clip.height > 1 &&
++           PhysicalArea(clip.width, clip.height, factor, clip.scale) >
++               kMaxCapturePixels) {
++      --clip.height;
++    }
++  }
++  return clip;
++}
++
++std::optional<CaptureClip> ClipFromLayoutMetrics(
++    const base::DictValue& result) {
++  const base::DictValue* css_size = result.FindDict("cssContentSize");
++  if (!css_size) {
++    return std::nullopt;
++  }
++  const double css_width = css_size->FindDouble("width").value_or(0);
++  const double css_height = css_size->FindDouble("height").value_or(0);
++
++  // contentSize is in physical pixels (159 inspector_page_agent.cc,
++  // getLayoutMetrics), so its ratio to cssContentSize is device scale x page
++  // zoom. page_handler.cc scales by the device scale alone; taking the
++  // larger of the two readings never underestimates the bitmap.
++  double factor = 1.0;
++  const base::DictValue* physical_size = result.FindDict("contentSize");
++  const double physical_width =
++      physical_size ? physical_size->FindDouble("width").value_or(0) : 0;
++  if (Usable(physical_width) && Usable(css_width)) {
++    factor = physical_width / css_width;
++    const double zoom =
++        result.FindDoubleByDottedPath("cssVisualViewport.zoom").value_or(1.0);
++    if (std::isfinite(zoom) && zoom > 0) {
++      factor = std::max(factor, factor / zoom);
++    }
++  }
++  return FitClip(css_width, css_height, factor);
++}
++
++std::string BuildFileName(std::string_view host,
++                          const base::Time::Exploded& local_time) {
++  std::string safe_host;
++  for (char c : host.substr(0, std::min(host.size(), kMaxHostChars))) {
++    const bool keep = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
++                      c == '.' || c == '-';
++    safe_host.push_back(keep ? c : '-');
++  }
++  const std::string stamp = base::StringPrintf(
++      "%04d%02d%02d-%02d%02d%02d", local_time.year, local_time.month,
++      local_time.day_of_month, local_time.hour, local_time.minute,
++      local_time.second);
++  if (safe_host.empty()) {
++    return "xenon-screenshot-" + stamp + ".png";
++  }
++  return "xenon-screenshot-" + safe_host + "-" + stamp + ".png";
++}
++
++}  // namespace eg::capture
+--- /dev/null
++++ b/chrome/browser/eg/capture/eg_capture_plan.h
+@@ -0,0 +1,104 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) full-page screenshot (P5-08, F8), pure part: the DevTools
++// protocol messages it sends, how it reads the replies, the capture size and
++// the PNG file name. No browser objects here, so it is unit tested alone.
++
++#ifndef CHROME_BROWSER_EG_CAPTURE_EG_CAPTURE_PLAN_H_
++#define CHROME_BROWSER_EG_CAPTURE_EG_CAPTURE_PLAN_H_
++
++#include <stdint.h>
++
++#include <optional>
++#include <string>
++#include <string_view>
++
++#include "base/time/time.h"
++#include "base/values.h"
++
++namespace eg::capture {
++
++// Protocol message ids; one capture sends each once.
++inline constexpr int kLayoutMetricsId = 1;
++inline constexpr int kScreenshotId = 2;
++
++// Limits on the PNG's physical pixels. The bitmap is clip x device pixel
++// factor x clip.scale (159 content/browser/devtools/protocol/
++// page_handler.cc, CaptureScreenshot), so these apply after that factor.
++// Why 16384: the compositor's largest texture side; a larger side gives a
++// blank or failed capture. Why 64 MP: keeps the bitmap near 256 MiB.
++inline constexpr int kMaxCaptureSide = 16384;
++inline constexpr int64_t kMaxCapturePixels = 64 * 1024 * 1024;
++// Why 0.5: below half size the text is unreadable; past that the page is
++// cut instead of shrunk further.
++inline constexpr double kMinCaptureScale = 0.5;
++
++// The page area to capture, in CSS pixels from the top-left corner, and the
++// clip.scale that keeps the PNG inside the limits above.
++struct CaptureClip {
++  int width = 0;
++  int height = 0;
++  double scale = 1.0;
++  // True when part of the page is left out (the limits hit at
++  // kMinCaptureScale).
++  bool truncated = false;
++};
++
++// What one protocol message is, for the request `id` we wait on.
++enum class ResponseKind {
++  kOther,   // An event, or the reply to another id: ignore it.
++  kResult,  // The reply to `id`; its "result" dict was filled in.
++  kError,   // The reply to `id` is an error, or the message is not JSON.
++};
++
++// JSON for Page.getLayoutMetrics (gives the full content size).
++std::string BuildLayoutMetricsRequest();
++
++// JSON for Page.captureScreenshot of `clip` as PNG, beyond the viewport.
++std::string BuildScreenshotRequest(const CaptureClip& clip);
++
++// True when `json` is the reply to request `id`, without parsing it. Why:
++// the screenshot reply is too large to parse on the UI thread just to learn
++// whose reply it is. DevTools writes "id" first in every reply (159
++// third_party/inspector_protocol/crdtp/dispatch.cc, ProtocolMessageResponse
++// and ProtocolError::AppendSerialized); re-check on each rebase.
++bool IsReplyTo(std::string_view json, int id);
++
++// Reads one protocol message. On kResult, `result` holds the reply's result
++// dict; on kError, `error` says why.
++ResponseKind ParseResponse(std::string_view json,
++                           int id,
++                           base::DictValue* result,
++                           std::string* error);
++
++// Fits a `css_width` x `css_height` page whose CSS pixel becomes
++// `device_factor` physical pixels: lowers scale (not below
++// kMinCaptureScale), then cuts the page, so that each side is at most
++// kMaxCaptureSide and the area at most kMaxCapturePixels. nullopt if a size
++// is below 1 or not finite.
++std::optional<CaptureClip> FitClip(double css_width,
++                                   double css_height,
++                                   double device_factor);
++
++// The physical pixels one CSS side becomes, rounded up as page_handler.cc
++// does.
++int PhysicalSide(int css_side, double device_factor, double scale);
++
++// The clip for a Page.getLayoutMetrics result: size from cssContentSize,
++// device factor from contentSize (physical) over cssContentSize, divided by
++// the page zoom when that is larger (conservative either way); nullopt if
++// the size is missing, zero or not finite.
++std::optional<CaptureClip> ClipFromLayoutMetrics(
++    const base::DictValue& result);
++
++// "xenon-screenshot-<host>-<yyyyMMdd-HHmmss>.png". The host keeps only
++// [a-z0-9.-] (other characters become '-') and at most 64 characters; with
++// no host the "<host>-" part is left out.
++std::string BuildFileName(std::string_view host,
++                          const base::Time::Exploded& local_time);
++
++}  // namespace eg::capture
++
++#endif  // CHROME_BROWSER_EG_CAPTURE_EG_CAPTURE_PLAN_H_
+--- /dev/null
++++ b/chrome/browser/eg/capture/eg_capture_plan_unittest.cc
+@@ -0,0 +1,186 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Tests for the pure part of the full-page screenshot (P5-08).
++
++#include "chrome/browser/eg/capture/eg_capture_plan.h"
++
++#include <stdint.h>
++
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "base/json/json_reader.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace eg::capture {
++
++namespace {
++
++base::Time::Exploded NewYear() {
++  base::Time::Exploded t = {};
++  t.year = 2027;
++  t.month = 1;
++  t.day_of_month = 1;
++  t.hour = 9;
++  t.minute = 5;
++  t.second = 7;
++  return t;
++}
++
++base::DictValue Metrics(double css_width,
++                        double css_height,
++                        double device_factor) {
++  base::DictValue css;
++  css.Set("width", css_width);
++  css.Set("height", css_height);
++  base::DictValue physical;
++  physical.Set("width", css_width * device_factor);
++  physical.Set("height", css_height * device_factor);
++  base::DictValue result;
++  result.Set("cssContentSize", std::move(css));
++  result.Set("contentSize", std::move(physical));
++  return result;
++}
++
++// Every clip must stay inside the physical limits.
++void ExpectInsideLimits(const CaptureClip& clip, double factor) {
++  const int w = PhysicalSide(clip.width, factor, clip.scale);
++  const int h = PhysicalSide(clip.height, factor, clip.scale);
++  EXPECT_LE(w, kMaxCaptureSide);
++  EXPECT_LE(h, kMaxCaptureSide);
++  EXPECT_LE(static_cast<int64_t>(w) * h, kMaxCapturePixels);
++  EXPECT_GE(clip.scale, kMinCaptureScale);
++  EXPECT_LE(clip.scale, 1.0);
++}
++
++}  // namespace
++
++TEST(EgCapturePlanTest, FileName) {
++  EXPECT_EQ("xenon-screenshot-news.test-20270101-090507.png",
++            BuildFileName("news.test", NewYear()));
++  EXPECT_EQ("xenon-screenshot-20270101-090507.png",
++            BuildFileName("", NewYear()));
++  EXPECT_EQ("xenon-screenshot----1--20270101-090507.png",
++            BuildFileName("[::1]", NewYear()));
++  const std::string long_host(100, 'a');
++  EXPECT_EQ("xenon-screenshot-" + std::string(64, 'a') +
++                "-20270101-090507.png",
++            BuildFileName(long_host, NewYear()));
++}
++
++TEST(EgCapturePlanTest, ClipFromMetricsSmallPage) {
++  std::optional<CaptureClip> clip =
++      ClipFromLayoutMetrics(Metrics(1280.4, 5000, 1));
++  ASSERT_TRUE(clip);
++  EXPECT_EQ(1281, clip->width);
++  EXPECT_EQ(5000, clip->height);
++  EXPECT_EQ(1.0, clip->scale);
++  EXPECT_FALSE(clip->truncated);
++
++  EXPECT_FALSE(ClipFromLayoutMetrics(Metrics(0, 100, 1)));
++  EXPECT_FALSE(ClipFromLayoutMetrics(base::DictValue()));
++}
++
++// At 200% Windows scaling a 12000 CSS px page is 24000 physical px tall:
++// it must shrink, not exceed the texture side.
++TEST(EgCapturePlanTest, ClipShrinksForHighDpi) {
++  std::optional<CaptureClip> clip =
++      ClipFromLayoutMetrics(Metrics(1280, 12000, 2));
++  ASSERT_TRUE(clip);
++  EXPECT_EQ(12000, clip->height);
++  EXPECT_LT(clip->scale, 1.0);
++  EXPECT_FALSE(clip->truncated);
++  ExpectInsideLimits(*clip, 2);
++}
++
++// At 125% a very long page is cut once half size is reached.
++TEST(EgCapturePlanTest, ClipCutsVeryLongPage) {
++  std::optional<CaptureClip> clip =
++      ClipFromLayoutMetrics(Metrics(1280, 90000, 1.25));
++  ASSERT_TRUE(clip);
++  EXPECT_EQ(kMinCaptureScale, clip->scale);
++  EXPECT_TRUE(clip->truncated);
++  EXPECT_LT(clip->height, 90000);
++  ExpectInsideLimits(*clip, 1.25);
++}
++
++// A wide and tall page hits the area limit before either side limit.
++TEST(EgCapturePlanTest, ClipKeepsAreaLimit) {
++  std::optional<CaptureClip> clip = FitClip(8000, 16000, 1);
++  ASSERT_TRUE(clip);
++  EXPECT_LT(clip->scale, 1.0);
++  ExpectInsideLimits(*clip, 1);
++
++  clip = FitClip(16000, 16000, 3);
++  ASSERT_TRUE(clip);
++  EXPECT_TRUE(clip->truncated);
++  ExpectInsideLimits(*clip, 3);
++}
++
++// Page zoom below 100% must not hide the real device scale.
++TEST(EgCapturePlanTest, ClipUsesLargerFactorUnderZoom) {
++  base::DictValue metrics = Metrics(1000, 15000, 1);
++  base::DictValue viewport;
++  viewport.Set("zoom", 0.5);
++  metrics.Set("cssVisualViewport", std::move(viewport));
++  std::optional<CaptureClip> clip = ClipFromLayoutMetrics(metrics);
++  ASSERT_TRUE(clip);
++  EXPECT_LT(clip->scale, 1.0);
++  ExpectInsideLimits(*clip, 2);
++}
++
++TEST(EgCapturePlanTest, ParseResponse) {
++  base::DictValue result;
++  std::string error;
++  EXPECT_EQ(ResponseKind::kOther,
++            ParseResponse(R"({"method":"Page.frameNavigated"})", 2, &result,
++                          &error));
++  EXPECT_EQ(ResponseKind::kOther,
++            ParseResponse(R"({"id":1,"result":{}})", 2, &result, &error));
++  EXPECT_EQ(ResponseKind::kResult,
++            ParseResponse(R"({"id":2,"result":{"data":"aGk="}})", 2, &result,
++                          &error));
++  ASSERT_TRUE(result.FindString("data"));
++  EXPECT_EQ("aGk=", *result.FindString("data"));
++  EXPECT_EQ(ResponseKind::kError,
++            ParseResponse(R"({"id":2,"error":{"message":"nope"}})", 2,
++                          &result, &error));
++  EXPECT_EQ("nope", error);
++  EXPECT_EQ(ResponseKind::kError,
++            ParseResponse("not json", 2, &result, &error));
++}
++
++TEST(EgCapturePlanTest, IsReplyTo) {
++  EXPECT_TRUE(IsReplyTo(R"({"id":2,"result":{}})", 2));
++  EXPECT_TRUE(IsReplyTo(R"({"id":2})", 2));
++  EXPECT_FALSE(IsReplyTo(R"({"id":20,"result":{}})", 2));
++  EXPECT_FALSE(IsReplyTo(R"({"method":"Page.loadEventFired"})", 2));
++  EXPECT_FALSE(IsReplyTo("", 2));
++}
++
++TEST(EgCapturePlanTest, Requests) {
++  std::optional<base::DictValue> metrics = base::JSONReader::ReadDict(
++      BuildLayoutMetricsRequest(), base::JSON_PARSE_RFC);
++  ASSERT_TRUE(metrics);
++  EXPECT_EQ(kLayoutMetricsId, metrics->FindInt("id"));
++
++  CaptureClip clip;
++  clip.width = 800;
++  clip.height = 3000;
++  std::optional<base::DictValue> shot = base::JSONReader::ReadDict(
++      BuildScreenshotRequest(clip), base::JSON_PARSE_RFC);
++  ASSERT_TRUE(shot);
++  EXPECT_EQ(kScreenshotId, shot->FindInt("id"));
++  ASSERT_TRUE(shot->FindStringByDottedPath("params.format"));
++  EXPECT_EQ("png", *shot->FindStringByDottedPath("params.format"));
++  EXPECT_EQ(3000, shot->FindIntByDottedPath("params.clip.height"));
++  EXPECT_EQ(1.0, shot->FindDoubleByDottedPath("params.clip.scale"));
++  EXPECT_EQ(true, shot->FindBoolByDottedPath("params.captureBeyondViewport"));
++}
++
++}  // namespace eg::capture
+--- /dev/null
++++ b/chrome/browser/eg/capture/eg_full_page_capture.cc
+@@ -0,0 +1,295 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/capture/eg_full_page_capture.h"
++
++#include <optional>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++#include "base/base64.h"
++#include "base/containers/span.h"
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/logging.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/task/thread_pool.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "base/values.h"
++#include "chrome/browser/devtools/devtools_window.h"
++#include "chrome/browser/download/download_prefs.h"
++#include "chrome/browser/eg/capture/eg_capture_plan.h"
++#include "chrome/browser/platform_util.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/simple_message_box.h"
++#include "content/public/browser/devtools_agent_host.h"
++#include "content/public/browser/devtools_agent_host_client.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "url/gurl.h"
++
++namespace eg::capture {
++
++namespace {
++
++// Why 30 s: a very long page can take several seconds to paint; longer
++// than this means the renderer is stuck, and the capture gives up (R7).
++constexpr base::TimeDelta kCaptureTimeout = base::Seconds(30);
++
++// Runs on the thread pool: reads the screenshot reply, decodes the PNG and
++// writes it to a new file in `dir`. Returns the file, or empty on error.
++// Why off the UI thread: the reply can be tens of MB of base64 (B5).
++base::FilePath WriteScreenshot(const base::FilePath& dir,
++                               const std::string& file_name,
++                               const std::string& reply) {
++  base::DictValue result;
++  std::string error;
++  if (ParseResponse(reply, kScreenshotId, &result, &error) !=
++      ResponseKind::kResult) {
++    LOG(ERROR) << "Full-page screenshot: capture failed: " << error;
++    return base::FilePath();
++  }
++  const std::string* data = result.FindString("data");
++  std::optional<std::vector<uint8_t>> png =
++      data ? base::Base64Decode(*data) : std::nullopt;
++  if (!png || png->empty()) {
++    LOG(ERROR) << "Full-page screenshot: reply has no PNG data";
++    return base::FilePath();
++  }
++  if (!base::CreateDirectory(dir)) {
++    LOG(ERROR) << "Full-page screenshot: cannot create " << dir;
++    return base::FilePath();
++  }
++  const base::FilePath path =
++      base::GetUniquePath(dir.AppendASCII(file_name));
++  if (path.empty()) {
++    LOG(ERROR) << "Full-page screenshot: no free file name in " << dir;
++    return base::FilePath();
++  }
++  if (!base::WriteFile(path, *png)) {
++    LOG(ERROR) << "Full-page screenshot: cannot write " << path;
++    return base::FilePath();
++  }
++  return path;
++}
++
++// Tells the user, in a small non-blocking dialog over the page's window.
++// Why a message box, not an infobar: 159 only lets allowlisted classes
++// create infobars (ConfirmInfoBarCreationAllowlist), and adding us there
++// means another Chromium file. Nothing is shown if the tab has closed.
++void TellUser(base::WeakPtr<content::WebContents> web_contents,
++              const std::u16string& message) {
++  if (!web_contents) {
++    return;
++  }
++  chrome::ShowWarningMessageBoxAsync(web_contents->GetTopLevelNativeWindow(),
++                                     GetFullPageScreenshotLabel(), message);
++}
++
++void TellUserFailed(base::WeakPtr<content::WebContents> web_contents) {
++  TellUser(web_contents, u"Couldn't take a full-page screenshot.");
++}
++
++// Back on the UI thread: shows the saved file so the user sees where it is,
++// and says so when the page was too large and got cut.
++void OnScreenshotWritten(base::WeakPtr<content::WebContents> web_contents,
++                         base::WeakPtr<Profile> profile,
++                         bool truncated,
++                         const base::FilePath& path) {
++  if (path.empty()) {
++    TellUserFailed(web_contents);
++    return;
++  }
++  if (profile) {
++    platform_util::ShowItemInFolder(profile.get(), path);
++  }
++  if (truncated) {
++    TellUser(web_contents,
++             u"The page is too large, so the screenshot was cut short.");
++  }
++}
++
++// One capture. It owns itself: created by CaptureFullPage(), deleted (on a
++// later task, so never inside a DevTools callback) by Finish().
++class FullPageCapture : public content::DevToolsAgentHostClient,
++                        public content::WebContentsObserver {
++ public:
++  explicit FullPageCapture(content::WebContents* web_contents)
++      : content::WebContentsObserver(web_contents) {}
++
++  FullPageCapture(const FullPageCapture&) = delete;
++  FullPageCapture& operator=(const FullPageCapture&) = delete;
++
++  ~FullPageCapture() override {
++    if (host_) {
++      host_->DetachClient(this);
++    }
++  }
++
++  // Why the folder and name now: the profile and the page may be gone by
++  // the time the reply comes back.
++  void Start() {
++    content::WebContents* contents = web_contents();
++    Profile* profile =
++        Profile::FromBrowserContext(contents->GetBrowserContext());
++    profile_ = profile->GetWeakPtr();
++    download_dir_ = DownloadPrefs::FromBrowserContext(profile)->DownloadPath();
++    base::Time::Exploded now;
++    base::Time::Now().LocalExplode(&now);
++    file_name_ =
++        BuildFileName(contents->GetLastCommittedURL().host(), now);
++
++    host_ = content::DevToolsAgentHost::GetOrCreateFor(contents);
++    if (!host_ || !host_->AttachClient(this)) {
++      host_ = nullptr;
++      Finish("cannot attach to the page");
++      return;
++    }
++    timeout_.Start(FROM_HERE, kCaptureTimeout,
++                   base::BindOnce(&FullPageCapture::Finish,
++                                  weak_factory_.GetWeakPtr(),
++                                  std::string("timed out")));
++    Send(BuildLayoutMetricsRequest());
++  }
++
++ private:
++  // content::DevToolsAgentHostClient:
++  void DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
++                               base::span<const uint8_t> message) override {
++    if (finished_) {
++      return;
++    }
++    std::string json(message.begin(), message.end());
++    if (!sent_screenshot_) {
++      OnLayoutMetricsMessage(json);
++      return;
++    }
++    // Why no parse here: the screenshot reply is large, so the thread pool
++    // parses and decodes it.
++    if (!IsReplyTo(json, kScreenshotId)) {
++      return;
++    }
++    timeout_.Stop();
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE,
++        {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
++         base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
++        base::BindOnce(&WriteScreenshot, download_dir_, file_name_,
++                       std::move(json)),
++        base::BindOnce(&OnScreenshotWritten, web_contents()->GetWeakPtr(),
++                       profile_, truncated_));
++    Finish(std::string());
++  }
++
++  void AgentHostClosed(content::DevToolsAgentHost* agent_host) override {
++    host_ = nullptr;
++    Finish("page closed");
++  }
++
++  // content::WebContentsObserver:
++  void WebContentsDestroyed() override {
++    // Why Observe first: nobody is left to tell, so Finish() stays quiet.
++    Observe(nullptr);
++    Finish("tab closed");
++  }
++
++  // Reads the layout size and asks for the screenshot of the whole page.
++  void OnLayoutMetricsMessage(const std::string& json) {
++    base::DictValue result;
++    std::string error;
++    switch (ParseResponse(json, kLayoutMetricsId, &result, &error)) {
++      case ResponseKind::kOther:
++        return;
++      case ResponseKind::kError:
++        Finish(error);
++        return;
++      case ResponseKind::kResult:
++        break;
++    }
++    std::optional<CaptureClip> clip = ClipFromLayoutMetrics(result);
++    if (!clip) {
++      Finish("page has no size");
++      return;
++    }
++    if (clip->truncated) {
++      LOG(WARNING) << "Full-page screenshot: page cut to " << clip->width
++                   << "x" << clip->height << " CSS px";
++    }
++    truncated_ = clip->truncated;
++    sent_screenshot_ = true;
++    Send(BuildScreenshotRequest(*clip));
++  }
++
++  void Send(const std::string& json) {
++    host_->DispatchProtocolMessage(this, base::as_byte_span(json));
++  }
++
++  // Ends the capture once; `error` is empty on success. Deletion is posted
++  // because this often runs inside a DevTools or observer callback.
++  void Finish(std::string error) {
++    if (finished_) {
++      return;
++    }
++    finished_ = true;
++    timeout_.Stop();
++    if (!error.empty()) {
++      LOG(ERROR) << "Full-page screenshot: " << error;
++      if (web_contents()) {
++        TellUserFailed(web_contents()->GetWeakPtr());
++      }
++    }
++    Observe(nullptr);
++    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE,
++                                                               this);
++  }
++
++  scoped_refptr<content::DevToolsAgentHost> host_;
++  base::WeakPtr<Profile> profile_;
++  base::FilePath download_dir_;
++  std::string file_name_;
++  bool sent_screenshot_ = false;
++  bool truncated_ = false;
++  bool finished_ = false;
++  base::OneShotTimer timeout_;
++  base::WeakPtrFactory<FullPageCapture> weak_factory_{this};
++};
++
++}  // namespace
++
++std::u16string GetFullPageScreenshotLabel() {
++  return u"Full-page screenshot";
++}
++
++bool CanCaptureFullPage(content::WebContents* web_contents) {
++  if (!web_contents || web_contents->IsCrashed()) {
++    return false;
++  }
++  // Why only these: DevTools may not attach to WebUI pages as an untrusted
++  // client, and other schemes have nothing worth a screenshot.
++  const GURL& url = web_contents->GetLastCommittedURL();
++  if (!url.SchemeIsHTTPOrHTTPS() && !url.SchemeIsFile()) {
++    return false;
++  }
++  // Why: the capture goes through DevTools, so it obeys the
++  // DeveloperToolsAvailability policy (and its per-extension rules).
++  return DevToolsWindow::AllowDevToolsFor(
++      Profile::FromBrowserContext(web_contents->GetBrowserContext()),
++      web_contents);
++}
++
++void CaptureFullPage(content::WebContents* web_contents) {
++  if (!CanCaptureFullPage(web_contents)) {
++    return;
++  }
++  // Why a raw new: the object owns itself and deletes itself in Finish().
++  (new FullPageCapture(web_contents))->Start();
++}
++
++}  // namespace eg::capture
+--- /dev/null
++++ b/chrome/browser/eg/capture/eg_full_page_capture.h
+@@ -0,0 +1,47 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) full-page screenshot (P5-08, F8): the page context menu item
++// "Full-page screenshot" captures the whole page (not only the visible part)
++// as a PNG in the profile's download folder, then shows it in Explorer.
++// Helium's own screenshot tool (sharing hub, kDesktopScreenshots) only
++// captures a region of the viewport, so this adds the full-page capture
++// through the same DevTools protocol call as DevTools' "Capture full size
++// screenshot".
++
++#ifndef CHROME_BROWSER_EG_CAPTURE_EG_FULL_PAGE_CAPTURE_H_
++#define CHROME_BROWSER_EG_CAPTURE_EG_FULL_PAGE_CAPTURE_H_
++
++#include <string>
++
++namespace content {
++class WebContents;
++}  // namespace content
++
++namespace eg::capture {
++
++// Command id of the page context menu item. Why this value: Chromium and
++// Helium (chrome_command_ids.h) use nothing in 56900-56999, and keeping it
++// here means no edit to chrome_command_ids.h. Re-check that range on each
++// Chromium or Helium rebase; a clash fails the build as a duplicate case in
++// render_view_context_menu.cc's switches.
++inline constexpr int kCommandIdFullPageScreenshot = 56900;
++
++// The menu item's label. Why not a grd string: generated_resources.grd is
++// shared by every UI change; an English label keeps this patch small.
++std::u16string GetFullPageScreenshotLabel();
++
++// True for a live web page (http, https or file) that can be captured, and
++// only while DevTools is allowed by policy.
++bool CanCaptureFullPage(content::WebContents* web_contents);
++
++// Starts one capture of `web_contents`; it runs on its own and cleans up
++// when done, on error, after a 30 s timeout, or when the tab closes. The
++// user is told (a small dialog) on failure, timeout, or when the page was
++// cut.
++void CaptureFullPage(content::WebContents* web_contents);
++
++}  // namespace eg::capture
++
++#endif  // CHROME_BROWSER_EG_CAPTURE_EG_FULL_PAGE_CAPTURE_H_
