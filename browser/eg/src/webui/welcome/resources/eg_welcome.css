@@ -41,8 +41,8 @@ body {
 
 .welcome-source input {
   accent-color: var(--eg-accent);
-  height: var(--eg-size-md);
-  width: var(--eg-size-md);
+  height: var(--eg-space-4);
+  width: var(--eg-space-4);
 }
 
 .welcome a {

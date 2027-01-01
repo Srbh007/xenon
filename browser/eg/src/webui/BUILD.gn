@@ -40,6 +40,10 @@ source_set("host") {
 # The host names alone, for page targets (a page can't depend on :host,
 # which depends on every page).
 source_set("hosts") {
-  visibility = [ "//chrome/browser/eg/*" ]
+  # Why startup: it opens chrome://eg-welcome on first run (P2-15).
+  visibility = [
+    "//chrome/browser/eg/*",
+    "//chrome/browser/ui/startup:impl",
+  ]
   sources = [ "eg_webui_hosts.h" ]
 }

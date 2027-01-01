@@ -45,9 +45,12 @@ class WelcomeImporter {
   using ProgressCallback =
       base::RepeatingCallback<void(const std::string& source_id,
                                    uint8_t percent)>;
+  // `profile_path` is the Xenon profile the source went into (empty when
+  // none was created).
   using FinishedCallback =
       base::RepeatingCallback<void(const std::string& source_id,
-                                   bool success)>;
+                                   bool success,
+                                   const base::FilePath& profile_path)>;
 
   virtual ~WelcomeImporter() = default;
 

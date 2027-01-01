@@ -6,10 +6,13 @@
 
 #include <stddef.h>
 
+#include <optional>
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_manager.h"
 #include "components/helium_services/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/web_contents.h"
@@ -22,6 +25,35 @@ namespace {
 // Why a cap: the page sends back ids it was given; a compromised renderer
 // must not make the browser queue an unbounded list.
 constexpr size_t kMaxSourcesPerCall = 64;
+
+// Marks onboarding done in `profile` and, when given, stores the online
+// services choice.
+void SetWelcomePrefs(std::optional<bool> use_online_services,
+                     Profile* profile) {
+  if (!profile) {
+    return;
+  }
+  PrefService* pref_service = profile->GetPrefs();
+  pref_service->SetBoolean(prefs::kHeliumDidOnboarding, true);
+  if (use_online_services.has_value()) {
+    pref_service->SetBoolean(prefs::kHeliumServicesConsented,
+                             *use_online_services);
+  }
+}
+
+// SetWelcomePrefs() for a profile the import created. Why load by path: the
+// new profile may not be loaded yet; without its pref it would open
+// chrome://eg-welcome again on its first window.
+void SetWelcomePrefsAtPath(const base::FilePath& path,
+                           std::optional<bool> use_online_services) {
+  ProfileManager* manager = g_browser_process->profile_manager();
+  if (!manager || path.empty()) {
+    return;
+  }
+  manager->LoadProfileByPath(
+      path, /*incognito=*/false,
+      base::BindOnce(&SetWelcomePrefs, use_online_services));
+}
 
 }  // namespace
 
@@ -86,6 +118,21 @@ void EgWelcomePageHandler::ImportChromeProfiles(
     receiver_.ReportBadMessage("eg-welcome: bad number of import sources");
     return;
   }
+  for (const std::string& id : source_ids) {
+    if (!known_ids_.contains(id)) {
+      receiver_.ReportBadMessage("eg-welcome: unknown import source");
+      return;
+    }
+  }
+  // Why: one import at a time; the page keeps its button off meanwhile.
+  if (!pending_.empty()) {
+    for (const std::string& id : source_ids) {
+      page_->OnImportFinished(id, false);
+    }
+    return;
+  }
+  pending_.insert(source_ids.begin(), source_ids.end());
+  batch_failed_ = false;
   std::vector<ImportChoice> choices;
   choices.reserve(source_ids.size());
   for (const std::string& id : source_ids) {
@@ -104,11 +151,17 @@ void EgWelcomePageHandler::ImportChromeProfiles(
                                         weak_factory_.GetWeakPtr()));
 }
 
-void EgWelcomePageHandler::FinishWelcome() {
-  // Why Helium's pref: its startup check (onboarding-page.patch, pointed at
+void EgWelcomePageHandler::FinishWelcome(bool use_online_services,
+                                         FinishWelcomeCallback callback) {
+  // Why Helium's prefs: its startup check (onboarding-page.patch, pointed at
   // chrome://eg-welcome by webui/eg-welcome-page.patch) opens this page until
-  // the pref is true.
-  profile_->GetPrefs()->SetBoolean(prefs::kHeliumDidOnboarding, true);
+  // helium.completed_onboarding is true, and helium.services.user_consented
+  // gates Helium's online services. helium.services.enabled is left as is.
+  SetWelcomePrefs(use_online_services, profile_);
+  for (const base::FilePath& path : imported_profiles_) {
+    SetWelcomePrefsAtPath(path, use_online_services);
+  }
+  std::move(callback).Run();
 }
 
 void EgWelcomePageHandler::FileSelected(const ui::SelectedFileInfo& file,
@@ -142,7 +195,19 @@ void EgWelcomePageHandler::OnProgress(const std::string& source_id,
 }
 
 void EgWelcomePageHandler::OnFinished(const std::string& source_id,
-                                      bool success) {
+                                      bool success,
+                                      const base::FilePath& profile_path) {
+  if (success && !profile_path.empty()) {
+    imported_profiles_.push_back(profile_path);
+    SetWelcomePrefsAtPath(profile_path, std::nullopt);
+  }
+  batch_failed_ |= !success;
+  pending_.erase(source_id);
+  // Why: after a fully successful import the first-run page has done its
+  // main job, so a restart before Done does not show it again.
+  if (pending_.empty() && !batch_failed_) {
+    SetWelcomePrefs(std::nullopt, profile_);
+  }
   page_->OnImportFinished(source_id, success);
 }
 

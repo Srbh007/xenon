@@ -61,7 +61,7 @@ class ChromeProfilesImporter : public WelcomeImporter {
         base::DoNothing());
     if (!started) {
       for (const std::string& id : ids) {
-        finished_.Run(id, false);
+        finished_.Run(id, false, base::FilePath());
       }
     }
   }
@@ -88,7 +88,7 @@ class ChromeProfilesImporter : public WelcomeImporter {
 
   void OnResult(const eg::ChromeImportResult& result) {
     if (finished_) {
-      finished_.Run(result.source_id, result.success);
+      finished_.Run(result.source_id, result.success, result.profile_path);
     }
   }
 

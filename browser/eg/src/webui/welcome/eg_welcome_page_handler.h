@@ -58,7 +58,8 @@ class EgWelcomePageHandler : public eg::mojom::WelcomePageHandler,
   void ChoosePasswordsCsv(const std::string& source_id,
                           ChoosePasswordsCsvCallback callback) override;
   void ImportChromeProfiles(const std::vector<std::string>& source_ids) override;
-  void FinishWelcome() override;
+  void FinishWelcome(bool use_online_services,
+                     FinishWelcomeCallback callback) override;
 
   // ui::SelectFileDialog::Listener:
   void FileSelected(const ui::SelectedFileInfo& file, int index) override;
@@ -68,7 +69,9 @@ class EgWelcomePageHandler : public eg::mojom::WelcomePageHandler,
   void OnSources(GetChromeProfilesCallback callback,
                  std::vector<ChromeSource> sources);
   void OnProgress(const std::string& source_id, uint8_t percent);
-  void OnFinished(const std::string& source_id, bool success);
+  void OnFinished(const std::string& source_id,
+                  bool success,
+                  const base::FilePath& profile_path);
   // The file name the page shows for `source_id` ("" when none is chosen).
   std::string CsvName(const std::string& source_id) const;
 
@@ -82,6 +85,12 @@ class EgWelcomePageHandler : public eg::mojom::WelcomePageHandler,
   // Chosen password CSV per source id. Why kept here: the path never goes to
   // the renderer, only the file name does.
   std::map<std::string, base::FilePath> csv_paths_;
+  // Sources of the running import, and whether one of them failed.
+  std::set<std::string> pending_;
+  bool batch_failed_ = false;
+  // Xenon profiles this page imported into; Done writes the services choice
+  // to them too.
+  std::vector<base::FilePath> imported_profiles_;
   scoped_refptr<ui::SelectFileDialog> dialog_;
   std::string dialog_source_id_;
   ChoosePasswordsCsvCallback dialog_callback_;

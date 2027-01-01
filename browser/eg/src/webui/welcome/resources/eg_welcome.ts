@@ -32,6 +32,7 @@ const list = byId<HTMLUListElement>('sources-list');
 const importButton = byId<HTMLButtonElement>('import-button');
 const status = byId<HTMLElement>('import-status');
 const doneButton = byId<HTMLButtonElement>('done-button');
+const servicesSwitch = byId<HTMLInputElement>('services-switch');
 
 // Why a map: events name the source by id; the row shows its result.
 const results = new Map<string, HTMLElement>();
@@ -44,6 +45,8 @@ function checkedIds(): string[] {
 
 function updateImportButton() {
   importButton.disabled = pending.size > 0 || checkedIds().length === 0;
+  // Why: leaving mid-import would hide which profiles failed.
+  doneButton.disabled = pending.size > 0;
 }
 
 function showSources(sources: ChromeProfileSource[]) {
@@ -75,6 +78,8 @@ function showSources(sources: ChromeProfileSource[]) {
     csv.addEventListener('click', () => choosePasswords(source, csv));
     const result = document.createElement('span');
     result.className = 'eg-muted welcome-result';
+    // Why polite: each row's result is announced when it changes.
+    result.setAttribute('aria-live', 'polite');
     results.set(source.sourceId, result);
     row.append(box, label, csv, result);
     list.append(row);
@@ -95,7 +100,7 @@ async function choosePasswords(
         fileName ? `Passwords: ${fileName}` : 'Add passwords CSV';
     button.setAttribute(
         'aria-label',
-        fileName ? `Passwords CSV for ${source.name}: ${fileName}. Change file` :
+        fileName ? `Passwords: ${fileName}, for ${source.name}. Change file` :
                    `Add passwords CSV for ${source.name}`);
   } finally {
     button.disabled = false;
@@ -145,8 +150,11 @@ importButton.addEventListener('click', () => {
   handler.importChromeProfiles(ids);
 });
 
-doneButton.addEventListener('click', () => {
-  handler.finishWelcome();
+doneButton.addEventListener('click', async () => {
+  doneButton.disabled = true;
+  doneButton.setAttribute('aria-busy', 'true');
+  // Why wait for the reply: the prefs are saved before the page goes away.
+  await handler.finishWelcome(servicesSwitch.checked);
   // Why the new tab page: the welcome page is shown only until Done.
   window.location.href = 'chrome://newtab/';
 });

@@ -4,22 +4,64 @@ redirect (onboarding-page.patch) at it. Registry, pak list and grd id: webui/eg-
 Why Helium's onboarding patch stays applied: 7 later Helium patches fail to apply without it and 10
 use its prefs (helium.completed_onboarding, helium.services.user_consented); see series-remove.txt.
 
+--- a/chrome/browser/ui/startup/BUILD.gn
++++ b/chrome/browser/ui/startup/BUILD.gn
+@@ -235,6 +235,7 @@
+       "//chrome/browser/custom_handlers",
+       "//chrome/browser/eg/links",
+       "//chrome/browser/eg/startup",
++      "//chrome/browser/eg/webui:hosts",
+       "//chrome/browser/extensions",
+       "//chrome/browser/headless:command_processor",
+       "//chrome/browser/lifetime",
 --- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
-@@ -657,7 +657,9 @@
+@@ -18,6 +18,7 @@
+ #include "base/files/file_path.h"
+ #include "base/functional/bind.h"
+ #include "base/not_fatal_until.h"
++#include "base/strings/strcat.h"
+ #include "base/time/time.h"
+ #include "base/types/optional_util.h"
+ #include "base/version.h"
+@@ -26,6 +27,7 @@
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/custom_handlers/protocol_handler_registry_factory.h"
+ #include "chrome/browser/defaults.h"
++#include "chrome/browser/eg/webui/eg_webui_hosts.h"
+ #include "chrome/browser/headless/headless_command_processor.h"
+ #include "chrome/browser/lifetime/application_lifetime_desktop.h"
+ #include "chrome/browser/prefs/session_startup_pref.h"
+@@ -70,10 +72,12 @@
+ #include "components/prefs/pref_service.h"
+ #include "content/public/browser/storage_partition.h"
+ #include "content/public/common/content_switches.h"
++#include "content/public/common/url_constants.h"
+ #include "ui/base/mojom/window_open_disposition.mojom.h"
+ #include "ui/base/page_transition_types.h"
+ #include "url/gurl.h"
+ #include "url/origin.h"
++#include "url/url_constants.h"
+ 
+ #if BUILDFLAG(IS_LINUX)
+ #include "base/nix/xdg_util.h"
+@@ -657,7 +661,12 @@
        base::CommandLine::ForCurrentProcess()->HasSwitch(switches::kNoFirstRun);
    if (!is_incognito_or_guest && !no_first_run) {
      if (!profile_->GetPrefs()->GetBoolean(prefs::kHeliumDidOnboarding)) {
 -      UrlsToTabs({GURL(chrome::kHeliumSetupURL)}, &tabs);
 +      // Xenon: chrome://eg-welcome replaces Helium's chrome://setup as the
 +      // first-run page (P2-15); its Done button sets this pref.
-+      UrlsToTabs({GURL("chrome://eg-welcome/")}, &tabs);
++      UrlsToTabs({GURL(base::StrCat({content::kChromeUIScheme,
++                                      url::kStandardSchemeSeparator,
++                                      eg::webui::kWelcomeHost}))},
++                 &tabs);
        return {tabs, LaunchResult::kWithGivenUrls};
      }
    }
 --- /dev/null
 +++ b/chrome/browser/eg/webui/welcome/BUILD.gn
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,40 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -48,11 +90,13 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +    "//ui/webui",
 +  ]
 +  deps = [
++    "//chrome/browser:browser_process",
 +    "//chrome/browser/eg/importer",
 +    "//chrome/browser/eg/webui:hosts",
 +    "//chrome/browser/eg/webui/shared",
 +    "//chrome/browser/eg/webui/welcome/resources",
 +    "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles:profile_manager",
 +    "//components/helium_services",
 +    "//components/prefs",
 +    "//ui/shell_dialogs",
@@ -124,7 +168,7 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +        base::DoNothing());
 +    if (!started) {
 +      for (const std::string& id : ids) {
-+        finished_.Run(id, false);
++        finished_.Run(id, false, base::FilePath());
 +      }
 +    }
 +  }
@@ -151,7 +195,7 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +
 +  void OnResult(const eg::ChromeImportResult& result) {
 +    if (finished_) {
-+      finished_.Run(result.source_id, result.success);
++      finished_.Run(result.source_id, result.success, result.profile_path);
 +    }
 +  }
 +
@@ -170,7 +214,7 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +}  // namespace eg::welcome
 --- /dev/null
 +++ b/chrome/browser/eg/webui/welcome/eg_welcome_importer.h
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,73 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -218,9 +262,12 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +  using ProgressCallback =
 +      base::RepeatingCallback<void(const std::string& source_id,
 +                                   uint8_t percent)>;
++  // `profile_path` is the Xenon profile the source went into (empty when
++  // none was created).
 +  using FinishedCallback =
 +      base::RepeatingCallback<void(const std::string& source_id,
-+                                   bool success)>;
++                                   bool success,
++                                   const base::FilePath& profile_path)>;
 +
 +  virtual ~WelcomeImporter() = default;
 +
@@ -243,7 +290,7 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +#endif  // CHROME_BROWSER_EG_WEBUI_WELCOME_EG_WELCOME_IMPORTER_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/welcome/eg_welcome_page_handler.cc
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,220 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -252,10 +299,13 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +
 +#include <stddef.h>
 +
++#include <optional>
 +#include <utility>
 +
 +#include "base/functional/bind.h"
++#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
 +#include "components/helium_services/pref_names.h"
 +#include "components/prefs/pref_service.h"
 +#include "content/public/browser/web_contents.h"
@@ -268,6 +318,35 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +// Why a cap: the page sends back ids it was given; a compromised renderer
 +// must not make the browser queue an unbounded list.
 +constexpr size_t kMaxSourcesPerCall = 64;
++
++// Marks onboarding done in `profile` and, when given, stores the online
++// services choice.
++void SetWelcomePrefs(std::optional<bool> use_online_services,
++                     Profile* profile) {
++  if (!profile) {
++    return;
++  }
++  PrefService* pref_service = profile->GetPrefs();
++  pref_service->SetBoolean(prefs::kHeliumDidOnboarding, true);
++  if (use_online_services.has_value()) {
++    pref_service->SetBoolean(prefs::kHeliumServicesConsented,
++                             *use_online_services);
++  }
++}
++
++// SetWelcomePrefs() for a profile the import created. Why load by path: the
++// new profile may not be loaded yet; without its pref it would open
++// chrome://eg-welcome again on its first window.
++void SetWelcomePrefsAtPath(const base::FilePath& path,
++                           std::optional<bool> use_online_services) {
++  ProfileManager* manager = g_browser_process->profile_manager();
++  if (!manager || path.empty()) {
++    return;
++  }
++  manager->LoadProfileByPath(
++      path, /*incognito=*/false,
++      base::BindOnce(&SetWelcomePrefs, use_online_services));
++}
 +
 +}  // namespace
 +
@@ -332,6 +411,21 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +    receiver_.ReportBadMessage("eg-welcome: bad number of import sources");
 +    return;
 +  }
++  for (const std::string& id : source_ids) {
++    if (!known_ids_.contains(id)) {
++      receiver_.ReportBadMessage("eg-welcome: unknown import source");
++      return;
++    }
++  }
++  // Why: one import at a time; the page keeps its button off meanwhile.
++  if (!pending_.empty()) {
++    for (const std::string& id : source_ids) {
++      page_->OnImportFinished(id, false);
++    }
++    return;
++  }
++  pending_.insert(source_ids.begin(), source_ids.end());
++  batch_failed_ = false;
 +  std::vector<ImportChoice> choices;
 +  choices.reserve(source_ids.size());
 +  for (const std::string& id : source_ids) {
@@ -350,11 +444,17 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +                                        weak_factory_.GetWeakPtr()));
 +}
 +
-+void EgWelcomePageHandler::FinishWelcome() {
-+  // Why Helium's pref: its startup check (onboarding-page.patch, pointed at
++void EgWelcomePageHandler::FinishWelcome(bool use_online_services,
++                                         FinishWelcomeCallback callback) {
++  // Why Helium's prefs: its startup check (onboarding-page.patch, pointed at
 +  // chrome://eg-welcome by webui/eg-welcome-page.patch) opens this page until
-+  // the pref is true.
-+  profile_->GetPrefs()->SetBoolean(prefs::kHeliumDidOnboarding, true);
++  // helium.completed_onboarding is true, and helium.services.user_consented
++  // gates Helium's online services. helium.services.enabled is left as is.
++  SetWelcomePrefs(use_online_services, profile_);
++  for (const base::FilePath& path : imported_profiles_) {
++    SetWelcomePrefsAtPath(path, use_online_services);
++  }
++  std::move(callback).Run();
 +}
 +
 +void EgWelcomePageHandler::FileSelected(const ui::SelectedFileInfo& file,
@@ -388,7 +488,19 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +}
 +
 +void EgWelcomePageHandler::OnFinished(const std::string& source_id,
-+                                      bool success) {
++                                      bool success,
++                                      const base::FilePath& profile_path) {
++  if (success && !profile_path.empty()) {
++    imported_profiles_.push_back(profile_path);
++    SetWelcomePrefsAtPath(profile_path, std::nullopt);
++  }
++  batch_failed_ |= !success;
++  pending_.erase(source_id);
++  // Why: after a fully successful import the first-run page has done its
++  // main job, so a restart before Done does not show it again.
++  if (pending_.empty() && !batch_failed_) {
++    SetWelcomePrefs(std::nullopt, profile_);
++  }
 +  page_->OnImportFinished(source_id, success);
 +}
 +
@@ -401,7 +513,7 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +}  // namespace eg::welcome
 --- /dev/null
 +++ b/chrome/browser/eg/webui/welcome/eg_welcome_page_handler.h
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,102 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -462,7 +574,8 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +  void ChoosePasswordsCsv(const std::string& source_id,
 +                          ChoosePasswordsCsvCallback callback) override;
 +  void ImportChromeProfiles(const std::vector<std::string>& source_ids) override;
-+  void FinishWelcome() override;
++  void FinishWelcome(bool use_online_services,
++                     FinishWelcomeCallback callback) override;
 +
 +  // ui::SelectFileDialog::Listener:
 +  void FileSelected(const ui::SelectedFileInfo& file, int index) override;
@@ -472,7 +585,9 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +  void OnSources(GetChromeProfilesCallback callback,
 +                 std::vector<ChromeSource> sources);
 +  void OnProgress(const std::string& source_id, uint8_t percent);
-+  void OnFinished(const std::string& source_id, bool success);
++  void OnFinished(const std::string& source_id,
++                  bool success,
++                  const base::FilePath& profile_path);
 +  // The file name the page shows for `source_id` ("" when none is chosen).
 +  std::string CsvName(const std::string& source_id) const;
 +
@@ -486,6 +601,12 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +  // Chosen password CSV per source id. Why kept here: the path never goes to
 +  // the renderer, only the file name does.
 +  std::map<std::string, base::FilePath> csv_paths_;
++  // Sources of the running import, and whether one of them failed.
++  std::set<std::string> pending_;
++  bool batch_failed_ = false;
++  // Xenon profiles this page imported into; Done writes the services choice
++  // to them too.
++  std::vector<base::FilePath> imported_profiles_;
 +  scoped_refptr<ui::SelectFileDialog> dialog_;
 +  std::string dialog_source_id_;
 +  ChoosePasswordsCsvCallback dialog_callback_;
@@ -698,8 +819,8 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +
 +.welcome-source input {
 +  accent-color: var(--eg-accent);
-+  height: var(--eg-size-md);
-+  width: var(--eg-size-md);
++  height: var(--eg-space-4);
++  width: var(--eg-space-4);
 +}
 +
 +.welcome a {
@@ -719,7 +840,7 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/welcome/resources/eg_welcome.html
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,59 @@
 +<!doctype html>
 +<!-- chrome://eg-welcome: Xenon first-run page (P2-15). Main action first: "Import from Chrome". -->
 +<html lang="en" dir="ltr">
@@ -764,6 +885,15 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +      </ul>
 +    </section>
 +
++    <section class="eg-panel eg-stack" aria-labelledby="services-title">
++      <h2 id="services-title">Online services</h2>
++      <div class="eg-row welcome-source">
++        <input type="checkbox" role="switch" id="services-switch" checked aria-describedby="services-help">
++        <label for="services-switch">Use Xenon's online services</label>
++      </div>
++      <p class="eg-muted" id="services-help">Filter list updates, extension downloads and spellcheck. Turn off to stay fully offline.</p>
++    </section>
++
 +    <div class="eg-row welcome-actions">
 +      <button type="button" class="eg-btn" id="done-button">Done</button>
 +    </div>
@@ -772,7 +902,7 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +</html>
 --- /dev/null
 +++ b/chrome/browser/eg/webui/welcome/resources/eg_welcome.ts
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,168 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -807,6 +937,7 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +const importButton = byId<HTMLButtonElement>('import-button');
 +const status = byId<HTMLElement>('import-status');
 +const doneButton = byId<HTMLButtonElement>('done-button');
++const servicesSwitch = byId<HTMLInputElement>('services-switch');
 +
 +// Why a map: events name the source by id; the row shows its result.
 +const results = new Map<string, HTMLElement>();
@@ -819,6 +950,8 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +
 +function updateImportButton() {
 +  importButton.disabled = pending.size > 0 || checkedIds().length === 0;
++  // Why: leaving mid-import would hide which profiles failed.
++  doneButton.disabled = pending.size > 0;
 +}
 +
 +function showSources(sources: ChromeProfileSource[]) {
@@ -850,6 +983,8 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +    csv.addEventListener('click', () => choosePasswords(source, csv));
 +    const result = document.createElement('span');
 +    result.className = 'eg-muted welcome-result';
++    // Why polite: each row's result is announced when it changes.
++    result.setAttribute('aria-live', 'polite');
 +    results.set(source.sourceId, result);
 +    row.append(box, label, csv, result);
 +    list.append(row);
@@ -870,7 +1005,7 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +        fileName ? `Passwords: ${fileName}` : 'Add passwords CSV';
 +    button.setAttribute(
 +        'aria-label',
-+        fileName ? `Passwords CSV for ${source.name}: ${fileName}. Change file` :
++        fileName ? `Passwords: ${fileName}, for ${source.name}. Change file` :
 +                   `Add passwords CSV for ${source.name}`);
 +  } finally {
 +    button.disabled = false;
@@ -920,8 +1055,11 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +  handler.importChromeProfiles(ids);
 +});
 +
-+doneButton.addEventListener('click', () => {
-+  handler.finishWelcome();
++doneButton.addEventListener('click', async () => {
++  doneButton.disabled = true;
++  doneButton.setAttribute('aria-busy', 'true');
++  // Why wait for the reply: the prefs are saved before the page goes away.
++  await handler.finishWelcome(servicesSwitch.checked);
 +  // Why the new tab page: the welcome page is shown only until Done.
 +  window.location.href = 'chrome://newtab/';
 +});
