@@ -51,8 +51,10 @@ source_set("net") {
   deps = [
     ":policy",
     "//base",
+    "//chrome/browser/eg/prefs",
     "//chrome/browser/eg/shields:service",
     "//chrome/browser/profiles:profile",
+    "//components/prefs",
     "//mojo/public/cpp/base",
     "//mojo/public/cpp/bindings",
     "//mojo/public/cpp/system",

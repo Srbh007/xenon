@@ -46,12 +46,22 @@ struct ShieldsEngineAnswer {
 // The action for a request of `request_type` whose top-level site runs in
 // `mode`. `first_party`: the request's host shares the site's registrable
 // domain. Standard mode lets first-party requests through unless an
-// $important rule matched; a document is never answered with a redirect
-// resource (those are scripts and images), so it is blocked instead.
+// $important rule matched. A $redirect stub is served only when
+// `allow_stub` (subresources of documents; never a worker's main script)
+// and never for a document; otherwise the request is blocked.
 ShieldsAction DecideRequest(ShieldsMode mode,
                             std::string_view request_type,
                             bool first_party,
-                            const ShieldsEngineAnswer& answer);
+                            const ShieldsEngineAnswer& answer,
+                            bool allow_stub);
+
+// The action for a server redirect to a new URL, judged like a new request.
+// Never kRedirect: the stub cannot replace a redirect already under way, so
+// a matching $redirect rule blocks it.
+ShieldsAction DecideRedirect(ShieldsMode mode,
+                             std::string_view request_type,
+                             bool first_party,
+                             const ShieldsEngineAnswer& answer);
 
 }  // namespace eg::shields
 

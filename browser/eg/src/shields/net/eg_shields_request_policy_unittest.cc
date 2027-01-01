@@ -51,43 +51,85 @@ TEST(EgShieldsRequestPolicyTest, DocumentTypes) {
 
 TEST(EgShieldsRequestPolicyTest, OffAndNoMatchAllow) {
   EXPECT_EQ(ShieldsAction::kAllow,
-            DecideRequest(ShieldsMode::kOff, "script", false, Answer(true)));
+            DecideRequest(ShieldsMode::kOff, "script", false,
+                          Answer(true),
+                          /*allow_stub=*/true));
   EXPECT_EQ(ShieldsAction::kAllow,
             DecideRequest(ShieldsMode::kStrict, "script", false,
-                          Answer(false)));
+                          Answer(false),
+                          /*allow_stub=*/true));
 }
 
 TEST(EgShieldsRequestPolicyTest, StandardSparesFirstParty) {
   EXPECT_EQ(ShieldsAction::kBlock,
             DecideRequest(ShieldsMode::kStandard, "script", false,
-                          Answer(true)));
+                          Answer(true),
+                          /*allow_stub=*/true));
   EXPECT_EQ(ShieldsAction::kAllow,
             DecideRequest(ShieldsMode::kStandard, "script", true,
-                          Answer(true)));
+                          Answer(true),
+                          /*allow_stub=*/true));
   EXPECT_EQ(ShieldsAction::kAllow,
             DecideRequest(ShieldsMode::kStandard, "main_frame", true,
-                          Answer(true)));
+                          Answer(true),
+                          /*allow_stub=*/true));
   // $important still applies to a site's own requests.
   EXPECT_EQ(ShieldsAction::kBlock,
             DecideRequest(ShieldsMode::kStandard, "script", true,
-                          Answer(true, /*important=*/true)));
+                          Answer(true, /*important=*/true),
+                          /*allow_stub=*/true));
 }
 
 TEST(EgShieldsRequestPolicyTest, StrictBlocksFirstPartyAndPages) {
   EXPECT_EQ(ShieldsAction::kBlock,
-            DecideRequest(ShieldsMode::kStrict, "script", true, Answer(true)));
+            DecideRequest(ShieldsMode::kStrict, "script", true,
+                          Answer(true),
+                          /*allow_stub=*/true));
   EXPECT_EQ(ShieldsAction::kBlock,
             DecideRequest(ShieldsMode::kStrict, "main_frame", true,
-                          Answer(true)));
+                          Answer(true),
+                          /*allow_stub=*/true));
 }
 
 TEST(EgShieldsRequestPolicyTest, RedirectOnlyForSubresources) {
   EXPECT_EQ(ShieldsAction::kRedirect,
             DecideRequest(ShieldsMode::kStandard, "script", false,
-                          Answer(true, false, /*has_redirect=*/true)));
+                          Answer(true, false, /*has_redirect=*/true),
+                          /*allow_stub=*/true));
   EXPECT_EQ(ShieldsAction::kBlock,
             DecideRequest(ShieldsMode::kStrict, "sub_frame", false,
-                          Answer(true, false, /*has_redirect=*/true)));
+                          Answer(true, false, /*has_redirect=*/true),
+                          /*allow_stub=*/true));
+}
+
+TEST(EgShieldsRequestPolicyTest, NoStubWhereNotAllowed) {
+  // A worker's main script (or anything outside a document) is blocked.
+  EXPECT_EQ(ShieldsAction::kBlock,
+            DecideRequest(ShieldsMode::kStandard, "script", false,
+                          Answer(true, false, /*has_redirect=*/true),
+                          /*allow_stub=*/false));
+}
+
+TEST(EgShieldsRequestPolicyTest, RedirectsAreCheckedLikeRequests) {
+  EXPECT_EQ(ShieldsAction::kAllow,
+            DecideRedirect(ShieldsMode::kStandard, "script", false,
+                           Answer(false)));
+  EXPECT_EQ(ShieldsAction::kBlock,
+            DecideRedirect(ShieldsMode::kStandard, "script", false,
+                           Answer(true)));
+  EXPECT_EQ(ShieldsAction::kAllow,
+            DecideRedirect(ShieldsMode::kStandard, "image", true,
+                           Answer(true)));
+  EXPECT_EQ(ShieldsAction::kAllow,
+            DecideRedirect(ShieldsMode::kOff, "script", false, Answer(true)));
+  // A $redirect rule on a redirect target blocks; no stub mid-redirect.
+  EXPECT_EQ(ShieldsAction::kBlock,
+            DecideRedirect(ShieldsMode::kStrict, "script", false,
+                           Answer(true, false, /*has_redirect=*/true)));
+  // A page redirected to a blocked page in strict mode is blocked.
+  EXPECT_EQ(ShieldsAction::kBlock,
+            DecideRedirect(ShieldsMode::kStrict, "main_frame", true,
+                           Answer(true)));
 }
 
 }  // namespace eg::shields

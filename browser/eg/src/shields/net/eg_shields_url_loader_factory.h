@@ -9,12 +9,12 @@
 // request it asks EgAdblockService (whose engine runs on its own sequence,
 // never on the UI thread) and then blocks the request
 // (net::ERR_BLOCKED_BY_CLIENT), answers it with the $redirect resource, or
-// sends it on, adding the $csp directives to a document response. The
-// top-level site's Shields mode (P3-07, eg_shields_site_mode.h) decides how
-// strict it is; off sends every request straight on.
+// sends it on, adding the $csp directives to a document response. Each
+// server redirect is checked again before the page sees it. The top-level
+// site's Shields mode (P3-07, eg_shields_site_mode.h) decides how strict it
+// is; off sends every request straight on.
 //
-// Not covered yet: redirects the server answers with are followed without a
-// new check, and $removeparam rewrites are not applied.
+// Not covered yet: $removeparam rewrites are not applied.
 
 #ifndef CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_URL_LOADER_FACTORY_H_
 #define CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_URL_LOADER_FACTORY_H_
@@ -42,9 +42,11 @@ namespace eg::shields {
 
 // Adds the Shields proxy to `factory_builder` for the factory types whose
 // requests come from web pages and workers (navigations, document, worker
-// and service worker subresources). Downloads, prefetch, DevTools and early
-// hints are left alone. `frame` (may be null, e.g. for workers) is the tab's
-// frame whose blocked count (eg_shields_blocked_counter.h) goes up.
+// and service worker subresources, prefetch and early hints). Downloads and
+// DevTools are left alone, and nothing is added when eg.shields.enabled is
+// off for the profile or the page is not a web site. `frame` (may be null,
+// e.g. for workers) is the tab's frame whose blocked count
+// (eg_shields_blocked_counter.h) goes up.
 // `request_initiator` and `isolation_info` are the factory's, used to find
 // the top-level site when a request does not say. UI thread only.
 void MaybeProxyURLLoaderFactory(

@@ -40,10 +40,14 @@ class EgShieldsBlockedCounter
   ~EgShieldsBlockedCounter() override = default;
 
   void Increment() { ++count_; }
+  void IncrementNextPage() { ++next_page_count_; }
   int count() const { return count_; }
 
   // content::WebContentsObserver:
-  void PrimaryPageChanged(content::Page& page) override { count_ = 0; }
+  void PrimaryPageChanged(content::Page& page) override {
+    count_ = next_page_count_;
+    next_page_count_ = 0;
+  }
 
  private:
   friend class content::WebContentsUserData<EgShieldsBlockedCounter>;
@@ -54,6 +58,8 @@ class EgShieldsBlockedCounter
   }
 
   int count_ = 0;
+  // Blocked top-level navigations, shown once the error page commits.
+  int next_page_count_ = 0;
 
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
@@ -74,7 +80,8 @@ const ProfileCounts* GetProfileCounts(const Profile* profile) {
       profile->GetUserData(kProfileCountsKey));
 }
 
-void CountForTab(const content::GlobalRenderFrameHostId& frame_id) {
+void CountForTab(const content::GlobalRenderFrameHostId& frame_id,
+                 bool for_next_page) {
   content::RenderFrameHost* frame = content::RenderFrameHost::FromID(frame_id);
   if (!frame) {
     return;
@@ -84,8 +91,13 @@ void CountForTab(const content::GlobalRenderFrameHostId& frame_id) {
   if (!web_contents) {
     return;
   }
-  EgShieldsBlockedCounter::GetOrCreateForWebContents(web_contents)
-      ->Increment();
+  EgShieldsBlockedCounter* counter =
+      EgShieldsBlockedCounter::GetOrCreateForWebContents(web_contents);
+  if (for_next_page) {
+    counter->IncrementNextPage();
+  } else {
+    counter->Increment();
+  }
 }
 
 }  // namespace
@@ -121,7 +133,8 @@ uint32_t GetSiteBlockedCount(const Profile* profile,
 void RecordBlockedRequest(
     Profile* profile,
     const std::string& site_key,
-    const std::optional<content::GlobalRenderFrameHostId>& frame_id) {
+    const std::optional<content::GlobalRenderFrameHostId>& frame_id,
+    bool for_next_page) {
   if (profile) {
     auto* counts =
         static_cast<ProfileCounts*>(profile->GetUserData(kProfileCountsKey));
@@ -141,7 +154,7 @@ void RecordBlockedRequest(
     }
   }
   if (frame_id) {
-    CountForTab(*frame_id);
+    CountForTab(*frame_id, for_next_page);
   }
 }
 

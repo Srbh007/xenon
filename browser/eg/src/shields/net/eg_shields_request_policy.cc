@@ -64,7 +64,8 @@ bool IsDocumentRequestType(std::string_view request_type) {
 ShieldsAction DecideRequest(ShieldsMode mode,
                             std::string_view request_type,
                             bool first_party,
-                            const ShieldsEngineAnswer& answer) {
+                            const ShieldsEngineAnswer& answer,
+                            bool allow_stub) {
   if (mode == ShieldsMode::kOff || !answer.matched) {
     return ShieldsAction::kAllow;
   }
@@ -73,10 +74,19 @@ ShieldsAction DecideRequest(ShieldsMode mode,
   if (mode == ShieldsMode::kStandard && first_party && !answer.important) {
     return ShieldsAction::kAllow;
   }
-  if (answer.has_redirect && !IsDocumentRequestType(request_type)) {
+  if (answer.has_redirect && allow_stub &&
+      !IsDocumentRequestType(request_type)) {
     return ShieldsAction::kRedirect;
   }
   return ShieldsAction::kBlock;
+}
+
+ShieldsAction DecideRedirect(ShieldsMode mode,
+                             std::string_view request_type,
+                             bool first_party,
+                             const ShieldsEngineAnswer& answer) {
+  return DecideRequest(mode, request_type, first_party, answer,
+                       /*allow_stub=*/false);
 }
 
 }  // namespace eg::shields

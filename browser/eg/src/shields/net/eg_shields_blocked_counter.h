@@ -6,8 +6,8 @@
 // stub. One record feeds two views:
 // - per tab, for the address bar Shields row (P5-01): the page the tab shows
 //   now; it starts at 0 each time the primary page changes. A blocked
-//   top-level navigation is not counted there (its error page is a new
-//   page), nor are worker requests (no tab);
+//   top-level navigation counts on the page that replaces it (the error
+//   page). Worker requests (no tab) are not counted per tab;
 // - per profile since the browser started, in total and per top-level site
 //   (serialized origin, the eg.shields.sites key), for chrome://eg-shields
 //   (P3-17). Kept in memory only, never written to disk.
@@ -46,11 +46,14 @@ uint32_t GetSiteBlockedCount(const Profile* profile,
                              const std::string& site_key);
 
 // Called by the proxy for each blocked or stubbed request. `frame_id` is the
-// tab's frame, if any; `site_key` the top-level site. UI thread only.
+// tab's frame, if any; `site_key` the top-level site. `for_next_page`: a
+// top-level navigation was blocked, so the tab's next page gets the count.
+// UI thread only.
 void RecordBlockedRequest(
     Profile* profile,
     const std::string& site_key,
-    const std::optional<content::GlobalRenderFrameHostId>& frame_id);
+    const std::optional<content::GlobalRenderFrameHostId>& frame_id,
+    bool for_next_page);
 
 }  // namespace eg::shields
 
