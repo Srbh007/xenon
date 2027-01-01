@@ -28,3 +28,6 @@ npx playwright test --project=sync       # P4-16, also needs EG_SYNC_BIN
   Chrome's real folder. It is always skipped on the owner's PC, so the audit's "E2E features" line shows WARN there.
 - The sync test reads the local server's database with `node:sqlite`, so it needs Node 22.13 or newer.
 - The page labels the tests look for are in `helpers/pages.ts`.
+
+## Known limits of the re-auth test
+The password re-auth test expects Windows' sign-in prompt (CredentialUIBroker.exe) to start after the click. On a runner with no interactive desktop or no Windows Hello / password set up, the prompt never appears, so the test fails there for a real reason, not a flaky one. Run it on a desktop session.
