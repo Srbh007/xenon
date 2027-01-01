@@ -73,3 +73,11 @@ webui/settings-eg-section.patch
 # window) instead of the profile menu. The profile menu stays on the avatar button and on
 # Helium's shortcuts page without a default key.
 profiles/quick-switcher.patch
+# Build 5 lane 7 (P2-07, P5-04). P2-07: Chromium 159 already asks for Windows Hello or PIN before
+# show, copy and export (PasswordsPrivateDelegateImpl::AuthenticateUser), so reauth-defaults only
+# turns on kFillOnAccountSelect (DM10). leak-check-hibp: LeakDetectionCheckFactoryImpl creates
+# EgHibpLeakCheck (Have I Been Pwned range lookup, 5 hex chars of the SHA-1) instead of Google's
+# check, and CanStartLeakCheck reads kPasswordLeakDetectionEnabled again (ungoogled made it false).
+# The leak dialog's "Check passwords" opens the saved-passwords list (Checkup's bulk check needs Google).
+passwords/reauth-defaults.patch
+passwords/leak-check-hibp.patch

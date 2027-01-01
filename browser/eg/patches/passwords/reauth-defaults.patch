@@ -1,0 +1,14 @@
+--- a/components/password_manager/core/browser/features/password_features.cc
++++ b/components/password_manager/core/browser/features/password_features.cc
+@@ -103,9 +103,10 @@ BASE_FEATURE(kFetchChangePasswordUrlForPasswordChange,
+ #endif
+ );
+ 
++// Xenon (P2-07, DM10, F32): fill only after the user picks an account.
+ BASE_FEATURE(kFillOnAccountSelect,
+              "fill-on-account-select",
+-             base::FEATURE_DISABLED_BY_DEFAULT);
++             base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+ #if BUILDFLAG(IS_IOS)
+ BASE_FEATURE(kIosCleanupHangingPasswordFormExtractionRequests,

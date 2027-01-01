@@ -1,0 +1,53 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon leaked-password check (P5-04, F28): Have I Been Pwned range lookup.
+# "range" is pure logic (hashing and reply parsing) so its unit test runs
+# without a browser; "leak_check" is the LeakDetectionCheck that sends it.
+source_set("range") {
+  visibility = [ ":*" ]
+  sources = [
+    "eg_hibp_range.cc",
+    "eg_hibp_range.h",
+  ]
+  public_deps = [ "//url" ]
+  deps = [
+    "//base",
+    "//crypto",
+  ]
+}
+
+source_set("leak_check") {
+  # Why components/: LeakDetectionCheckFactoryImpl is the one place Chromium
+  # creates single leak checks (passwords/leak-check-hibp.patch). This target
+  # depends only on components and services, so the edge makes no cycle.
+  visibility = [ "//components/password_manager/core/browser/leak_detection:*" ]
+  sources = [
+    "eg_hibp_leak_check.cc",
+    "eg_hibp_leak_check.h",
+  ]
+  public_deps = [
+    "//base",
+    "//components/password_manager/core/browser/leak_detection:leak_detection_interface_headers",
+  ]
+  deps = [
+    ":range",
+    "//components/password_manager/core/browser:password_form",
+    "//net",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
+  ]
+}
+
+# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
+# comes later; the target is ready for that one-line dep.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_hibp_range_unittest.cc" ]
+  deps = [
+    ":range",
+    "//testing/gtest",
+    "//url",
+  ]
+}
