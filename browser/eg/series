@@ -38,3 +38,9 @@ profiles/profile-color-titlebar.patch
 # profiles. startup-set's hunks sit next to link-rules' lines, so keep this order.
 profiles/link-rules.patch
 profiles/startup-set.patch
+# Build 5 lane 12 (P3-16, P5-09). ram-meter adds the RAM meter toolbar button (total private memory
+# of every browser process, opens chrome://eg-memory) and fades sleeping tab icons to 60%;
+# toolbar-layout applies eg.toolbar.buttons. toolbar-layout's hunks sit next to ram-meter's lines,
+# so keep this order.
+memory/ram-meter.patch
+ui/toolbar-layout.patch
