@@ -6,9 +6,9 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 
 --- a/chrome/browser/ui/startup/BUILD.gn
 +++ b/chrome/browser/ui/startup/BUILD.gn
-@@ -235,6 +235,7 @@
-       "//chrome/browser/custom_handlers",
+@@ -236,6 +236,7 @@
        "//chrome/browser/eg/links",
+       "//chrome/browser/eg/profile_lock",
        "//chrome/browser/eg/startup",
 +      "//chrome/browser/eg/webui:hosts",
        "//chrome/browser/extensions",

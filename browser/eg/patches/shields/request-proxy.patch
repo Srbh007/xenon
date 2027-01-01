@@ -1,15 +1,3 @@
---- a/chrome/browser/BUILD.gn
-+++ b/chrome/browser/BUILD.gn
-@@ -1114,6 +1114,9 @@
-     "//chrome/browser/data_sharing",
-     "//chrome/browser/devtools",
-     "//chrome/browser/digital_credentials",
-+
-+    # Xenon (P3-06): chrome_content_browser_client.cc installs the Shields request proxy.
-+    "//chrome/browser/eg/shields/net",
-     "//chrome/browser/enterprise/connectors/device_trust:features",
-     "//chrome/browser/enterprise/network_header_injection",
-     "//chrome/browser/enterprise/platform_auth:features",
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
 @@ -98,6 +98,7 @@

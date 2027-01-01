@@ -48,10 +48,15 @@
  }
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1151,6 +1151,7 @@
+@@ -1151,6 +1151,12 @@
      "//chrome/browser/data_sharing",
      "//chrome/browser/devtools",
      "//chrome/browser/digital_credentials",
++
++    # Xenon: the one place for EG deps of :core (profile lock P5-05, Shields
++    # request proxy P3-06 in chrome_content_browser_client.cc, WebUI host B5-D5).
++    "//chrome/browser/eg/profile_lock:unlock",
++    "//chrome/browser/eg/shields/net",
 +    "//chrome/browser/eg/webui:host",
      "//chrome/browser/enterprise/connectors/device_trust:features",
      "//chrome/browser/enterprise/network_header_injection",

@@ -9,16 +9,6 @@ Why: reuses Chromium's device re-auth (the password manager's). The low layer
 (chrome/browser/eg/profile_lock) has no UI deps; the Windows prompt is linked
 into //chrome/browser:core and installed from BrowserProcessImpl.
 
---- a/chrome/browser/BUILD.gn
-+++ b/chrome/browser/BUILD.gn
-@@ -1151,6 +1151,7 @@
-     "//chrome/browser/data_sharing",
-     "//chrome/browser/devtools",
-     "//chrome/browser/digital_credentials",
-+    "//chrome/browser/eg/profile_lock:unlock",
-     "//chrome/browser/enterprise/connectors/device_trust:features",
-     "//chrome/browser/enterprise/network_header_injection",
-     "//chrome/browser/enterprise/platform_auth:features",
 --- a/chrome/browser/browser_process_impl.cc
 +++ b/chrome/browser/browser_process_impl.cc
 @@ -60,6 +60,7 @@
