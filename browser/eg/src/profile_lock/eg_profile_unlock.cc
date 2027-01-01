@@ -30,7 +30,6 @@
 #include "components/prefs/pref_service.h"
 #include "ui/aura/window.h"
 #include "ui/gfx/native_ui_types.h"
-#include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
 
 namespace eg::profile_lock {
@@ -54,16 +53,22 @@ std::u16string PromptMessage(const Profile* profile) {
                                                {name}, nullptr);
 }
 
-// The profile picker's own window, or null when the picker is closed. Why
-// GetViewForTesting(): it is the only accessor ProfilePicker exposes for its
-// view (it returns the live picker view, nothing test-only happens in it).
-gfx::NativeWindow GetPickerWindow() {
-  if (!ProfilePicker::IsOpen()) {
-    return gfx::NativeWindow();
+// Asks through the credential prompt owned by the profile picker. Why look
+// the picker up here, inside the posted task, and not earlier: the picker may
+// have closed in between, and a stored window could be gone. Why on this
+// thread: that is how Chromium runs this prompt, so it stays attached to our
+// window.
+bool AuthenticateOverPicker(const std::u16string& message) {
+  views::Widget* const widget = ProfilePicker::GetWidget();
+  const gfx::NativeWindow picker =
+      widget ? widget->GetNativeWindow() : gfx::NativeWindow();
+  if (!picker) {
+    LOG(WARNING) << "EG profile lock: the profile picker closed before the "
+                    "unlock prompt";
+    return false;
   }
-  views::View* const view = ProfilePicker::GetViewForTesting();
-  views::Widget* const widget = view ? view->GetWidget() : nullptr;
-  return widget ? widget->GetNativeWindow() : gfx::NativeWindow();
+  return password_manager_util_win::AuthenticateUser(
+      picker, message, g_browser_process->local_state());
 }
 
 // Runs the authenticator's answer on a fresh task, and deletes the
@@ -81,13 +86,10 @@ void ShowWindowsPrompt(Profile* profile, base::OnceCallback<void(bool)> done) {
   const std::u16string message = PromptMessage(profile);
 
   // The picker is where the user just picked the profile: the prompt belongs
-  // on it. Why on this thread: that is how Chromium runs this prompt, so it
-  // stays attached to our window.
-  if (const gfx::NativeWindow picker = GetPickerWindow()) {
+  // on it.
+  if (ProfilePicker::IsOpen()) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTaskAndReplyWithResult(
-        FROM_HERE,
-        base::BindOnce(&password_manager_util_win::AuthenticateUser, picker,
-                       message, g_browser_process->local_state()),
+        FROM_HERE, base::BindOnce(&AuthenticateOverPicker, message),
         std::move(done));
     return;
   }

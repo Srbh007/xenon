@@ -1,14 +1,79 @@
 Purpose: P5-05 profile lock with Windows Hello (F20). A profile whose
-EgProfileMeta.lock_with_hello is true asks for Windows Hello or the Windows
-password before its first window opens, from every opener: the window opener
-(profiles::OpenBrowserWindowForProfile), startup and second launches
-(ProcessCmdLineImpl, before the app, toast, jump list and Omnibox Everywhere
-branches), the startup restore (CanOpenProfileOnStartup) and the fallback
-profile choice. A UI lock, not encryption.
+EgProfileMeta.lock_with_hello is true gets no window until the user passed
+Windows Hello or the Windows password. Central check:
+GetBrowserWindowCreationStatusForProfile() refuses a window for a locked,
+closed profile, so every opener that checks the status fails gently. Openers
+that should ask go through profiles::OpenBrowserWindowForProfile(), which
+prompts and retries: the picker, startup and second launches (ProcessCmdLineImpl,
+before the app, toast, jump list and Omnibox Everywhere branches), the tray
+(background mode), Settings-for-profile. Unchecked window creators reachable
+without a window of the profile (chrome_pages, download_crx_util) now check.
+A UI lock, not encryption.
 Why: reuses Chromium's device re-auth (the password manager's). The low layer
 (chrome/browser/eg/profile_lock) has no UI deps; the Windows prompt is linked
 into //chrome/browser:core and installed from BrowserProcessImpl.
 
+--- a/chrome/browser/background/extensions/BUILD.gn
++++ b/chrome/browser/background/extensions/BUILD.gn
+@@ -61,6 +61,7 @@
+     "//chrome/app/theme:chrome_unscaled_resources_grit",
+     "//chrome/browser:browser_process",
+     "//chrome/browser/background",
++    "//chrome/browser/eg/profile_lock",
+     "//chrome/browser/extensions",
+     "//chrome/browser/glic",
+     "//chrome/browser/lifetime",
+--- a/chrome/browser/background/extensions/background_mode_manager.cc
++++ b/chrome/browser/background/extensions/background_mode_manager.cc
+@@ -29,6 +29,7 @@
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/background/extensions/background_application_list_model.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/profile_lock/eg_profile_lock.h"
+ #include "chrome/browser/extensions/extension_service.h"
+ #include "chrome/browser/glic/public/glic_enabling.h"
+ #include "chrome/browser/lifetime/application_lifetime_desktop.h"
+@@ -158,6 +159,15 @@
+     default:
+       CHECK(!command_id_handler_vector_->at(command_id).is_null(),
+             base::NotFatalUntil::M161);
++      // EG (P5-05): a background app of a profile locked with Windows Hello
++      // and closed launches only after the prompt: the picker shows, where
++      // picking the profile asks. (The app's own window would otherwise
++      // open without it, or be refused.)
++      if (eg::profile_lock::ShouldAskToUnlock(profile_)) {
++        ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
++            ProfilePicker::EntryPoint::kBackgroundModeManager));
++        break;
++      }
+       command_id_handler_vector_->at(command_id).Run();
+       break;
+   }
+@@ -619,6 +629,11 @@
+   if (entry->IsSigninRequired()) {
+     return nullptr;
+   }
++  // EG (P5-05): nor for a profile locked with Windows Hello and closed; the
++  // callers then show the profile picker, where picking it asks first.
++  if (eg::profile_lock::ShouldAskToUnlock(most_recent_profile)) {
++    return nullptr;
++  }
+ 
+   return profile_background_data->second.get();
+ }
+@@ -669,6 +684,12 @@
+       CHECK(KeepAliveRegistry::GetInstance()->IsKeepingAlive(),
+             base::NotFatalUntil::M161);
+ 
++      // EG (P5-05): `bmd` is null for a locked profile (see above).
++      if (!bmd) {
++        ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
++            ProfilePicker::EntryPoint::kBackgroundModeManager));
++        break;
++      }
+       chrome::ShowSettingsSubPage(bmd->GetBrowserWindow(),
+                                   chrome::kChromeUISystemInfoHost);
+       break;
 --- a/chrome/browser/browser_process_impl.cc
 +++ b/chrome/browser/browser_process_impl.cc
 @@ -60,6 +60,7 @@
@@ -34,6 +99,22 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
  }
  
  void BrowserProcessImpl::CreateIconManager() {
+--- a/chrome/browser/download/download_crx_util.cc
++++ b/chrome/browser/download/download_crx_util.cc
+@@ -76,6 +76,13 @@
+       // handles having an empty ExtensionInstallPrompt.
+       return nullptr;
+ #else
++      // EG (P5-05): a profile that may not get a window now (locked with
++      // Windows Hello) gets no install dialog; the caller handles an empty
++      // prompt, as on Android.
++      if (GetBrowserWindowCreationStatusForProfile(*profile) !=
++          BrowserWindowInterface::CreationStatus::kOk) {
++        return nullptr;
++      }
+       browser = CreateBrowserWindow(BrowserWindowCreateParams(
+           BrowserWindowInterface::TYPE_NORMAL, profile, true));
+ #endif
 --- a/chrome/browser/profiles/BUILD.gn
 +++ b/chrome/browser/profiles/BUILD.gn
 @@ -559,6 +559,7 @@
@@ -90,6 +171,154 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
    // If |always_create| is false, and we have a |callback| to run, check
    // whether a browser already exists so that we can run the callback. We don't
    // want to rely on the observer listening to OnBrowserSetLastActive in this
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -1717,6 +1717,7 @@
+       "//chrome/browser/file_system_access",
+       "//chrome/browser/policy",
+       "//chrome/browser/profiles:profile",
++      "//chrome/browser/profiles:profile_manager",
+       "//chrome/browser/signin",
+       "//chrome/browser/ui/browser_window",
+       "//chrome/browser/ui/browser_window:create_browser_window",
+--- a/chrome/browser/ui/browser_window/internal/BUILD.gn
++++ b/chrome/browser/ui/browser_window/internal/BUILD.gn
+@@ -77,6 +77,7 @@
+       "//chrome/browser/collaboration",
+       "//chrome/browser/contextual_tasks:ui",
+       "//chrome/browser/devtools",
++      "//chrome/browser/eg/profile_lock",
+       "//chrome/browser/glic",
+       "//chrome/browser/glic/browser_ui",
+       "//chrome/browser/glic/browser_ui/activity_list_bubble:controller",
+--- a/chrome/browser/ui/browser_window/internal/create_browser_window_non_android.cc
++++ b/chrome/browser/ui/browser_window/internal/create_browser_window_non_android.cc
+@@ -8,6 +8,7 @@
+ #include "base/task/single_thread_task_runner.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/devtools/devtools_window.h"
++#include "chrome/browser/eg/profile_lock/eg_profile_lock.h"
+ #include "chrome/browser/prefs/incognito_mode_prefs.h"
+ #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -181,6 +182,15 @@
+     return BrowserWindowInterface::CreationStatus::kErrorProfileUnsuitable;
+   }
+ 
++  // EG (P5-05): no window for a profile locked with Windows Hello until the
++  // user passed the prompt (or it already has a window). This catches every
++  // opener that checks this status (extension windows and tabs APIs, app and
++  // web-app launches, navigation, OpenEmptyWindow and so the tray); openers
++  // that should ask go through profiles::OpenBrowserWindowForProfile().
++  if (eg::profile_lock::BlocksWindowCreation(&profile)) {
++    return BrowserWindowInterface::CreationStatus::kErrorProfileUnsuitable;
++  }
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   if (IsOnKioskSplashScreen()) {
+     return BrowserWindowInterface::CreationStatus::kErrorLoadingKiosk;
+--- a/chrome/browser/ui/chrome_pages.cc
++++ b/chrome/browser/ui/chrome_pages.cc
+@@ -7,11 +7,13 @@
+ #include <stddef.h>
+ 
+ #include <memory>
++#include <string>
+ #include <string_view>
+ 
+ #include "base/containers/fixed_flat_map.h"
+ #include "base/containers/map_util.h"
+ #include "base/feature_list.h"
++#include "base/functional/bind.h"
+ #include "base/logging.h"
+ #include "base/metrics/user_metrics.h"
+ #include "base/strings/escape.h"
+@@ -28,6 +30,7 @@
+ #include "chrome/browser/file_system_access/file_system_access_features.h"
+ #include "chrome/browser/policy/profile_policy_connector.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_window.h"
+ #include "chrome/browser/signin/account_consistency_mode_manager.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/browser_window.h"
+@@ -313,6 +316,12 @@
+   BrowserWindowInterface* browser =
+       ProfileBrowserCollection::GetForProfile(profile)->FindTabbedBrowser();
+   if (!browser) {
++    // EG (P5-05): a profile that may not get a window now (locked with
++    // Windows Hello, shutting down) gets none; the callers handle null.
++    if (GetBrowserWindowCreationStatusForProfile(*profile) !=
++        BrowserWindowInterface::CreationStatus::kOk) {
++      return nullptr;
++    }
+     return CreateBrowserWindow(BrowserWindowCreateParams(profile, true));
+   }
+   return browser;
+@@ -481,6 +490,21 @@
+   DCHECK(!chromeos::settings::IsOSSettingsSubPage(sub_page)) << sub_page;
+ #endif
+   BrowserWindowInterface* browser = GetOrCreateBrowserForProfile(profile);
++  if (!browser) {
++    // EG (P5-05): open the profile the way that asks for Windows Hello
++    // first, then show the page.
++    profiles::OpenBrowserWindowForProfile(
++        base::BindOnce(
++            [](const std::string& sub_page, BrowserWindowInterface* opened) {
++              if (opened) {
++                ShowSettingsSubPageInTabbedBrowser(opened, sub_page);
++              }
++            },
++            std::string(sub_page)),
++        /*always_create=*/false, /*is_new_profile=*/false,
++        /*open_command_line_urls=*/false, profile);
++    return;
++  }
+   ShowSettingsSubPageInTabbedBrowser(browser, sub_page);
+ }
+ 
+@@ -498,6 +522,10 @@
+ void ShowPageWithPromoForProfile(Profile* profile,
+                                  ShowPromoInPage::Params promo_params) {
+   BrowserWindowInterface* browser = GetOrCreateBrowserForProfile(profile);
++  // EG (P5-05): no promo for a profile that may not get a window.
++  if (!browser) {
++    return;
++  }
+   ShowPromoInPage::Start(browser, std::move(promo_params));
+ }
+ 
+@@ -701,6 +729,10 @@
+ 
+ void ShowSharedTabGroupActivity(Profile* profile) {
+   auto* browser = GetOrCreateBrowserForProfile(profile);
++  // EG (P5-05): nothing to show in a profile that may not get a window.
++  if (!browser) {
++    return;
++  }
+   ShowSingletonTab(browser,
+                    GURL(data_sharing::features::kActivityLogsURL.Get()));
+ }
+--- a/chrome/browser/ui/profiles/profile_picker.h
++++ b/chrome/browser/ui/profiles/profile_picker.h
+@@ -23,6 +23,7 @@
+ namespace views {
+ class View;
+ class WebView;
++class Widget;
+ }  // namespace views
+ 
+ enum class StartupProfileMode;
+@@ -328,6 +329,10 @@
+   // Returns whether the Profile picker is showing and active.
+   static bool IsActive();
+ 
++  // EG (P5-05): the picker's widget, or null when it is closed. Owns the
++  // Windows Hello prompt when a locked profile is picked.
++  static views::Widget* GetWidget();
++
+   // Returns the global profile picker view for testing.
+   static views::View* GetViewForTesting();
+ 
 --- a/chrome/browser/ui/startup/BUILD.gn
 +++ b/chrome/browser/ui/startup/BUILD.gn
 @@ -234,6 +234,7 @@
@@ -184,7 +413,19 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
  #if !BUILDFLAG(IS_ANDROID)
    // Try to focus an existing window/tab if --focus is present.
    if (std::optional<bool> focus_result = MaybeHandleFocusRequest(
-@@ -1896,7 +1957,9 @@
+@@ -1514,7 +1575,10 @@
+     // when Chrome was closed. In this case, pick a different open profile
+     // to be the active one, since the Guest profile is never added to the
+     // list of open profiles.
+-    if (last_used_profile->IsGuestSession()) {
++    // EG (P5-05): a locked last-used profile stays closed (skipped above), so,
++    // as for Guest, an opened profile becomes the one to activate.
++    if (last_used_profile->IsGuestSession() ||
++        eg::profile_lock::ShouldAskToUnlock(last_used_profile)) {
+       last_used_profile = profile;
+     }
+ #endif
+@@ -1896,7 +1960,9 @@
      // Return any profile that is not locked.
      ProfileAttributesEntry* entry =
          storage->GetProfileAttributesWithPath(profile->GetPath());
@@ -195,7 +436,7 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
        return {profile, StartupProfileMode::kBrowserWindow};
      }
    }
-@@ -1913,7 +1976,8 @@
+@@ -1913,7 +1979,8 @@
    for (ProfileAttributesEntry* entry : storage->GetAllProfilesAttributes()) {
      if (!entry->IsSigninRequired()) {
        Profile* profile = profile_manager->GetProfile(entry->GetPath());
@@ -205,12 +446,28 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
          return {profile, StartupProfileMode::kBrowserWindow};
        }
      }
+--- a/chrome/browser/ui/views/profiles/profile_picker_view.cc
++++ b/chrome/browser/ui/views/profiles/profile_picker_view.cc
+@@ -275,6 +275,11 @@
+ }
+ 
+ // static
++views::Widget* ProfilePicker::GetWidget() {
++  return g_profile_picker_view ? g_profile_picker_view->GetWidget() : nullptr;
++}
++
++// static
+ views::View* ProfilePicker::GetViewForTesting() {
+   return g_profile_picker_view;
+ }
 --- /dev/null
 +++ b/chrome/browser/eg/profile_lock/BUILD.gn
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,85 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
++
++import("//chrome/common/features.gni")
 +
 +# Xenon profile lock with Windows Hello (P5-05, F20). "meta" is pure logic
 +# (no browser deps) so its unit test runs without a browser. "profile_lock"
@@ -239,13 +496,18 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +    ":meta",
 +    "//chrome/browser:browser_process",
 +    "//chrome/browser/eg/prefs",
++    "//chrome/browser/lifetime:termination_notification",
 +    "//chrome/browser/profiles:profile",
 +    "//chrome/browser/profiles:profile_manager",
 +    "//chrome/browser/profiles:profile_util",
 +    "//chrome/browser/profiles/keep_alive",
 +    "//chrome/browser/ui/browser_window",
++    "//chrome/common:buildflags",
 +    "//components/prefs",
 +  ]
++  if (enable_session_service) {
++    deps += [ "//chrome/browser/sessions" ]
++  }
 +}
 +
 +source_set("unlock") {
@@ -288,7 +550,7 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/profile_lock/eg_profile_lock.cc
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,309 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -297,28 +559,40 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +
 +#include <map>
 +#include <memory>
++#include <set>
 +#include <string>
 +#include <utility>
 +
++#include "base/callback_list.h"
 +#include "base/check.h"
 +#include "base/functional/bind.h"
 +#include "base/location.h"
 +#include "base/logging.h"
 +#include "base/no_destructor.h"
++#include "base/scoped_observation.h"
 +#include "base/task/sequenced_task_runner.h"
 +#include "base/time/time.h"
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/eg/prefs/eg_prefs.h"
 +#include "chrome/browser/eg/profile_lock/eg_profile_lock_meta.h"
++#include "chrome/browser/lifetime/termination_notification.h"
 +#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 +#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_attributes_entry.h"
 +#include "chrome/browser/profiles/profile_attributes_storage.h"
 +#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 +#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
++#include "chrome/common/buildflags.h"
 +#include "components/prefs/pref_service.h"
 +#include "components/prefs/scoped_user_pref_update.h"
++
++#if BUILDFLAG(ENABLE_SESSION_SERVICE)
++#include "chrome/browser/sessions/session_restore.h"
++#endif
 +
 +namespace eg::profile_lock {
 +
@@ -330,9 +604,90 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +  return *grants;
 +}
 +
++// Profiles the user unlocked in this run of the browser, by folder. Lets a
++// session restore started right after an unlock finish its windows even when
++// it outlasts the grant. UI thread only.
++std::set<base::FilePath>& UnlockedThisRun() {
++  static base::NoDestructor<std::set<base::FilePath>> unlocked;
++  return *unlocked;
++}
++
++// Uses up a grant as soon as the first window of its profile exists, so a
++// window closed right away does not leave the profile open for the rest of
++// kUnlockGrantLifetime. Observes only while a grant exists.
++class GrantWatcher : public BrowserCollectionObserver {
++ public:
++  static GrantWatcher& Get() {
++    static base::NoDestructor<GrantWatcher> watcher;
++    return *watcher;
++  }
++
++  void StartIfNeeded() {
++    if (app_terminating_) {
++      return;
++    }
++    if (!terminating_subscription_) {
++      terminating_subscription_ = browser_shutdown::AddAppTerminatingCallback(
++          base::BindOnce(&GrantWatcher::OnAppTerminating,
++                         base::Unretained(this)));
++    }
++    GlobalBrowserCollection* const collection =
++        GlobalBrowserCollection::GetInstance();
++    if (collection && !observation_.IsObserving()) {
++      observation_.Observe(collection);
++    }
++  }
++
++  // Stops observing once no grant is left (used up or gone stale).
++  void StopIfIdle() {
++    if (UnlockGrants().empty()) {
++      observation_.Reset();
++    }
++  }
++
++  // BrowserCollectionObserver:
++  void OnBrowserCreated(BrowserWindowInterface* browser) override {
++    Profile* const profile = browser ? browser->GetProfile() : nullptr;
++    if (!profile) {
++      return;
++    }
++    // Why post: other observers of this creation (the profile's own browser
++    // collection among them) run after us; the grant must hold until the
++    // window counts as open.
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(&GrantWatcher::EndGrant, base::Unretained(this),
++                       profile->GetOriginalProfile()->GetPath()));
++  }
++
++ private:
++  friend class base::NoDestructor<GrantWatcher>;
++  GrantWatcher() = default;
++
++  void EndGrant(const base::FilePath& profile_path);
++
++  // Why: the browser collection goes away during shutdown, before this
++  // never-destroyed watcher; stop observing it first, and grant nothing more.
++  void OnAppTerminating() {
++    app_terminating_ = true;
++    observation_.Reset();
++    UnlockGrants().clear();
++  }
++
++  bool app_terminating_ = false;
++  base::CallbackListSubscription terminating_subscription_;
++  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
++      observation_{this};
++};
++
 +UnlockPrompt& Prompt() {
 +  static base::NoDestructor<UnlockPrompt> prompt;
 +  return *prompt;
++}
++
++void GrantWatcher::EndGrant(const base::FilePath& profile_path) {
++  UnlockGrants().erase(profile_path);
++  StopIfIdle();
 +}
 +
 +// One prompt on screen, keyed by profile folder in Pending().
@@ -389,6 +744,8 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +    return;
 +  }
 +  UnlockGrants()[profile_path] = base::TimeTicks::Now();
++  UnlockedThisRun().insert(profile_path);
++  GrantWatcher::Get().StartIfNeeded();
 +  std::move(pending.done).Run(profile);
 +}
 +
@@ -447,9 +804,30 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +    // that first window only; closing the window and opening again asks.
 +    if (has_window || !recently_unlocked) {
 +      UnlockGrants().erase(grant);
++      GrantWatcher::Get().StopIfIdle();
 +    }
 +  }
 +  return MustAskToUnlock(/*locked=*/true, has_window, recently_unlocked);
++}
++
++bool BlocksWindowCreation(Profile* profile) {
++  if (!profile) {
++    return false;
++  }
++  Profile* const original = profile->GetOriginalProfile();
++  if (!ShouldAskToUnlock(original)) {
++    return false;
++  }
++#if BUILDFLAG(ENABLE_SESSION_SERVICE)
++  // Why: a session restore started after the user passed the prompt can
++  // create its first window after the grant lapsed; refusing it would hit
++  // the CHECK in Chromium's restore code.
++  if (UnlockedThisRun().contains(original->GetPath()) &&
++      SessionRestore::IsRestoring(original)) {
++    return false;
++  }
++#endif
++  return true;
 +}
 +
 +void SetUnlockPrompt(UnlockPrompt prompt) {
@@ -484,7 +862,7 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +}  // namespace eg::profile_lock
 --- /dev/null
 +++ b/chrome/browser/eg/profile_lock/eg_profile_lock.h
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,76 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -535,6 +913,13 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +// to the first window agrees. UI thread only.
 +bool ShouldAskToUnlock(Profile* profile);
 +
++// For GetBrowserWindowCreationStatusForProfile(): true when no window may be
++// created for `profile` (or the original profile of an incognito one) now,
++// because it is locked, has no window and was not just unlocked. Callers that
++// get the error status fail gently; openers that should ask use
++// profiles::OpenBrowserWindowForProfile(), which shows the prompt.
++bool BlocksWindowCreation(Profile* profile);
++
 +// The UI that asks the user: shows a prompt for `profile` and runs the
 +// callback with true when the user passed it. Set once by the UI layer at
 +// startup (eg::profile_lock::InstallUnlockPrompt()).
@@ -544,7 +929,8 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +
 +// Asks to unlock `profile` through the installed prompt. Runs `done`
 +// asynchronously with `profile` after the user passed (the unlock is granted
-+// for kUnlockGrantLifetime), or with nullptr when they cancelled or failed,
++// until the profile's first window is created, at most kUnlockGrantLifetime),
++// or with nullptr when they cancelled or failed,
 +// when a prompt for this profile is already showing, or when no prompt is
 +// installed (fails closed). Keeps the profile loaded only while the prompt
 +// shows: after a cancel the profile may unload. UI thread only.
@@ -733,7 +1119,7 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +}  // namespace eg::profile_lock
 --- /dev/null
 +++ b/chrome/browser/eg/profile_lock/eg_profile_unlock.cc
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,133 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -766,7 +1152,6 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +#include "components/prefs/pref_service.h"
 +#include "ui/aura/window.h"
 +#include "ui/gfx/native_ui_types.h"
-+#include "ui/views/view.h"
 +#include "ui/views/widget/widget.h"
 +
 +namespace eg::profile_lock {
@@ -790,16 +1175,22 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +                                               {name}, nullptr);
 +}
 +
-+// The profile picker's own window, or null when the picker is closed. Why
-+// GetViewForTesting(): it is the only accessor ProfilePicker exposes for its
-+// view (it returns the live picker view, nothing test-only happens in it).
-+gfx::NativeWindow GetPickerWindow() {
-+  if (!ProfilePicker::IsOpen()) {
-+    return gfx::NativeWindow();
++// Asks through the credential prompt owned by the profile picker. Why look
++// the picker up here, inside the posted task, and not earlier: the picker may
++// have closed in between, and a stored window could be gone. Why on this
++// thread: that is how Chromium runs this prompt, so it stays attached to our
++// window.
++bool AuthenticateOverPicker(const std::u16string& message) {
++  views::Widget* const widget = ProfilePicker::GetWidget();
++  const gfx::NativeWindow picker =
++      widget ? widget->GetNativeWindow() : gfx::NativeWindow();
++  if (!picker) {
++    LOG(WARNING) << "EG profile lock: the profile picker closed before the "
++                    "unlock prompt";
++    return false;
 +  }
-+  views::View* const view = ProfilePicker::GetViewForTesting();
-+  views::Widget* const widget = view ? view->GetWidget() : nullptr;
-+  return widget ? widget->GetNativeWindow() : gfx::NativeWindow();
++  return password_manager_util_win::AuthenticateUser(
++      picker, message, g_browser_process->local_state());
 +}
 +
 +// Runs the authenticator's answer on a fresh task, and deletes the
@@ -817,13 +1208,10 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +  const std::u16string message = PromptMessage(profile);
 +
 +  // The picker is where the user just picked the profile: the prompt belongs
-+  // on it. Why on this thread: that is how Chromium runs this prompt, so it
-+  // stays attached to our window.
-+  if (const gfx::NativeWindow picker = GetPickerWindow()) {
++  // on it.
++  if (ProfilePicker::IsOpen()) {
 +    base::SequencedTaskRunner::GetCurrentDefault()->PostTaskAndReplyWithResult(
-+        FROM_HERE,
-+        base::BindOnce(&password_manager_util_win::AuthenticateUser, picker,
-+                       message, g_browser_process->local_state()),
++        FROM_HERE, base::BindOnce(&AuthenticateOverPicker, message),
 +        std::move(done));
 +    return;
 +  }
@@ -867,7 +1255,7 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +}  // namespace eg::profile_lock
 --- /dev/null
 +++ b/chrome/browser/eg/profile_lock/eg_profile_unlock.h
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,39 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -883,6 +1271,8 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +#ifndef CHROME_BROWSER_EG_PROFILE_LOCK_EG_PROFILE_UNLOCK_H_
 +#define CHROME_BROWSER_EG_PROFILE_LOCK_EG_PROFILE_UNLOCK_H_
 +
++#include "build/build_config.h"
++
 +namespace eg::profile_lock {
 +
 +// Installs the Windows prompt. Called once from
@@ -892,7 +1282,15 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +// True when this PC has a Windows sign-in (password, PIN or Windows Hello)
 +// that a prompt can check. Without one Chromium's prompt lets everyone in, so
 +// the eg-profiles page warns before it turns the lock on.
++#if BUILDFLAG(IS_WIN)
 +bool CanLock();
++#else
++// Why false: only the Windows prompt exists, so elsewhere a lock could never
++// be passed.
++inline bool CanLock() {
++  return false;
++}
++#endif  // BUILDFLAG(IS_WIN)
 +
 +}  // namespace eg::profile_lock
 +
