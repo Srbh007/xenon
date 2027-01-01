@@ -12,7 +12,6 @@ import("//mojo/public/tools/bindings/mojom.gni")
 
 mojom("mojom") {
   sources = [ "eg_cosmetic_filters.mojom" ]
-  public_deps = [ "//url/mojom:url_mojom_gurl" ]
 }
 
 # Pure logic (JSON, CSS, site mode), so the unit test needs no browser.

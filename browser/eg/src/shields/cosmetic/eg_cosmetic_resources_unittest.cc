@@ -9,6 +9,7 @@
 
 #include <optional>
 #include <string>
+#include <deque>
 #include <utility>
 #include <vector>
 
@@ -23,7 +24,8 @@ TEST(EgCosmeticResourcesTest, ParsesEngineJson) {
       R"({"hide_selectors":[".ad-banner","#ad-top"],)"
       R"("procedural_actions":[)"
       R"("{\"selector\":[{\"type\":\"css-selector\",\"arg\":\".promo\"}],)"
-      R"(\"action\":{\"type\":\"style\",\"arg\":\"opacity: 0\"}}",)"
+      R"(\"action\":{\"type\":\"style\",\"arg\":\"opacity: 0; )"
+      R"(height: 1px !important\"}}",)"
       R"("{\"selector\":[{\"type\":\"css-selector\",\"arg\":\".gone\"}],)"
       R"(\"action\":{\"type\":\"remove\"}}",)"
       R"("{\"selector\":[{\"type\":\"css-selector\",\"arg\":\"div\"},)"
@@ -34,8 +36,9 @@ TEST(EgCosmeticResourcesTest, ParsesEngineJson) {
   EXPECT_EQ((std::vector<std::string>{".ad-banner", "#ad-top"}),
             resources->hide_selectors);
   // The has-text filter needs script and is skipped.
-  EXPECT_EQ((std::vector<std::string>{".promo{opacity: 0}",
-                                      ".gone{display:none !important}"}),
+  EXPECT_EQ((std::vector<std::string>{
+                ".promo{opacity: 0 !important;height: 1px !important}",
+                ".gone{display:none !important}"}),
             resources->style_rules);
   EXPECT_EQ((std::vector<std::string>{".keep"}), resources->exceptions);
   EXPECT_EQ("window.x=1;", resources->injected_script);
@@ -87,6 +90,59 @@ TEST(EgCosmeticResourcesTest, SiteModeOffStopsFiltering) {
       ShouldFilterSite(false, sites, GURL("https://other.site.test/")));
   EXPECT_FALSE(ShouldFilterSite(true, sites, GURL("chrome://settings")));
   EXPECT_FALSE(ShouldFilterSite(true, sites, GURL()));
+}
+
+TEST(EgCosmeticResourcesTest, UnsafeSelectorsAreRejected) {
+  EXPECT_TRUE(IsSafeSelector("div.ad > a[href^=\"x(\"]"));
+  EXPECT_TRUE(IsSafeSelector(":is(.a, .b)"));
+  EXPECT_TRUE(IsSafeSelector(".a\\:b"));
+  EXPECT_FALSE(IsSafeSelector(""));
+  EXPECT_FALSE(IsSafeSelector(".a /* x"));
+  EXPECT_FALSE(IsSafeSelector(".a\\"));
+  EXPECT_FALSE(IsSafeSelector(":is(.a"));
+  EXPECT_FALSE(IsSafeSelector(".a)"));
+  EXPECT_FALSE(IsSafeSelector("[title=\"x]"));
+  EXPECT_FALSE(IsSafeSelector("a[b"));
+  EXPECT_FALSE(IsSafeSelector(".a{"));
+  EXPECT_FALSE(IsSafeSelector(".a;"));
+}
+
+TEST(EgCosmeticResourcesTest, BatchKeepsTheRestQueued) {
+  std::deque<std::string> classes;
+  for (size_t i = 0; i < kMaxClassIdBatch + 5; ++i) {
+    classes.push_back("c" + std::to_string(i));
+  }
+  classes.push_front(std::string(kMaxClassIdNameBytes + 1, 'x'));
+  std::deque<std::string> ids = {"", "main"};
+  std::vector<std::string> out_classes;
+  std::vector<std::string> out_ids;
+  TakeClassIdBatch(classes, ids, out_classes, out_ids);
+  EXPECT_EQ(kMaxClassIdBatch, out_classes.size());
+  EXPECT_EQ("c0", out_classes.front());
+  EXPECT_EQ(5u, classes.size());
+  EXPECT_EQ((std::vector<std::string>{"main"}), out_ids);
+
+  // The byte cap stops a batch before the count cap.
+  std::deque<std::string> big;
+  for (int i = 0; i < 300; ++i) {
+    big.push_back(std::string(250, static_cast<char>('a' + i % 26)));
+  }
+  std::deque<std::string> none;
+  out_classes.clear();
+  out_ids.clear();
+  TakeClassIdBatch(big, none, out_classes, out_ids);
+  EXPECT_EQ(kMaxClassIdBatchBytes / 250, out_classes.size());
+  EXPECT_FALSE(big.empty());
+}
+
+TEST(EgCosmeticResourcesTest, BrowserCapDropsOversizedNames) {
+  std::vector<std::string> classes = {"ok",
+                                      std::string(kMaxClassIdNameBytes + 1,
+                                                  'y')};
+  std::vector<std::string> ids(kMaxClassIdBatch + 10, "id");
+  CapClassIdBatch(classes, ids);
+  EXPECT_EQ((std::vector<std::string>{"ok"}), classes);
+  EXPECT_EQ(kMaxClassIdBatch, ids.size());
 }
 
 }  // namespace eg::shields

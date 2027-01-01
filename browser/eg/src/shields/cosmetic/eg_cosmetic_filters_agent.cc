@@ -4,7 +4,6 @@
 
 #include "chrome/browser/eg/shields/cosmetic/eg_cosmetic_filters_agent.h"
 
-#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -17,7 +16,6 @@
 #include "third_party/blink/public/mojom/script/script_evaluation_params.mojom-shared.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
 #include "third_party/blink/public/platform/task_type.h"
-#include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/platform/web_url.h"
 #include "third_party/blink/public/web/web_css_origin.h"
 #include "third_party/blink/public/web/web_document.h"
@@ -30,8 +28,8 @@ namespace eg::shields {
 
 namespace {
 
-// DOM-change scan limits (P3-08): one read a second, 30 minutes a page,
-// 10000 new classes and ids a page.
+// DOM-change scan limits (P3-08): one read a second while visible, 30
+// minutes a page, 10000 new classes and ids a page.
 constexpr base::TimeDelta kMutationScanInterval = base::Seconds(1);
 constexpr base::TimeDelta kMutationScanMaxAge = base::Minutes(30);
 constexpr size_t kMaxMutationItems = 10000;
@@ -39,23 +37,33 @@ constexpr size_t kMaxMutationItems = 10000;
 // Why an isolated world: the page cannot see or break the observer, and the
 // observer sees the same DOM. Why the Chrome-internal world: embedder world
 // ids are a fixed list; this one is Chrome's own, and the state lives under
-// one unique name in it. take() hands over at most 1000 of each per read.
+// one unique name in it. The observer only queues added subtrees (at most
+// 2000); take() walks them with a budget of 3000 elements a read, keeps an
+// unfinished walk for the next read, and hands over at most 1000 classes
+// and 1000 ids of at most 256 characters.
 constexpr char kObserverScript[] = R"JS((() => {
   if (window.__egCosmetic) return;
-  const MAX = 10000;
+  const MAX = 10000, MAX_ROOTS = 2000, WALK = 3000, BATCH = 1000;
+  const MAX_NAME = 256;
   const seenC = new Set(), seenI = new Set();
-  const st = {c: [], i: [], n: 0, done: false};
+  const st = {c: [], i: [], roots: [], cur: null, n: 0, done: false};
   let obs = null;
-  const stop = () => { st.done = true; if (obs) obs.disconnect(); };
+  const stop = () => {
+    st.done = true; st.roots.length = 0; st.cur = null;
+    if (obs) obs.disconnect();
+  };
   const add = (el) => {
-    if (st.done || !el || el.nodeType !== 1) return;
+    if (st.done) return;
     const id = el.id;
-    if (typeof id === 'string' && id && !seenI.has(id)) {
+    if (typeof id === 'string' && id && id.length <= MAX_NAME &&
+        !seenI.has(id)) {
       seenI.add(id); st.i.push(id); st.n++;
     }
     if (el.classList) {
       for (const c of el.classList) {
-        if (!seenC.has(c)) { seenC.add(c); st.c.push(c); st.n++; }
+        if (c.length <= MAX_NAME && !seenC.has(c)) {
+          seenC.add(c); st.c.push(c); st.n++;
+        }
       }
     }
     if (st.n >= MAX) stop();
@@ -63,11 +71,14 @@ constexpr char kObserverScript[] = R"JS((() => {
   obs = new MutationObserver((records) => {
     for (const r of records) {
       if (st.done) return;
-      if (r.type === 'attributes') { add(r.target); continue; }
+      if (r.type === 'attributes') {
+        if (r.target.nodeType === 1) add(r.target);
+        continue;
+      }
       for (const node of r.addedNodes) {
-        if (node.nodeType !== 1) continue;
-        add(node);
-        for (const el of node.querySelectorAll('[class],[id]')) add(el);
+        if (node.nodeType === 1 && st.roots.length < MAX_ROOTS) {
+          st.roots.push(node);
+        }
       }
     }
   });
@@ -75,7 +86,24 @@ constexpr char kObserverScript[] = R"JS((() => {
       attributes: true, attributeFilter: ['class', 'id']});
   window.__egCosmetic = {
     take() {
-      return {c: st.c.splice(0, 1000), i: st.i.splice(0, 1000),
+      let budget = WALK;
+      while (budget > 0 && !st.done) {
+        if (!st.cur) {
+          const root = st.roots.shift();
+          if (!root) break;
+          if (!root.isConnected) continue;
+          st.cur = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+          add(st.cur.currentNode);
+          budget--;
+        }
+        let el = null;
+        while (budget > 0 && !st.done && (el = st.cur.nextNode())) {
+          add(el);
+          budget--;
+        }
+        if (budget > 0) st.cur = null;
+      }
+      return {c: st.c.splice(0, BATCH), i: st.i.splice(0, BATCH),
               done: st.done && !st.c.length && !st.i.length};
     },
     stop,
@@ -95,21 +123,10 @@ void AppendStringList(const base::DictValue& dict,
     return;
   }
   for (const base::Value& value : *list) {
-    if (value.is_string() && !value.GetString().empty()) {
+    if (value.is_string()) {
       out.push_back(value.GetString());
     }
   }
-}
-
-// Why user origin: user !important rules beat the page's own !important
-// rules, so a page cannot undo a hide rule from its stylesheet.
-void InsertUserStylesheet(blink::WebDocument document,
-                          const std::string& css) {
-  if (css.empty()) {
-    return;
-  }
-  document.InsertStyleSheet(blink::WebString::FromUtf8(css),
-                            /*key=*/nullptr, blink::WebCssOrigin::kUser);
 }
 
 }  // namespace
@@ -120,26 +137,36 @@ EgCosmeticFiltersAgent::EgCosmeticFiltersAgent(
 
 EgCosmeticFiltersAgent::~EgCosmeticFiltersAgent() = default;
 
-void EgCosmeticFiltersAgent::DidCreateDocumentElement() {
-  // A new document: forget the previous one and its pending replies.
+void EgCosmeticFiltersAgent::ResetForNewDocument() {
   weak_ptr_factory_.InvalidateWeakPtrs();
-  mutation_timer_.Stop();
-  take_pending_ = false;
-  mutation_items_sent_ = 0;
   filters_.reset();
   active_ = false;
   generichide_ = false;
-  exceptions_.clear();
-  sent_classes_.clear();
-  sent_ids_.clear();
+  seen_classes_.clear();
+  seen_ids_.clear();
+  queued_classes_.clear();
+  queued_ids_.clear();
+  batch_in_flight_ = false;
+  generic_selectors_.clear();
+  generic_sheet_key_.reset();
+  mutation_timer_.Stop();
+  mutation_scan_on_ = false;
+  take_pending_ = false;
+  mutation_items_ = 0;
+}
+
+void EgCosmeticFiltersAgent::DidCreateDocumentElement() {
+  // A new document: forget the previous one and its pending replies.
+  ResetForNewDocument();
 
   blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
   if (!frame) {
     return;
   }
-  const GURL url = frame->GetDocument().Url();
   // Why http(s) only: about:blank, data: and chrome:// pages carry no ads
-  // the lists target, and Shields modes are keyed by web origins.
+  // the lists target, and Shields modes are keyed by web origins. The
+  // browser decides from its own URL; this check only saves the call.
+  const GURL url = frame->GetDocument().Url();
   if (!url.SchemeIsHTTPOrHTTPS()) {
     return;
   }
@@ -147,9 +174,10 @@ void EgCosmeticFiltersAgent::DidCreateDocumentElement() {
       filters_.BindNewPipeAndPassReceiver());
 
   // Why a sync call: scriptlets must be in place before the parser runs the
-  // page's first script; the engine answers in about a millisecond.
+  // page's first script. The browser answers "" at once while its engine is
+  // loading, so this never waits behind a list compile.
   std::string json;
-  if (!filters_->GetUrlCosmeticResources(url, &json) || json.empty()) {
+  if (!filters_->GetCosmeticResources(&json) || json.empty()) {
     filters_.reset();
     return;
   }
@@ -160,7 +188,6 @@ void EgCosmeticFiltersAgent::DidCreateDocumentElement() {
   }
   active_ = true;
   generichide_ = resources->generichide;
-  exceptions_ = std::move(resources->exceptions);
 
   if (!resources->injected_script.empty()) {
     // Main world: the scriptlets change what page scripts see (for example
@@ -169,27 +196,43 @@ void EgCosmeticFiltersAgent::DidCreateDocumentElement() {
     frame->ExecuteScript(blink::WebScriptSource(
         blink::WebString::FromUtf8(resources->injected_script)));
   }
-  InsertUserStylesheet(frame->GetDocument(),
-                       BuildHideStylesheet(resources->hide_selectors,
-                                           resources->style_rules));
+  const std::string css = BuildHideStylesheet(resources->hide_selectors,
+                                              resources->style_rules);
+  if (!css.empty()) {
+    // Why user origin: user !important rules beat the page's own
+    // !important rules, so a page cannot undo a hide rule.
+    frame->GetDocument().InsertStyleSheet(blink::WebString::FromUtf8(css),
+                                          /*key=*/nullptr,
+                                          blink::WebCssOrigin::kUser);
+  }
 }
 
 void EgCosmeticFiltersAgent::DidDispatchDOMContentLoadedEvent() {
-  QueryGenericSelectors();
+  ScanDocument();
   StartMutationScan();
 }
 
 void EgCosmeticFiltersAgent::DidFinishLoad() {
-  // Why again at load: scripts add most ad containers after DOMContentLoaded;
-  // only classes and ids not sent before go out.
-  QueryGenericSelectors();
+  // Why again at load: scripts add many ad containers after
+  // DOMContentLoaded; only names not seen before are queued.
+  ScanDocument();
+}
+
+void EgCosmeticFiltersAgent::WasHidden() {
+  page_hidden_ = true;
+  mutation_timer_.Stop();
+}
+
+void EgCosmeticFiltersAgent::WasShown() {
+  page_hidden_ = false;
+  ResumeMutationTimer();
 }
 
 void EgCosmeticFiltersAgent::OnDestruct() {
   delete this;
 }
 
-void EgCosmeticFiltersAgent::QueryGenericSelectors() {
+void EgCosmeticFiltersAgent::ScanDocument() {
   if (!active_ || generichide_ || !filters_.is_bound()) {
     return;
   }
@@ -207,9 +250,9 @@ void EgCosmeticFiltersAgent::QueryGenericSelectors() {
     if (++seen > kMaxClassIdQueryElements) {
       break;
     }
-    const std::string id = element.GetIdAttribute().Utf8();
+    std::string id = element.GetIdAttribute().Utf8();
     if (!id.empty()) {
-      ids.push_back(id);
+      ids.push_back(std::move(id));
     }
     const std::string class_attr =
         element.GetAttribute(blink::WebString::FromUtf8("class")).Utf8();
@@ -219,47 +262,85 @@ void EgCosmeticFiltersAgent::QueryGenericSelectors() {
       classes.emplace_back(name);
     }
   }
-  SendUnseen(classes, ids);
+  QueueUnseen(classes, ids);
+  SendNextBatch();
 }
 
-void EgCosmeticFiltersAgent::SendUnseen(
+size_t EgCosmeticFiltersAgent::QueueUnseen(
     const std::vector<std::string>& classes,
     const std::vector<std::string>& ids) {
-  std::vector<std::string> new_classes;
-  std::vector<std::string> new_ids;
+  size_t added = 0;
+  // Why drop long names here too: they can never match a rule and would
+  // only fill the batch the browser caps anyway.
   for (const std::string& name : classes) {
-    if (new_classes.size() >= kMaxClassIdBatch) {
-      break;
-    }
-    if (sent_classes_.insert(name).second) {
-      new_classes.push_back(name);
+    if (!name.empty() && name.size() <= kMaxClassIdNameBytes &&
+        seen_classes_.insert(name).second) {
+      queued_classes_.push_back(name);
+      ++added;
     }
   }
   for (const std::string& id : ids) {
-    if (new_ids.size() >= kMaxClassIdBatch) {
-      break;
-    }
-    if (sent_ids_.insert(id).second) {
-      new_ids.push_back(id);
+    if (!id.empty() && id.size() <= kMaxClassIdNameBytes &&
+        seen_ids_.insert(id).second) {
+      queued_ids_.push_back(id);
+      ++added;
     }
   }
-  if (new_classes.empty() && new_ids.empty()) {
+  return added;
+}
+
+void EgCosmeticFiltersAgent::SendNextBatch() {
+  if (!active_ || batch_in_flight_ || !filters_.is_bound()) {
     return;
   }
-  if (mutation_timer_.IsRunning()) {
-    mutation_items_sent_ += new_classes.size() + new_ids.size();
+  std::vector<std::string> classes;
+  std::vector<std::string> ids;
+  // Names past the batch limits stay queued for the next batch.
+  TakeClassIdBatch(queued_classes_, queued_ids_, classes, ids);
+  if (classes.empty() && ids.empty()) {
+    return;
   }
+  batch_in_flight_ = true;
   filters_->GetHiddenClassIdSelectors(
-      new_classes, new_ids, exceptions_,
+      classes, ids,
       base::BindOnce(&EgCosmeticFiltersAgent::OnGenericSelectors,
                      weak_ptr_factory_.GetWeakPtr()));
+}
+
+void EgCosmeticFiltersAgent::OnGenericSelectors(
+    const std::vector<std::string>& selectors) {
+  batch_in_flight_ = false;
+  blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
+  if (frame && !selectors.empty() &&
+      generic_selectors_.size() < kMaxHideSelectors) {
+    for (const std::string& selector : selectors) {
+      if (generic_selectors_.size() >= kMaxHideSelectors) {
+        break;
+      }
+      generic_selectors_.push_back(selector);
+    }
+    blink::WebDocument document = frame->GetDocument();
+    const blink::WebString css = blink::WebString::FromUtf8(
+        BuildHideStylesheet(generic_selectors_, /*style_rules=*/{}));
+    // Why one key: the generic sheet is replaced in place, so a long-lived
+    // page keeps one style sheet instead of one per batch.
+    if (generic_sheet_key_) {
+      document.RemoveInsertedStyleSheet(*generic_sheet_key_,
+                                        blink::WebCssOrigin::kUser);
+      document.InsertStyleSheet(css, &*generic_sheet_key_,
+                                blink::WebCssOrigin::kUser);
+    } else {
+      generic_sheet_key_ = document.InsertStyleSheet(
+          css, /*key=*/nullptr, blink::WebCssOrigin::kUser);
+    }
+  }
+  SendNextBatch();
 }
 
 void EgCosmeticFiltersAgent::StartMutationScan() {
   // Why the same gate as the first scan: no generic rules, no observer;
   // non-http(s) frames never become active.
-  if (!active_ || generichide_ || !filters_.is_bound() ||
-      mutation_timer_.IsRunning()) {
+  if (!active_ || generichide_ || !filters_.is_bound() || mutation_scan_on_) {
     return;
   }
   blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
@@ -270,23 +351,34 @@ void EgCosmeticFiltersAgent::StartMutationScan() {
       ISOLATED_WORLD_ID_CHROME_INTERNAL,
       blink::WebScriptSource(blink::WebString::FromUtf8(kObserverScript)),
       blink::BackForwardCacheAware::kAllow);
+  mutation_scan_on_ = true;
   mutation_scan_started_ = base::TimeTicks::Now();
   // Why the frame's task runner: it pauses while the page is frozen or in
-  // the back-forward cache, so a hidden page costs nothing.
+  // the back-forward cache.
   mutation_timer_.SetTaskRunner(
       render_frame()->GetTaskRunner(blink::TaskType::kInternalDefault));
+  ResumeMutationTimer();
+}
+
+void EgCosmeticFiltersAgent::ResumeMutationTimer() {
+  // Why not while hidden: a background tab needs no new hide rules until
+  // it is shown; the observer keeps collecting meanwhile.
+  if (!mutation_scan_on_ || page_hidden_ || mutation_timer_.IsRunning()) {
+    return;
+  }
   mutation_timer_.Start(FROM_HERE, kMutationScanInterval, this,
                         &EgCosmeticFiltersAgent::TakeMutations);
 }
 
 void EgCosmeticFiltersAgent::TakeMutations() {
   if (base::TimeTicks::Now() - mutation_scan_started_ > kMutationScanMaxAge ||
-      mutation_items_sent_ >= kMaxMutationItems) {
+      mutation_items_ >= kMaxMutationItems) {
     StopMutationScan();
     return;
   }
-  // Why: one read at a time; a slow page must not queue reads.
-  if (take_pending_) {
+  // Why: one read at a time, and none while a batch is still queued; a
+  // slow page must not pile up work.
+  if (take_pending_ || !queued_classes_.empty() || !queued_ids_.empty()) {
     return;
   }
   blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
@@ -319,7 +411,8 @@ void EgCosmeticFiltersAgent::OnMutationsTaken(
   std::vector<std::string> ids;
   AppendStringList(dict, "c", classes);
   AppendStringList(dict, "i", ids);
-  SendUnseen(classes, ids);
+  mutation_items_ += QueueUnseen(classes, ids);
+  SendNextBatch();
   if (dict.FindBool("done").value_or(false)) {
     StopMutationScan();
   }
@@ -327,6 +420,10 @@ void EgCosmeticFiltersAgent::OnMutationsTaken(
 
 void EgCosmeticFiltersAgent::StopMutationScan() {
   mutation_timer_.Stop();
+  if (!mutation_scan_on_) {
+    return;
+  }
+  mutation_scan_on_ = false;
   blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
   if (!frame) {
     return;
@@ -335,16 +432,6 @@ void EgCosmeticFiltersAgent::StopMutationScan() {
       ISOLATED_WORLD_ID_CHROME_INTERNAL,
       blink::WebScriptSource(blink::WebString::FromUtf8(kStopScript)),
       blink::BackForwardCacheAware::kAllow);
-}
-
-void EgCosmeticFiltersAgent::OnGenericSelectors(
-    const std::vector<std::string>& selectors) {
-  blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
-  if (!frame || selectors.empty()) {
-    return;
-  }
-  InsertUserStylesheet(frame->GetDocument(),
-                       BuildHideStylesheet(selectors, /*style_rules=*/{}));
 }
 
 }  // namespace eg::shields

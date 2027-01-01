@@ -58,7 +58,7 @@
  void BrowserProcessImpl::CreateIconManager() {
 --- /dev/null
 +++ b/chrome/browser/eg/shields/eg_adblock_service.cc
-@@ -0,0 +1,322 @@
+@@ -0,0 +1,339 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -269,6 +269,10 @@
 +    const GURL& url,
 +    CosmeticResourcesCallback callback) {
 +  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  if (!CosmeticQueriesReady()) {
++    std::move(callback).Run(std::string());
++    return;
++  }
 +  // Why Unretained: as in Match(), engine_ outlives every task posted here.
 +  engine_task_runner_->PostTaskAndReplyWithResult(
 +      FROM_HERE,
@@ -286,6 +290,10 @@
 +    std::vector<std::string> exceptions,
 +    SelectorsCallback callback) {
 +  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  if (!CosmeticQueriesReady()) {
++    std::move(callback).Run(std::vector<std::string>());
++    return;
++  }
 +  // Why Unretained: as in Match(), engine_ outlives every task posted here.
 +  engine_task_runner_->PostTaskAndReplyWithResult(
 +      FROM_HERE,
@@ -300,6 +308,13 @@
 +          base::Unretained(engine_.get()), std::move(classes), std::move(ids),
 +          std::move(exceptions)),
 +      std::move(callback));
++}
++
++bool EgAdblockService::CosmeticQueriesReady() const {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  return engine_loads_in_flight_ == 0 &&
++         (load_state_ == LoadState::kFromCache ||
++          load_state_ == LoadState::kCompiled);
 +}
 +
 +void EgAdblockService::Match(const GURL& url,
@@ -342,6 +357,7 @@
 +  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 +  const std::vector<FilterListEntry> lists = ReadFilterLists(*local_state_);
 +  cache_key_ = CacheKey(lists);
++  ++engine_loads_in_flight_;  // P3-08
 +  engine_task_runner_->PostTaskAndReplyWithResult(
 +      FROM_HERE,
 +      base::BindOnce(&LoadOnEngineSequence, base::Unretained(engine_.get()),
@@ -352,6 +368,7 @@
 +
 +void EgAdblockService::OnEngineLoaded(LoadState state) {
 +  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  --engine_loads_in_flight_;  // P3-08
 +  if (state == LoadState::kFailed && load_state_ != LoadState::kNotLoaded) {
 +    // The previous rules stay in the engine; keep their state too.
 +    LOG(ERROR) << "EG Shields: engine rebuild failed; old rules kept";
@@ -383,7 +400,7 @@
 +}  // namespace eg::shields
 --- /dev/null
 +++ b/chrome/browser/eg/shields/eg_adblock_service.h
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,144 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -467,19 +484,24 @@
 +  void Start();
 +
 +  // P3-08: cosmetic resources for a document at `url` (the engine's
-+  // UrlCosmeticResources() JSON; empty before the first load). `callback`
-+  // runs on this (UI) sequence.
++  // UrlCosmeticResources() JSON). While the engine is not loaded or a
++  // (re)load is queued, `callback` runs at once with "" so a renderer
++  // waiting on it never waits behind a list compile. Otherwise `callback`
++  // runs on this (UI) sequence after the engine query.
 +  using CosmeticResourcesCallback = base::OnceCallback<void(std::string)>;
 +  void GetUrlCosmeticResources(const GURL& url,
 +                               CosmeticResourcesCallback callback);
 +  // P3-08: generic class and id hide selectors for one batch of a page's
-+  // classes and ids. `callback` runs on this (UI) sequence.
++  // classes and ids; empty at once while the engine is loading, as above.
++  // `callback` runs on this (UI) sequence.
 +  using SelectorsCallback =
 +      base::OnceCallback<void(std::vector<std::string>)>;
 +  void GetHiddenClassIdSelectors(std::vector<std::string> classes,
 +                                 std::vector<std::string> ids,
 +                                 std::vector<std::string> exceptions,
 +                                 SelectorsCallback callback);
++  // P3-08: rules are loaded and no (re)load is queued on the engine.
++  bool CosmeticQueriesReady() const;
 +
 +  // Asks the engine about one request; `callback` runs on this (UI)
 +  // sequence. Before the first load finishes the answer is "not matched".
@@ -512,6 +534,9 @@
 +  base::OneShotTimer rebuild_timer_;
 +  std::string cache_key_;
 +  LoadState load_state_ = LoadState::kNotLoaded;
++  // P3-08: engine loads posted and not yet answered; cosmetic queries answer
++  // at once while any is pending.
++  int engine_loads_in_flight_ = 0;
 +
 +  SEQUENCE_CHECKER(sequence_checker_);
 +  base::WeakPtrFactory<EgAdblockService> weak_ptr_factory_{this};

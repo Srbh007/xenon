@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "base/json/json_reader.h"
+#include "base/strings/string_util.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -25,17 +26,102 @@ constexpr char kGenerichideKey[] = "generichide";
 constexpr char kSiteModeKey[] = "mode";
 constexpr char kSiteModeOff[] = "off";
 
-// Why: a selector is pasted into a stylesheet; braces or a semicolon would
-// let one bad list line end our rule and start another.
-bool IsSafeSelector(std::string_view selector) {
-  return !selector.empty() &&
-         selector.find_first_of("{};") == std::string_view::npos;
+constexpr char kImportant[] = "!important";
+
+// Why one scanner for selectors and declarations: both are pasted into our
+// stylesheet, so a comment start, a trailing backslash or an unbalanced
+// bracket or quote could swallow or break the rules after it.
+// `forbidden` lists characters not allowed outside quotes.
+bool IsBalancedCss(std::string_view text, std::string_view forbidden) {
+  if (text.empty() || text.find("/*") != std::string_view::npos) {
+    return false;
+  }
+  char quote = 0;
+  int parens = 0;
+  int brackets = 0;
+  for (size_t i = 0; i < text.size(); ++i) {
+    const char c = text[i];
+    if (c == '\\') {
+      if (i + 1 == text.size()) {
+        return false;  // Trailing backslash escapes what we append.
+      }
+      ++i;
+      continue;
+    }
+    if (quote) {
+      if (c == quote) {
+        quote = 0;
+      }
+      continue;
+    }
+    if (c == '"' || c == '\'') {
+      quote = c;
+    } else if (c == '(') {
+      ++parens;
+    } else if (c == ')') {
+      if (--parens < 0) {
+        return false;
+      }
+    } else if (c == '[') {
+      ++brackets;
+    } else if (c == ']') {
+      if (--brackets < 0) {
+        return false;
+      }
+    } else if (forbidden.find(c) != std::string_view::npos) {
+      return false;
+    }
+  }
+  return !quote && parens == 0 && brackets == 0;
 }
 
-// Why: a style() argument is pasted as declarations; braces would escape
-// the rule.
-bool IsSafeDeclarations(std::string_view style) {
-  return !style.empty() && style.find_first_of("{}") == std::string_view::npos;
+// Adds !important to each declaration of a style() argument, so the page's
+// own !important rules cannot undo it. Splits on ';' outside quotes and
+// parentheses. Returns "" when the text is unsafe.
+std::string ImportantDeclarations(std::string_view style) {
+  if (!IsBalancedCss(style, "{}")) {
+    return std::string();
+  }
+  std::vector<std::string_view> parts;
+  char quote = 0;
+  int parens = 0;
+  size_t start = 0;
+  for (size_t i = 0; i < style.size(); ++i) {
+    const char c = style[i];
+    if (c == '\\') {
+      ++i;
+    } else if (quote) {
+      quote = c == quote ? 0 : quote;
+    } else if (c == '"' || c == '\'') {
+      quote = c;
+    } else if (c == '(') {
+      ++parens;
+    } else if (c == ')') {
+      --parens;
+    } else if (c == ';' && parens == 0) {
+      parts.push_back(style.substr(start, i - start));
+      start = i + 1;
+    }
+  }
+  parts.push_back(style.substr(start));
+  std::string out;
+  for (std::string_view part : parts) {
+    const std::string_view decl =
+        base::TrimWhitespaceASCII(part, base::TRIM_ALL);
+    if (decl.empty()) {
+      continue;
+    }
+    if (!out.empty()) {
+      out += ";";
+    }
+    out += decl;
+    if (!base::EndsWith(decl, kImportant,
+                        base::CompareCase::INSENSITIVE_ASCII)) {
+      out += " ";
+      out += kImportant;
+    }
+  }
+  return out;
 }
 
 void AppendStrings(const base::ListValue* list,
@@ -90,11 +176,51 @@ std::string ProceduralToCssRule(std::string_view json) {
   }
   if (*action_type == "style") {
     const std::string* style = action->FindString("arg");
-    if (style && IsSafeDeclarations(*style)) {
-      return *selector + "{" + *style + "}";
+    if (style) {
+      const std::string declarations = ImportantDeclarations(*style);
+      if (!declarations.empty()) {
+        return *selector + "{" + declarations + "}";
+      }
     }
   }
   return std::string();
+}
+
+bool IsUsableName(const std::string& name) {
+  return !name.empty() && name.size() <= kMaxClassIdNameBytes;
+}
+
+// Moves usable names from `queue` to `out` within the count and byte caps.
+void TakeNames(std::deque<std::string>& queue,
+               std::vector<std::string>& out,
+               size_t& bytes) {
+  while (!queue.empty() && out.size() < kMaxClassIdBatch) {
+    if (!IsUsableName(queue.front())) {
+      queue.pop_front();
+      continue;
+    }
+    if (bytes + queue.front().size() > kMaxClassIdBatchBytes) {
+      return;  // Stays queued for the next batch.
+    }
+    bytes += queue.front().size();
+    out.push_back(std::move(queue.front()));
+    queue.pop_front();
+  }
+}
+
+void CapNames(std::vector<std::string>& names, size_t& bytes) {
+  std::vector<std::string> kept;
+  for (std::string& name : names) {
+    if (kept.size() >= kMaxClassIdBatch) {
+      break;
+    }
+    if (!IsUsableName(name) || bytes + name.size() > kMaxClassIdBatchBytes) {
+      continue;
+    }
+    bytes += name.size();
+    kept.push_back(std::move(name));
+  }
+  names = std::move(kept);
 }
 
 }  // namespace
@@ -145,6 +271,10 @@ std::optional<EgCosmeticResources> ParseCosmeticResources(
   return resources;
 }
 
+bool IsSafeSelector(std::string_view selector) {
+  return IsBalancedCss(selector, "{};");
+}
+
 std::string BuildHideStylesheet(const std::vector<std::string>& selectors,
                                 const std::vector<std::string>& style_rules) {
   std::string css;
@@ -160,6 +290,22 @@ std::string BuildHideStylesheet(const std::vector<std::string>& selectors,
     css += "\n";
   }
   return css;
+}
+
+void TakeClassIdBatch(std::deque<std::string>& classes,
+                      std::deque<std::string>& ids,
+                      std::vector<std::string>& out_classes,
+                      std::vector<std::string>& out_ids) {
+  size_t bytes = 0;
+  TakeNames(classes, out_classes, bytes);
+  TakeNames(ids, out_ids, bytes);
+}
+
+void CapClassIdBatch(std::vector<std::string>& classes,
+                     std::vector<std::string>& ids) {
+  size_t bytes = 0;
+  CapNames(classes, bytes);
+  CapNames(ids, bytes);
 }
 
 bool ShouldFilterSite(bool enabled,

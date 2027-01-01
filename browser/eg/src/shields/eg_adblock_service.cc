@@ -208,6 +208,10 @@ void EgAdblockService::GetUrlCosmeticResources(
     const GURL& url,
     CosmeticResourcesCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!CosmeticQueriesReady()) {
+    std::move(callback).Run(std::string());
+    return;
+  }
   // Why Unretained: as in Match(), engine_ outlives every task posted here.
   engine_task_runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
@@ -225,6 +229,10 @@ void EgAdblockService::GetHiddenClassIdSelectors(
     std::vector<std::string> exceptions,
     SelectorsCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!CosmeticQueriesReady()) {
+    std::move(callback).Run(std::vector<std::string>());
+    return;
+  }
   // Why Unretained: as in Match(), engine_ outlives every task posted here.
   engine_task_runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
@@ -239,6 +247,13 @@ void EgAdblockService::GetHiddenClassIdSelectors(
           base::Unretained(engine_.get()), std::move(classes), std::move(ids),
           std::move(exceptions)),
       std::move(callback));
+}
+
+bool EgAdblockService::CosmeticQueriesReady() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return engine_loads_in_flight_ == 0 &&
+         (load_state_ == LoadState::kFromCache ||
+          load_state_ == LoadState::kCompiled);
 }
 
 void EgAdblockService::Match(const GURL& url,
@@ -281,6 +296,7 @@ void EgAdblockService::LoadEngine() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const std::vector<FilterListEntry> lists = ReadFilterLists(*local_state_);
   cache_key_ = CacheKey(lists);
+  ++engine_loads_in_flight_;  // P3-08
   engine_task_runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
       base::BindOnce(&LoadOnEngineSequence, base::Unretained(engine_.get()),
@@ -291,6 +307,7 @@ void EgAdblockService::LoadEngine() {
 
 void EgAdblockService::OnEngineLoaded(LoadState state) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  --engine_loads_in_flight_;  // P3-08
   if (state == LoadState::kFailed && load_state_ != LoadState::kNotLoaded) {
     // The previous rules stay in the engine; keep their state too.
     LOG(ERROR) << "EG Shields: engine rebuild failed; old rules kept";
