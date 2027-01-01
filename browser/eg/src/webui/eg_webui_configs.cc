@@ -1,0 +1,32 @@
+// Copyright 2026 Electro Global. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/eg/webui/eg_webui_configs.h"
+
+#include <memory>
+
+#include "chrome/browser/eg/webui/eg_pages.mojom.h"
+#include "content/public/browser/web_ui_controller_interface_binder.h"
+#include "content/public/browser/webui_config_map.h"
+// EG-PAGES include: one line per page, sorted.
+#include "chrome/browser/eg/webui/profiles/eg_profiles_ui.h"
+
+namespace eg::webui {
+
+void RegisterWebUIConfigs() {
+  auto& map = content::WebUIConfigMap::GetInstance();
+  // EG-PAGES config: one line per page.
+  map.AddWebUIConfig(std::make_unique<EgProfilesUIConfig>());
+}
+
+void PopulateWebUIFrameBinders(
+    mojo::BinderMapWithContext<content::RenderFrameHost*>* map) {
+  // Why per controller type: a factory is reachable only from its own page,
+  // never from a web page or another WebUI.
+  // EG-PAGES binder: one line per page.
+  content::RegisterWebUIControllerInterfaceBinder<
+      eg::mojom::ProfilesPageHandlerFactory, EgProfilesUI>(map);
+}
+
+}  // namespace eg::webui

@@ -1,0 +1,28 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+import("//tools/grit/grit_rule.gni")
+
+# Xenon shared page styles (rule B7): tokens.css and global.css, copies of
+# design/ (tests/scripts/webui-shared-css.Tests.ps1 keeps them equal). Every
+# chrome://eg-* page serves them at eg-shared/ through AddSharedResources().
+grit("resources") {
+  source = "eg_shared_resources.grd"
+  outputs = [
+    "grit/eg_shared_resources.h",
+    "eg_shared_resources.pak",
+  ]
+  output_dir = "$root_gen_dir/chrome"
+}
+
+source_set("shared") {
+  # Why: only EG pages serve these files.
+  visibility = [ "//chrome/browser/eg/webui/*" ]
+  sources = [
+    "eg_webui_shared.cc",
+    "eg_webui_shared.h",
+  ]
+  public_deps = [ "//content/public/browser" ]
+  deps = [ ":resources" ]
+}
