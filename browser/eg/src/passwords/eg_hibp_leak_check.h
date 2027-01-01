@@ -1,0 +1,55 @@
+// Copyright 2026 Electro Global. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Xenon (EG) leaked-password check (P5-04, F28). Replaces Chromium's Google
+// lookupSingleLeak request, which needs a Google account, with the Have I
+// Been Pwned range lookup: one GET of the first 5 hex characters of the
+// password's SHA-1, no cookies, no username. Created by
+// LeakDetectionCheckFactoryImpl (passwords/leak-check-hibp.patch), so it runs
+// only when the "warn about leaked passwords" setting
+// (kPasswordLeakDetectionEnabled) is on and the profile is not off the record.
+
+#ifndef CHROME_BROWSER_EG_PASSWORDS_EG_HIBP_LEAK_CHECK_H_
+#define CHROME_BROWSER_EG_PASSWORDS_EG_HIBP_LEAK_CHECK_H_
+
+#include <memory>
+#include <optional>
+#include <string>
+
+#include "base/memory/scoped_refptr.h"
+#include "base/memory/weak_ptr.h"
+#include "components/password_manager/core/browser/leak_detection/leak_detection_check.h"
+
+namespace network {
+class SharedURLLoaderFactory;
+class SimpleURLLoader;
+}  // namespace network
+
+namespace eg::passwords {
+
+class EgHibpLeakCheck : public password_manager::LeakDetectionCheck {
+ public:
+  explicit EgHibpLeakCheck(
+      scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory);
+  ~EgHibpLeakCheck() override;
+
+  // LeakDetectionCheck:
+  void Start(password_manager::LeakDetectionInitiator initiator,
+             const password_manager::PasswordForm& credentials,
+             LeakDetectionCallback callback) override;
+
+ private:
+  // Why the suffix is bound here: it never leaves the PC and the password
+  // itself is not kept after Start().
+  void OnRangeResponse(std::string suffix, std::optional<std::string> body);
+
+  scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory_;
+  std::unique_ptr<network::SimpleURLLoader> loader_;
+  LeakDetectionCallback callback_;
+  base::WeakPtrFactory<EgHibpLeakCheck> weak_ptr_factory_{this};
+};
+
+}  // namespace eg::passwords
+
+#endif  // CHROME_BROWSER_EG_PASSWORDS_EG_HIBP_LEAK_CHECK_H_
