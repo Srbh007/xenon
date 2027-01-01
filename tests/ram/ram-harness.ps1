@@ -6,13 +6,27 @@
   the same number the EG toolbar meter and the RAM budget use (architecture 10),
   so Chrome today and Xenon later can be compared fairly.
 
-  MEASURE MODE ONLY. It reads the process list, command lines and performance
-  counters, nothing else. The owner's browser is open with real accounts, so the
-  script must never control the browser or look inside its data.
+  Measure mode (default): reads the process list, command lines and performance
+  counters, nothing else. The owner's browser is open with real accounts, so
+  this mode never controls a browser or looks inside its data.
 
-  Exit codes: 0 = report written, 3 = the browser is not running.
+  Scripted mode (-Scripted, P3-18): starts one Xenon build with N profiles x M
+  tabs in a throwaway user-data folder, measures only the processes it started
+  (and their children), then stops exactly those processes by PID. Safety:
+  - -Exe must be a full path to an exe whose ProductName is "Xenon"; any other
+    browser (Chrome, Edge, ...) is refused, so the owner's browsers never start.
+  - -UserDataDir must sit under the Windows temp folder, must not be a link,
+    and must be empty or carry this harness's marker file. Real profile folders
+    are never read or written.
+  - Nothing is stopped by name; only PIDs this run started, checked by their
+    creation time, so a reused PID or another open Xenon is never touched.
+
+  Exit codes: 0 = report written, 2 = scripted input refused (nothing started),
+  3 = the browser is not running, 4 = the scripted build exited on its own.
 .EXAMPLE
   powershell -NoProfile -File tests/ram/ram-harness.ps1 -Browser chrome -Samples 3 -Label "my usual day"
+.EXAMPLE
+  powershell -NoProfile -File tests/ram/ram-harness.ps1 -Browser eg -Scripted -Exe D:\xenon\chrome.exe -UserDataDir $env:TEMP\xenon-ram-1 -Profiles 15 -Tabs 3
 #>
 [CmdletBinding()]
 param(
@@ -25,7 +39,20 @@ param(
     [ValidateRange(0, 3600)]
     [int]$IntervalSec = 2,
     [string]$Label = '',
-    [string]$OutDir
+    [string]$OutDir,
+    # Scripted mode (P3-18).
+    [switch]$Scripted,
+    [string]$UserDataDir,
+    [ValidateRange(1, 50)]
+    [int]$Profiles = 1,
+    [ValidateRange(1, 100)]
+    [int]$Tabs = 1,
+    [string[]]$Url = @('about:blank'),
+    [ValidateRange(0, 60)]
+    [int]$LaunchGapSec = 3,
+    [ValidateRange(0, 3600)]
+    [int]$SettleSec = 30,
+    [switch]$KeepUserData
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,7 +66,98 @@ if (-not $exeName.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase)) { $ex
 $processName = [IO.Path]::GetFileNameWithoutExtension($exeName)
 $typeNames = 'browser', 'renderer', 'gpu-process', 'utility', 'extension', 'crashpad', 'other'
 
+# Scripted mode: pid -> creation time of every process this run started or
+# that descends from one. Empty in measure mode.
+$script:Ours = @{}
+$script:RunStart = Get-Date
+$markerName = '.xenon-ram-harness'
+
+function Stop-Refused([string]$Why) {
+    Write-Host "Refused: $Why. Nothing was started."
+    exit 2
+}
+
+# True when $Path or a folder above it (up to $Stop) is a junction or symlink.
+function Test-LinkOnPath([string]$Path, [string]$Stop) {
+    $p = $Path
+    while ($p -and $p.Length -ge $Stop.Length) {
+        if (Test-Path -LiteralPath $p) {
+            $item = Get-Item -LiteralPath $p -Force
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $true }
+        }
+        $p = Split-Path -Parent $p
+    }
+    return $false
+}
+
+function Assert-ScriptedInput {
+    if ($Browser -ne 'eg') { Stop-Refused '-Scripted starts only a Xenon build (-Browser eg)' }
+    if (-not $Exe -or -not [IO.Path]::IsPathRooted($Exe)) { Stop-Refused '-Exe must be a full path to a Xenon build' }
+    if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { Stop-Refused "-Exe not found: $Exe" }
+    $product = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe).ProductName
+    if ($product -ne 'Xenon') { Stop-Refused "-Exe is not a Xenon build (ProductName '$product')" }
+
+    if (-not $UserDataDir -or -not [IO.Path]::IsPathRooted($UserDataDir)) { Stop-Refused '-UserDataDir must be a full path' }
+    $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+    $dir = [IO.Path]::GetFullPath($UserDataDir).TrimEnd('\')
+    if (-not $dir.StartsWith($temp, [StringComparison]::OrdinalIgnoreCase) -or $dir.Length -le $temp.Length) {
+        Stop-Refused "-UserDataDir must be a folder inside the temp folder ($temp)"
+    }
+    if (Test-LinkOnPath $dir $temp.TrimEnd('\')) { Stop-Refused '-UserDataDir or a folder above it is a link' }
+    if (Test-Path -LiteralPath $dir) {
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { Stop-Refused '-UserDataDir is a file' }
+        $items = @(Get-ChildItem -LiteralPath $dir -Force)
+        $marked = Test-Path -LiteralPath (Join-Path $dir $markerName) -PathType Leaf
+        if ($items.Count -gt 0 -and -not $marked) { Stop-Refused '-UserDataDir is not empty and was not made by this harness' }
+    }
+    return $dir
+}
+
+# Adds every live child of a known process (created after its parent) to
+# $script:Ours. Called often so a short-lived middle process is not missed.
+function Update-Ours {
+    $all = @(Get-CimInstance Win32_Process)
+    $added = $true
+    while ($added) {
+        $added = $false
+        foreach ($p in $all) {
+            $id = [int]$p.ProcessId
+            $parent = [int]$p.ParentProcessId
+            if ($script:Ours.ContainsKey($id) -or -not $script:Ours.ContainsKey($parent)) { continue }
+            if ($p.CreationDate -lt $script:Ours[$parent]) { continue }
+            $script:Ours[$id] = $p.CreationDate
+            $added = $true
+        }
+    }
+    return $all
+}
+
+# Stops only processes this run started, each checked by PID and creation time.
+function Stop-Ours {
+    [void](Update-Ours)
+    foreach ($id in @($script:Ours.Keys)) {
+        $p = Get-CimInstance Win32_Process -Filter "ProcessId=$id"
+        if ($null -eq $p -or $p.CreationDate -ne $script:Ours[$id]) { continue }
+        Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
+    }
+    for ($i = 0; $i -lt 20; $i++) {
+        $left = @($script:Ours.Keys | Where-Object {
+                $p = Get-CimInstance Win32_Process -Filter "ProcessId=$_"
+                $null -ne $p -and $p.CreationDate -eq $script:Ours[$_]
+            })
+        if ($left.Count -eq 0) { return }
+        Start-Sleep -Milliseconds 500
+    }
+    Write-Warning "Processes still running after stop: $($left -join ', ')"
+}
+
 function Get-BrowserProcess {
+    if ($Scripted) {
+        $all = Update-Ours
+        return @($all | Where-Object {
+                $script:Ours.ContainsKey([int]$_.ProcessId) -and $_.CreationDate -eq $script:Ours[[int]$_.ProcessId]
+            })
+    }
     $filter = "Name='{0}'" -f $exeName.Replace("'", "\'")
     $found = @(Get-CimInstance Win32_Process -Filter $filter)
     # A full path means "only this install", e.g. a test build next to a stable one.
@@ -144,15 +262,68 @@ function Get-Sample {
     }
 }
 
-$taken = @()
-for ($i = 1; $i -le $Samples; $i++) {
-    $sample = Get-Sample
-    if ($null -eq $sample) {
+function Get-AllSamples {
+    $result = @()
+    for ($i = 1; $i -le $Samples; $i++) {
+        $sample = Get-Sample
+        if ($null -eq $sample) { return $null }
+        $result += $sample
+        if ($i -lt $Samples) { Start-Sleep -Seconds $IntervalSec }
+    }
+    return , $result
+}
+
+function Wait-Updating([int]$Seconds) {
+    $until = (Get-Date).AddSeconds($Seconds)
+    do {
+        [void](Update-Ours)
+        $ms = [Math]::Min(2000, [Math]::Max(0, ($until - (Get-Date)).TotalMilliseconds))
+        if ($ms -gt 0) { Start-Sleep -Milliseconds $ms }
+    } while ((Get-Date) -lt $until)
+}
+
+if ($Scripted) {
+    $dataDir = Assert-ScriptedInput
+    New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dataDir $markerName), "Made by tests/ram/ram-harness.ps1. Safe to delete.`r`n")
+    $tabArgs = @()
+    for ($t = 0; $t -lt $Tabs; $t++) { $tabArgs += '"' + $Url[$t % $Url.Count].Replace('"', '%22') + '"' }
+    $taken = $null
+    try {
+        for ($n = 1; $n -le $Profiles; $n++) {
+            # The first start owns the user-data folder; later starts hand their
+            # profile and tabs to it and exit (Chromium's process singleton).
+            $procArgs = @("--user-data-dir=`"$dataDir`"", "--profile-directory=`"Profile $n`"",
+                '--no-first-run', '--no-default-browser-check') + $tabArgs
+            $proc = Start-Process -FilePath $Exe -ArgumentList ($procArgs -join ' ') -PassThru
+            $cim = Get-CimInstance Win32_Process -Filter "ProcessId=$($proc.Id)"
+            if ($null -ne $cim) { $script:Ours[[int]$proc.Id] = $cim.CreationDate }
+            if ($n -lt $Profiles) { Wait-Updating $LaunchGapSec }
+        }
+        Wait-Updating $SettleSec
+        $taken = Get-AllSamples
+    }
+    finally {
+        Stop-Ours
+        if (-not $KeepUserData -and (Test-Path -LiteralPath (Join-Path $dataDir $markerName))) {
+            for ($i = 0; $i -lt 10; $i++) {
+                Remove-Item -LiteralPath $dataDir -Recurse -Force -ErrorAction SilentlyContinue
+                if (-not (Test-Path -LiteralPath $dataDir)) { break }
+                Start-Sleep -Milliseconds 500
+            }
+        }
+    }
+    if ($null -eq $taken) {
+        Write-Host "The Xenon build exited on its own before it could be measured."
+        exit 4
+    }
+}
+else {
+    $taken = Get-AllSamples
+    if ($null -eq $taken) {
         Write-Host "$exeName is not running. Open the browser the way you normally use it, then run this again."
         exit 3
     }
-    $taken += $sample
-    if ($i -lt $Samples) { Start-Sleep -Seconds $IntervalSec }
 }
 
 # Median, not average: one short spike (a page loading) must not move the result.
@@ -169,6 +340,7 @@ if (@($taken | Where-Object { $_.UsedFallback }).Count -gt 0) {
 }
 $profilesOpen = 'unknown'
 if ($typical.Profiles -gt 0) { $profilesOpen = $typical.Profiles }
+if ($Scripted) { $profilesOpen = $Profiles }
 
 $now = Get-Date
 $report = [ordered]@{
@@ -186,6 +358,11 @@ $report = [ordered]@{
     median_total_mb = $median
     min_mb          = $sorted[0].TotalMb
     max_mb          = $sorted[$sorted.Count - 1].TotalMb
+    mode            = $(if ($Scripted) { 'scripted' } else { 'measure' })
+}
+if ($Scripted) {
+    $report['tabs_per_profile'] = $Tabs
+    $report['settle_sec'] = $SettleSec
 }
 
 $lines = @(
@@ -195,6 +372,7 @@ $lines = @(
     "Time: $($report.timestamp)",
     "Program: $($report.exe)",
     "Metric: $metric",
+    "Mode: $($report.mode)$(if ($Scripted) { ", $Profiles profiles x $Tabs tabs, settled $SettleSec s" })",
     '',
     '| What | Value |',
     '|---|---|',
@@ -210,7 +388,9 @@ $lines = @(
 foreach ($t in $typeNames) { $lines += "| $t | $($typical.ByType[$t]) |" }
 
 $outPath = (New-Item -ItemType Directory -Force -Path $OutDir).FullName
-$baseName = Join-Path $outPath ('{0}-{1}' -f $now.ToString('yyyyMMdd-HHmmss'), $Browser)
+$suffix = $Browser
+if ($Scripted) { $suffix = "$Browser-scripted" }
+$baseName = Join-Path $outPath ('{0}-{1}' -f $now.ToString('yyyyMMdd-HHmmss'), $suffix)
 $utf8 = New-Object Text.UTF8Encoding($false)
 [IO.File]::WriteAllText("$baseName.json", (ConvertTo-Json $report -Depth 4), $utf8)
 [IO.File]::WriteAllText("$baseName.md", ($lines -join "`r`n") + "`r`n", $utf8)
