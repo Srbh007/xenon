@@ -48,5 +48,20 @@ TEST(EgShieldsPageHandlerTest, RejectsOtherSchemesAndJunk) {
   }
 }
 
+TEST(EgShieldsPageHandlerTest, RejectsTooLongHostOrInput) {
+  // 63-character labels: 4 of them make a 255-character host (over 253).
+  const std::string label(63, 'a');
+  const std::string long_host =
+      label + "." + label + "." + label + "." + label;
+  EXPECT_EQ(EgShieldsPageHandler::NormalizeOrigin("https://" + long_host),
+            std::nullopt);
+  const std::string ok_host = label + "." + label + "." + label + ".in";
+  EXPECT_EQ(EgShieldsPageHandler::NormalizeOrigin("https://" + ok_host),
+            std::optional<std::string>("https://" + ok_host));
+  const std::string long_input =
+      "https://electroglobal.in/" + std::string(2048, 'x');
+  EXPECT_EQ(EgShieldsPageHandler::NormalizeOrigin(long_input), std::nullopt);
+}
+
 }  // namespace
 }  // namespace eg

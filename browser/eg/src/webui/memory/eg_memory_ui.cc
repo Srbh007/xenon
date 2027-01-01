@@ -53,8 +53,8 @@ void EgMemoryUI::CreateMemoryPageHandler(
     mojo::PendingRemote<mojom::MemoryPage> page,
     mojo::PendingReceiver<mojom::MemoryPageHandler> handler) {
   page_handler_ = std::make_unique<EgMemoryPageHandler>(
-      std::move(handler), std::move(page),
-      Profile::FromWebUI(web_ui()), CreateDefaultMemorySource());
+      std::move(handler), std::move(page), Profile::FromWebUI(web_ui()),
+      web_ui()->GetWebContents(), CreateDefaultMemorySource());
 }
 
 }  // namespace eg

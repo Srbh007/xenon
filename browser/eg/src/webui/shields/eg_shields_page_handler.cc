@@ -35,6 +35,9 @@ constexpr char kSiteUpdatedAt[] = "updated_at";
 // every start; a runaway script on this page must not bloat it.
 constexpr size_t kMaxSites = 5000;
 
+constexpr size_t kMaxOriginInputLength = 2048;
+constexpr size_t kMaxHostLength = 253;
+
 std::optional<mojom::ShieldsMode> ModeFromPref(std::string_view value) {
   if (value == pn::kShieldsModeStandard) {
     return mojom::ShieldsMode::kStandard;
@@ -100,8 +103,14 @@ EgShieldsPageHandler::~EgShieldsPageHandler() = default;
 // static
 std::optional<std::string> EgShieldsPageHandler::NormalizeOrigin(
     std::string_view input) {
+  // Why the caps: the key is stored in the profile prefs; a DNS name is at
+  // most 253 characters, and nothing a person types is longer than 2 KB.
+  if (input.size() > kMaxOriginInputLength) {
+    return std::nullopt;
+  }
   const GURL url(input);
-  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.host().empty()) {
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.host().empty() ||
+      url.host().size() > kMaxHostLength) {
     return std::nullopt;
   }
   const url::Origin origin = url::Origin::Create(url);

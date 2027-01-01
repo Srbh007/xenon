@@ -23,6 +23,7 @@ export class EgShieldsAppElement extends CrLitElement {
   static override get properties() {
     return {
       data_: {type: Object},
+      rows_: {type: Array},
       loadState_: {type: String},
       newSite_: {type: String},
       newSiteError_: {type: String},
@@ -31,6 +32,10 @@ export class EgShieldsAppElement extends CrLitElement {
   }
 
   protected accessor data_: ShieldsPageData|null = null;
+  // The site rows shown. Why not data_.sites: a site set back to Standard
+  // leaves eg.shields.sites, but its row stays (as Standard) until reload,
+  // so the owner can change it again without typing it.
+  protected accessor rows_: ShieldsSite[] = [];
   protected accessor loadState_: LoadState = 'loading';
   protected accessor newSite_: string = '';
   protected accessor newSiteError_: string = '';
@@ -69,7 +74,18 @@ export class EgShieldsAppElement extends CrLitElement {
 
   private onData_(data: ShieldsPageData) {
     this.data_ = data;
+    this.mergeRows_(data.sites);
     this.loadState_ = 'ready';
+  }
+
+  private mergeRows_(sites: ShieldsSite[]) {
+    const byOrigin = new Map(sites.map(site => [site.origin, site]));
+    const shown = new Set(this.rows_.map(row => row.origin));
+    const added = sites.filter(site => !shown.has(site.origin));
+    const kept = this.rows_.map(
+        row => byOrigin.get(row.origin) ||
+            Object.assign({}, row, {mode: ShieldsMode.kStandard}));
+    this.rows_ = [...added, ...kept];
   }
 
   protected onEnabledChange_(e: Event) {
@@ -77,11 +93,19 @@ export class EgShieldsAppElement extends CrLitElement {
     ShieldsBrowserProxy.getInstance().handler.setShieldsEnabled(enabled);
   }
 
-  // A site's switch: on = standard, off = Shields off for that site.
-  protected async onSiteToggle_(site: ShieldsSite, e: Event) {
-    const on = (e.target as HTMLInputElement).checked;
-    await this.setMode_(
-        site.origin, on ? ShieldsMode.kStandard : ShieldsMode.kOff);
+  // A site's mode select (Standard, Strict, Off). On failure the select
+  // goes back to the saved mode.
+  protected async onSiteModeChange_(site: ShieldsSite, e: Event) {
+    const select = e.target as HTMLSelectElement;
+    const mode = Number(select.value) as ShieldsMode;
+    if (await this.setMode_(site.origin, mode)) {
+      this.rows_ = this.rows_.map(
+          row => row.origin === site.origin ?
+              Object.assign({}, row, {mode}) :
+              row);
+    } else {
+      select.value = String(site.mode);
+    }
   }
 
   protected onNewSiteInput_(e: Event) {
@@ -112,9 +136,8 @@ export class EgShieldsAppElement extends CrLitElement {
           await ShieldsBrowserProxy.getInstance().handler.setSiteMode(
               origin, mode);
       this.status_ = success ?
-          (mode === ShieldsMode.kOff ? `Shields are off for ${origin}.` :
-                                       `Shields are on for ${origin}.`) :
-          '';
+          `Shields for ${origin}: ${this.modeLabel_(mode)}.` :
+          'Could not save that site.';
       return success;
     } catch (e) {
       this.status_ = 'Could not save. Try again.';
@@ -131,6 +154,13 @@ export class EgShieldsAppElement extends CrLitElement {
       default:
         return 'Standard';
     }
+  }
+
+  protected updateLabel_(hours: number): string {
+    if (!hours) {
+      return 'unknown';
+    }
+    return hours === 1 ? 'every hour' : `every ${hours} hours`;
   }
 
   protected dateLabel_(ms: number): string {

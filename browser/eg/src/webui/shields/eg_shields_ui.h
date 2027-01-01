@@ -3,8 +3,9 @@
 // found in the LICENSE file.
 
 // chrome://eg-shields (P3-17): Shields on or off per site, blocked counts,
-// filter lists and their last update. The config and the factory binder are on the EG-PAGES lines
-// of chrome/browser/eg/webui/eg_webui_configs.cc (docs/webui-pages.md).
+// filter lists and their last update. The config and the factory binder
+// are on the EG-PAGES lines of chrome/browser/eg/webui/eg_webui_configs.cc
+// (docs/webui-pages.md).
 
 #ifndef CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_UI_H_
 #define CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_UI_H_

@@ -17,9 +17,9 @@
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/memory/raw_ptr.h"
 #include "base/process/process.h"
 #include "base/process/process_handle.h"
-#include "base/scoped_observation.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
@@ -89,7 +89,8 @@ struct RawNumbers {
   bool budget_enabled = false;
   std::map<base::FilePath, uint64_t> bytes_by_profile;
   std::map<base::FilePath, std::pair<uint32_t, uint32_t>> tabs_by_profile;
-  std::vector<std::pair<base::FilePath, mojom::SleepingTabPtr>> sleeping;
+  // Only the page's own profile's sleeping tabs (see PageSleepingTabs).
+  std::vector<mojom::SleepingTabPtr> sleeping;
 };
 
 mojom::SleepingTabPtr MakeSleepingTab(const std::u16string& title,
@@ -100,8 +101,8 @@ mojom::SleepingTabPtr MakeSleepingTab(const std::u16string& title,
   return entry;
 }
 
-// Adds every listed profile (not guest or system) with its name, id and
-// colour, and the sleeping tabs of those profiles.
+// Adds every listed profile (not guest or system) with its name, id,
+// colour and numbers, and the page profile's sleeping tabs.
 mojom::MemoryPageDataPtr Finish(RawNumbers raw,
                                 const base::FilePath& current_path) {
   auto data = mojom::MemoryPageData::New();
@@ -153,12 +154,11 @@ mojom::MemoryPageDataPtr Finish(RawNumbers raw,
     id_by_path[path] = row->eg_profile_id;
     data->profiles.push_back(std::move(row));
   }
-  for (auto& [path, tab] : raw.sleeping) {
-    const auto id = id_by_path.find(path);
-    if (id == id_by_path.end()) {
-      continue;  // Why: guest and system profiles are not listed.
+  const auto current_id = id_by_path.find(current_path);
+  for (auto& tab : raw.sleeping) {
+    if (current_id != id_by_path.end()) {
+      tab->eg_profile_id = current_id->second;
     }
-    tab->eg_profile_id = id->second;
     data->sleeping_tabs.push_back(std::move(tab));
   }
   return data;
@@ -177,12 +177,6 @@ RawNumbers FromPolicy(const memory::EgMemorySnapshot& snapshot) {
     raw.tabs_by_profile[profile.profile_path] = {
         static_cast<uint32_t>(std::max(0, profile.tabs)),
         static_cast<uint32_t>(std::max(0, profile.sleeping_tabs))};
-  }
-  for (const memory::EgTabMemory& tab : snapshot.tab_list) {
-    if (tab.sleeping) {
-      raw.sleeping.emplace_back(tab.profile_path,
-                                MakeSleepingTab(tab.title, tab.url));
-    }
   }
   return raw;
 }
@@ -231,13 +225,33 @@ RawNumbers FromChromium(const memory_instrumentation::GlobalMemoryDump* dump) {
     ++counts.first;
     if (contents->WasDiscarded()) {
       ++counts.second;
-      raw.sleeping.emplace_back(
-          path, MakeSleepingTab(contents->GetTitle(),
-                                contents->GetLastCommittedURL()));
     }
     return true;
   });
   return raw;
+}
+
+// Titles and hosts of sleeping tabs whose own profile is exactly
+// `page_profile`. Why exact: a page must never show another profile's tab
+// titles, and a normal page never shows incognito tabs (an incognito page
+// shows only its own incognito tabs). Other profiles get counts only.
+std::vector<mojom::SleepingTabPtr> PageSleepingTabs(
+    const Profile* page_profile) {
+  std::vector<mojom::SleepingTabPtr> tabs;
+  if (!page_profile) {
+    return tabs;
+  }
+  tabs::ForEachTabInterface([&](tabs::TabInterface* tab) {
+    content::WebContents* contents = tab->GetContents();
+    if (contents && contents->WasDiscarded() &&
+        Profile::FromBrowserContext(contents->GetBrowserContext()) ==
+            page_profile) {
+      tabs.push_back(MakeSleepingTab(contents->GetTitle(),
+                                     contents->GetLastCommittedURL()));
+    }
+    return true;
+  });
+  return tabs;
 }
 
 // Chromium-only "Free memory now", for when the policy does not run.
@@ -278,14 +292,24 @@ class DefaultMemorySource : public EgMemorySource,
   DefaultMemorySource() = default;
   DefaultMemorySource(const DefaultMemorySource&) = delete;
   DefaultMemorySource& operator=(const DefaultMemorySource&) = delete;
-  ~DefaultMemorySource() override = default;
+  ~DefaultMemorySource() override {
+    // Why compare with Get(): the policy is owned by the Performance Manager
+    // graph and may already be gone; only a policy that is still the live
+    // one is touched.
+    if (observed_ && memory::EgMemoryPolicy::Get() == observed_) {
+      observed_->RemoveObserver(this);
+    }
+  }
 
   void GetSnapshot(Profile* current, SnapshotCallback callback) override {
     const base::FilePath current_path =
         current ? current->GetOriginalProfile()->GetPath() : base::FilePath();
+    // Why now, not after the dump: `current` may be gone by then.
+    std::vector<mojom::SleepingTabPtr> sleeping = PageSleepingTabs(current);
     if (memory::EgMemoryPolicy* policy = memory::EgMemoryPolicy::Get()) {
-      std::move(callback).Run(
-          Finish(FromPolicy(policy->GetSnapshot()), current_path));
+      RawNumbers raw = FromPolicy(policy->GetSnapshot());
+      raw.sleeping = std::move(sleeping);
+      std::move(callback).Run(Finish(std::move(raw), current_path));
       return;
     }
     auto* instrumentation =
@@ -293,7 +317,9 @@ class DefaultMemorySource : public EgMemorySource,
     if (!instrumentation) {
       // Why: unit tests and early startup have no coordinator; the page
       // still lists profiles and tabs.
-      std::move(callback).Run(Finish(FromChromium(nullptr), current_path));
+      RawNumbers raw = FromChromium(nullptr);
+      raw.sleeping = std::move(sleeping);
+      std::move(callback).Run(Finish(std::move(raw), current_path));
       return;
     }
     // Why the path, not the Profile*: the profile may be gone when the dump
@@ -301,7 +327,9 @@ class DefaultMemorySource : public EgMemorySource,
     instrumentation->RequestPrivateMemoryFootprint(
         base::kNullProcessId,
         base::BindOnce(
-            [](const base::FilePath& current_path, SnapshotCallback callback,
+            [](const base::FilePath& current_path,
+               std::vector<mojom::SleepingTabPtr> sleeping,
+               SnapshotCallback callback,
                memory_instrumentation::mojom::RequestOutcome outcome,
                std::unique_ptr<memory_instrumentation::GlobalMemoryDump>
                    dump) {
@@ -309,10 +337,11 @@ class DefaultMemorySource : public EgMemorySource,
                   outcome ==
                       memory_instrumentation::mojom::RequestOutcome::kSuccess &&
                   dump;
-              std::move(callback).Run(Finish(
-                  FromChromium(ok ? dump.get() : nullptr), current_path));
+              RawNumbers raw = FromChromium(ok ? dump.get() : nullptr);
+              raw.sleeping = std::move(sleeping);
+              std::move(callback).Run(Finish(std::move(raw), current_path));
             },
-            current_path, std::move(callback)));
+            current_path, std::move(sleeping), std::move(callback)));
   }
 
   uint32_t SleepBackgroundTabs() override {
@@ -323,12 +352,17 @@ class DefaultMemorySource : public EgMemorySource,
   }
 
   bool SetOnChanged(base::RepeatingClosure on_changed) override {
+    if (observed_) {
+      on_changed_ = std::move(on_changed);
+      return true;
+    }
     memory::EgMemoryPolicy* policy = memory::EgMemoryPolicy::Get();
     if (!policy) {
       return false;
     }
     on_changed_ = std::move(on_changed);
-    observation_.Observe(policy);
+    observed_ = policy;
+    policy->AddObserver(this);
     return true;
   }
 
@@ -342,12 +376,9 @@ class DefaultMemorySource : public EgMemorySource,
 
  private:
   base::RepeatingClosure on_changed_;
-  // Why a scoped observation: it removes this observer when the page closes.
-  // The policy lives in the Performance Manager graph, which is torn down
-  // only after every browser window (and so every WebUI) is gone.
-  base::ScopedObservation<memory::EgMemoryPolicy,
-                          memory::EgMemoryPolicy::Observer>
-      observation_{this};
+  // The policy this source observes; only compared with Get() before use.
+  raw_ptr<memory::EgMemoryPolicy, DisableDanglingPtrDetection> observed_ =
+      nullptr;
 };
 
 }  // namespace

@@ -5,11 +5,14 @@
 // Markup of chrome://eg-shields (P3-17). Every list has loading, empty and
 // error states (rule W3); every control has a name (rule W4).
 
-import {html} from '//resources/lit/v3_0/lit.rollup.js';
+import {html, nothing} from '//resources/lit/v3_0/lit.rollup.js';
 
 import type {EgShieldsAppElement} from './app.js';
 import {ShieldsMode} from './eg_pages.mojom-webui.js';
 import type {FilterListInfo, ShieldsSite} from './eg_pages.mojom-webui.js';
+
+const MODES: ShieldsMode[] =
+    [ShieldsMode.kStandard, ShieldsMode.kStrict, ShieldsMode.kOff];
 
 export function getHtml(this: EgShieldsAppElement) {
   const data = this.data_;
@@ -50,23 +53,25 @@ export function getHtml(this: EgShieldsAppElement) {
             autocomplete="off" spellcheck="false"
             .value="${this.newSite_}" @input="${this.onNewSiteInput_}"
             aria-invalid="${this.newSiteError_ !== ''}"
-            aria-describedby="new-site-error">
+            aria-describedby="${this.newSiteError_ ? 'new-site-error' :
+                                                     nothing}">
         <span class="eg-error" id="new-site-error">${this.newSiteError_}</span>
       </div>
       <button class="eg-btn eg-btn--primary" type="submit">Turn off</button>
     </form>
-    ${data.sites.length ? html`
+    ${this.rows_.length ? html`
       <ul class="eg-list">
-        ${data.sites.map((site: ShieldsSite) => html`
+        ${this.rows_.map((site: ShieldsSite) => html`
           <li>
-            <label class="eg-row">
-              <input type="checkbox" role="switch"
-                  .checked="${site.mode !== ShieldsMode.kOff}"
-                  aria-label="Shields for ${site.origin}"
-                  @change="${(e: Event) => this.onSiteToggle_(site, e)}">
-              <span>${site.origin}</span>
-            </label>
-            <span class="eg-muted">${this.modeLabel_(site.mode)}</span>
+            <span>${site.origin}</span>
+            <select class="eg-input" aria-label="Shields for ${site.origin}"
+                .value="${String(site.mode)}"
+                @change="${(e: Event) => this.onSiteModeChange_(site, e)}">
+              ${MODES.map(mode => html`
+                <option value="${mode}" ?selected="${mode === site.mode}">
+                  ${this.modeLabel_(mode)}
+                </option>`)}
+            </select>
             <span class="eg-muted">
               ${data.countsAvailable ? `${site.blockedCount} blocked` : ''}
             </span>
@@ -81,7 +86,7 @@ export function getHtml(this: EgShieldsAppElement) {
     <h2 id="lists-title">Filter lists</h2>
     <p class="eg-muted">
       Last update: ${this.dateLabel_(this.lastUpdate_())}.
-      Lists update every ${data.updateHours} hours.
+      Lists update ${this.updateLabel_(data.updateHours)}.
     </p>
     ${data.filterLists.length ? html`
       <ul class="eg-list">

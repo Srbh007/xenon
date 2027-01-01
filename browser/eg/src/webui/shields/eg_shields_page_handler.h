@@ -44,7 +44,8 @@ class EgShieldsPageHandler : public mojom::ShieldsPageHandler {
   ~EgShieldsPageHandler() override;
 
   // The serialized origin of `input` when it is an http or https URL or
-  // origin; nullopt for anything else. Public for tests.
+  // origin of at most 2048 characters with a host of at most 253; nullopt
+  // for anything else. Public for tests.
   static std::optional<std::string> NormalizeOrigin(std::string_view input);
 
   // mojom::ShieldsPageHandler:

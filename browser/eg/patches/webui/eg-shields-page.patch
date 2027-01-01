@@ -55,7 +55,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/eg_shields_page_handler.cc
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,214 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -92,6 +92,9 @@
 +// Why a cap: the dict lives in the profile prefs file, which is read on
 +// every start; a runaway script on this page must not bloat it.
 +constexpr size_t kMaxSites = 5000;
++
++constexpr size_t kMaxOriginInputLength = 2048;
++constexpr size_t kMaxHostLength = 253;
 +
 +std::optional<mojom::ShieldsMode> ModeFromPref(std::string_view value) {
 +  if (value == pn::kShieldsModeStandard) {
@@ -158,8 +161,14 @@
 +// static
 +std::optional<std::string> EgShieldsPageHandler::NormalizeOrigin(
 +    std::string_view input) {
++  // Why the caps: the key is stored in the profile prefs; a DNS name is at
++  // most 253 characters, and nothing a person types is longer than 2 KB.
++  if (input.size() > kMaxOriginInputLength) {
++    return std::nullopt;
++  }
 +  const GURL url(input);
-+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.host().empty()) {
++  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.host().empty() ||
++      url.host().size() > kMaxHostLength) {
 +    return std::nullopt;
 +  }
 +  const url::Origin origin = url::Origin::Create(url);
@@ -263,7 +272,7 @@
 +}  // namespace eg
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/eg_shields_page_handler.h
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,74 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -310,7 +319,8 @@
 +  ~EgShieldsPageHandler() override;
 +
 +  // The serialized origin of `input` when it is an http or https URL or
-+  // origin; nullopt for anything else. Public for tests.
++  // origin of at most 2048 characters with a host of at most 253; nullopt
++  // for anything else. Public for tests.
 +  static std::optional<std::string> NormalizeOrigin(std::string_view input);
 +
 +  // mojom::ShieldsPageHandler:
@@ -339,7 +349,7 @@
 +#endif  // CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_PAGE_HANDLER_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/eg_shields_page_handler_unittest.cc
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,67 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -388,6 +398,21 @@
 +    EXPECT_EQ(EgShieldsPageHandler::NormalizeOrigin(input), std::nullopt)
 +        << input;
 +  }
++}
++
++TEST(EgShieldsPageHandlerTest, RejectsTooLongHostOrInput) {
++  // 63-character labels: 4 of them make a 255-character host (over 253).
++  const std::string label(63, 'a');
++  const std::string long_host =
++      label + "." + label + "." + label + "." + label;
++  EXPECT_EQ(EgShieldsPageHandler::NormalizeOrigin("https://" + long_host),
++            std::nullopt);
++  const std::string ok_host = label + "." + label + "." + label + ".in";
++  EXPECT_EQ(EgShieldsPageHandler::NormalizeOrigin("https://" + ok_host),
++            std::optional<std::string>("https://" + ok_host));
++  const std::string long_input =
++      "https://electroglobal.in/" + std::string(2048, 'x');
++  EXPECT_EQ(EgShieldsPageHandler::NormalizeOrigin(long_input), std::nullopt);
 +}
 +
 +}  // namespace
@@ -536,14 +561,15 @@
 +}  // namespace eg
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/eg_shields_ui.h
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,61 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +// chrome://eg-shields (P3-17): Shields on or off per site, blocked counts,
-+// filter lists and their last update. The config and the factory binder are on the EG-PAGES lines
-+// of chrome/browser/eg/webui/eg_webui_configs.cc (docs/webui-pages.md).
++// filter lists and their last update. The config and the factory binder
++// are on the EG-PAGES lines of chrome/browser/eg/webui/eg_webui_configs.cc
++// (docs/webui-pages.md).
 +
 +#ifndef CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_UI_H_
 +#define CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_UI_H_
@@ -637,7 +663,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/resources/app.html.ts
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,107 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -645,11 +671,14 @@
 +// Markup of chrome://eg-shields (P3-17). Every list has loading, empty and
 +// error states (rule W3); every control has a name (rule W4).
 +
-+import {html} from '//resources/lit/v3_0/lit.rollup.js';
++import {html, nothing} from '//resources/lit/v3_0/lit.rollup.js';
 +
 +import type {EgShieldsAppElement} from './app.js';
 +import {ShieldsMode} from './eg_pages.mojom-webui.js';
 +import type {FilterListInfo, ShieldsSite} from './eg_pages.mojom-webui.js';
++
++const MODES: ShieldsMode[] =
++    [ShieldsMode.kStandard, ShieldsMode.kStrict, ShieldsMode.kOff];
 +
 +export function getHtml(this: EgShieldsAppElement) {
 +  const data = this.data_;
@@ -690,23 +719,25 @@
 +            autocomplete="off" spellcheck="false"
 +            .value="${this.newSite_}" @input="${this.onNewSiteInput_}"
 +            aria-invalid="${this.newSiteError_ !== ''}"
-+            aria-describedby="new-site-error">
++            aria-describedby="${this.newSiteError_ ? 'new-site-error' :
++                                                     nothing}">
 +        <span class="eg-error" id="new-site-error">${this.newSiteError_}</span>
 +      </div>
 +      <button class="eg-btn eg-btn--primary" type="submit">Turn off</button>
 +    </form>
-+    ${data.sites.length ? html`
++    ${this.rows_.length ? html`
 +      <ul class="eg-list">
-+        ${data.sites.map((site: ShieldsSite) => html`
++        ${this.rows_.map((site: ShieldsSite) => html`
 +          <li>
-+            <label class="eg-row">
-+              <input type="checkbox" role="switch"
-+                  .checked="${site.mode !== ShieldsMode.kOff}"
-+                  aria-label="Shields for ${site.origin}"
-+                  @change="${(e: Event) => this.onSiteToggle_(site, e)}">
-+              <span>${site.origin}</span>
-+            </label>
-+            <span class="eg-muted">${this.modeLabel_(site.mode)}</span>
++            <span>${site.origin}</span>
++            <select class="eg-input" aria-label="Shields for ${site.origin}"
++                .value="${String(site.mode)}"
++                @change="${(e: Event) => this.onSiteModeChange_(site, e)}">
++              ${MODES.map(mode => html`
++                <option value="${mode}" ?selected="${mode === site.mode}">
++                  ${this.modeLabel_(mode)}
++                </option>`)}
++            </select>
 +            <span class="eg-muted">
 +              ${data.countsAvailable ? `${site.blockedCount} blocked` : ''}
 +            </span>
@@ -721,7 +752,7 @@
 +    <h2 id="lists-title">Filter lists</h2>
 +    <p class="eg-muted">
 +      Last update: ${this.dateLabel_(this.lastUpdate_())}.
-+      Lists update every ${data.updateHours} hours.
++      Lists update ${this.updateLabel_(data.updateHours)}.
 +    </p>
 +    ${data.filterLists.length ? html`
 +      <ul class="eg-list">
@@ -742,7 +773,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/resources/app.ts
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,183 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -768,6 +799,7 @@
 +  static override get properties() {
 +    return {
 +      data_: {type: Object},
++      rows_: {type: Array},
 +      loadState_: {type: String},
 +      newSite_: {type: String},
 +      newSiteError_: {type: String},
@@ -776,6 +808,10 @@
 +  }
 +
 +  protected accessor data_: ShieldsPageData|null = null;
++  // The site rows shown. Why not data_.sites: a site set back to Standard
++  // leaves eg.shields.sites, but its row stays (as Standard) until reload,
++  // so the owner can change it again without typing it.
++  protected accessor rows_: ShieldsSite[] = [];
 +  protected accessor loadState_: LoadState = 'loading';
 +  protected accessor newSite_: string = '';
 +  protected accessor newSiteError_: string = '';
@@ -814,7 +850,18 @@
 +
 +  private onData_(data: ShieldsPageData) {
 +    this.data_ = data;
++    this.mergeRows_(data.sites);
 +    this.loadState_ = 'ready';
++  }
++
++  private mergeRows_(sites: ShieldsSite[]) {
++    const byOrigin = new Map(sites.map(site => [site.origin, site]));
++    const shown = new Set(this.rows_.map(row => row.origin));
++    const added = sites.filter(site => !shown.has(site.origin));
++    const kept = this.rows_.map(
++        row => byOrigin.get(row.origin) ||
++            Object.assign({}, row, {mode: ShieldsMode.kStandard}));
++    this.rows_ = [...added, ...kept];
 +  }
 +
 +  protected onEnabledChange_(e: Event) {
@@ -822,11 +869,19 @@
 +    ShieldsBrowserProxy.getInstance().handler.setShieldsEnabled(enabled);
 +  }
 +
-+  // A site's switch: on = standard, off = Shields off for that site.
-+  protected async onSiteToggle_(site: ShieldsSite, e: Event) {
-+    const on = (e.target as HTMLInputElement).checked;
-+    await this.setMode_(
-+        site.origin, on ? ShieldsMode.kStandard : ShieldsMode.kOff);
++  // A site's mode select (Standard, Strict, Off). On failure the select
++  // goes back to the saved mode.
++  protected async onSiteModeChange_(site: ShieldsSite, e: Event) {
++    const select = e.target as HTMLSelectElement;
++    const mode = Number(select.value) as ShieldsMode;
++    if (await this.setMode_(site.origin, mode)) {
++      this.rows_ = this.rows_.map(
++          row => row.origin === site.origin ?
++              Object.assign({}, row, {mode}) :
++              row);
++    } else {
++      select.value = String(site.mode);
++    }
 +  }
 +
 +  protected onNewSiteInput_(e: Event) {
@@ -857,9 +912,8 @@
 +          await ShieldsBrowserProxy.getInstance().handler.setSiteMode(
 +              origin, mode);
 +      this.status_ = success ?
-+          (mode === ShieldsMode.kOff ? `Shields are off for ${origin}.` :
-+                                       `Shields are on for ${origin}.`) :
-+          '';
++          `Shields for ${origin}: ${this.modeLabel_(mode)}.` :
++          'Could not save that site.';
 +      return success;
 +    } catch (e) {
 +      this.status_ = 'Could not save. Try again.';
@@ -876,6 +930,13 @@
 +      default:
 +        return 'Standard';
 +    }
++  }
++
++  protected updateLabel_(hours: number): string {
++    if (!hours) {
++      return 'unknown';
++    }
++    return hours === 1 ? 'every hour' : `every ${hours} hours`;
 +  }
 +
 +  protected dateLabel_(ms: number): string {

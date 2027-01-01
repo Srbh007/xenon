@@ -26,9 +26,12 @@ class EgMemorySource {
 
   virtual ~EgMemorySource() = default;
 
-  // Builds the page data. `current` is the profile that owns the page; its
-  // entry gets is_current. Runs `callback` on the calling sequence, possibly
-  // later (the memory dump is asynchronous).
+  // Builds the page data. `current` is the profile that owns the page
+  // (incognito for an incognito page); its original profile's entry gets
+  // is_current. Sleeping tab titles and hosts are only those of tabs whose
+  // own profile is exactly `current`; other profiles get numbers only.
+  // Runs `callback` on the calling sequence, possibly later (the memory
+  // dump is asynchronous).
   virtual void GetSnapshot(Profile* current, SnapshotCallback callback) = 0;
 
   // Puts every background tab that may sleep to sleep and returns how many
