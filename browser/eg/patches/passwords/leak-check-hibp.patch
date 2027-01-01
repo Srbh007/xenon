@@ -79,6 +79,28 @@
  }
  
  void LeakDetectionCheckImpl::OnAccessTokenRequestCompleted(
+--- a/chrome/browser/ui/passwords/manage_passwords_ui_controller.cc
++++ b/chrome/browser/ui/passwords/manage_passwords_ui_controller.cc
+@@ -1138,9 +1138,17 @@ void ManagePasswordsUIController::
+ 
+ void ManagePasswordsUIController::NavigateToPasswordCheckup(
+     password_manager::PasswordCheckReferrer referrer) {
+-  chrome::ShowPasswordCheck(
++  BrowserWindowInterface* bwi =
+       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+-          web_contents()));
++          web_contents());
++  // Xenon (P5-04): the leak dialog opens the saved-passwords list; Password
++  // Checkup's bulk check needs a Google account.
++  if (bwi && referrer ==
++      password_manager::PasswordCheckReferrer::kPasswordBreachDialog) {
++    chrome::ShowPasswordManager(bwi);
++  } else {
++    chrome::ShowPasswordCheck(bwi);
++  }
+   password_manager::LogPasswordCheckReferrer(referrer);
+ }
+ 
 --- /dev/null
 +++ b/chrome/browser/eg/passwords/BUILD.gn
 @@ -0,0 +1,53 @@

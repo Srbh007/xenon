@@ -43,5 +43,6 @@ profiles/startup-set.patch
 # turns on kFillOnAccountSelect (DM10). leak-check-hibp: LeakDetectionCheckFactoryImpl creates
 # EgHibpLeakCheck (Have I Been Pwned range lookup, 5 hex chars of the SHA-1) instead of Google's
 # check, and CanStartLeakCheck reads kPasswordLeakDetectionEnabled again (ungoogled made it false).
+# The leak dialog's "Check passwords" opens the saved-passwords list (Checkup's bulk check needs Google).
 passwords/reauth-defaults.patch
 passwords/leak-check-hibp.patch
