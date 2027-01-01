@@ -5,12 +5,15 @@
 #include "chrome/browser/eg/webui/profiles/eg_profiles_page_handler.h"
 
 #include <algorithm>
+#include <optional>
 #include <set>
 #include <utility>
 
 #include "base/functional/bind.h"
 #include "base/json/values_util.h"
 #include "base/logging.h"
+#include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversion_utils.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
@@ -21,6 +24,7 @@
 #include "chrome/browser/eg/links/eg_link_rules.h"
 #include "chrome/browser/eg/prefs/eg_prefs.h"
 #include "chrome/browser/eg/profile_lock/eg_profile_lock.h"
+#include "chrome/browser/eg/profile_lock/eg_profile_unlock.h"
 #include "chrome/browser/eg/profiles/eg_profile_color.h"
 #include "chrome/browser/eg/startup/eg_startup_profiles.h"
 #include "chrome/browser/eg/temp_profile/eg_temp_profile.h"
@@ -102,6 +106,7 @@ EgProfilesPageHandler::EgProfilesPageHandler(
       storage_(&profile_manager->GetProfileAttributesStorage()),
       local_state_(local_state),
       current_profile_path_(current_profile_path),
+      can_lock_(eg::profile_lock::CanLock()),
       page_(std::move(page)),
       receiver_(this, std::move(receiver)) {
   storage_observation_.Observe(storage_.get());
@@ -162,7 +167,7 @@ eg::mojom::ProfilesPageDataPtr EgProfilesPageHandler::BuildPageData() const {
                                        const eg::mojom::ProfileInfoPtr& b) {
     return a->name < b->name;
   });
-  data->can_lock = CanLock();
+  data->can_lock = can_lock_;
   data->link_rules =
       ReadLinkRules(local_state_->GetList(eg::pref_names::kLinkRules));
   return data;
@@ -204,9 +209,18 @@ void EgProfilesPageHandler::OpenProfile(const std::string& eg_profile_id) {
 
 void EgProfilesPageHandler::UpdateProfile(eg::mojom::ProfileInfoPtr info,
                                           UpdateProfileCallback callback) {
+  if (info) {
+    info->group =
+        std::string(base::TrimWhitespaceASCII(info->group, base::TRIM_ALL));
+  }
+  // Why code points: the page counts [...group].length, so both sides agree
+  // on emoji and other characters outside the BMP.
+  std::optional<size_t> group_chars =
+      info ? base::CountUnicodeCharacters(info->group, kMaxGroupChars + 1)
+           : std::nullopt;
   if (!info || !HasProfile(info->eg_profile_id) ||
       (!info->color.empty() && !IsValidColor(info->color)) ||
-      base::UTF8ToUTF16(info->group).size() > kMaxGroupChars ||
+      !group_chars || *group_chars > kMaxGroupChars ||
       info->icon >= kProfileIconCount ||
       info->default_search.size() > kMaxSearchIdChars) {
     std::move(callback).Run(false);
@@ -287,7 +301,7 @@ void EgProfilesPageHandler::SetLockWithHello(
   // Why no lock without Hello or a password: the lock would be a prompt
   // nobody can pass.
   if (!entry || (!locked && entry->GetPath() != current_profile_path_) ||
-      (locked && !CanLock()) || unlock_authenticator_) {
+      (locked && !can_lock_) || unlock_authenticator_) {
     std::move(callback).Run(false);
     return;
   }
@@ -343,23 +357,6 @@ bool EgProfilesPageHandler::WriteLock(const std::string& eg_profile_id,
   ScopedDictPrefUpdate update(local_state_, eg::pref_names::kProfiles);
   update->EnsureDict(eg_profile_id)->Set(kLockWithHelloKey, locked);
   return true;
-}
-
-bool EgProfilesPageHandler::CanLock() const {
-  Profile* current = profile_manager_->GetProfileByPath(current_profile_path_);
-  if (!current) {
-    return false;
-  }
-  // Why the same check the password manager makes: the lock prompt is that
-  // authenticator, so without Hello or a Windows password it can't be
-  // passed. (eg::profile_lock::CanLock() from lane 17 wraps the same call.)
-  std::unique_ptr<device_reauth::DeviceAuthenticator> authenticator =
-      ChromeDeviceAuthenticatorFactory::GetForProfile(
-          current, device_reauth::DeviceAuthParams(
-                       base::TimeDelta(),
-                       device_reauth::DeviceAuthSource::kDeviceLockPage));
-  return authenticator &&
-         authenticator->CanAuthenticateWithBiometricOrScreenLock();
 }
 
 void EgProfilesPageHandler::OnProfileAdded(const base::FilePath& profile_path) {

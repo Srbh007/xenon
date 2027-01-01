@@ -84,9 +84,6 @@ class EgProfilesPageHandler : public eg::mojom::ProfilesPageHandler,
   }
   // Sends the whole page data; the page replaces what it shows.
   void NotifyPage();
-  // True when this PC has Windows Hello or a Windows password, so a locked
-  // profile can be unlocked.
-  bool CanLock() const;
   void OnUnlockAuthenticated(const std::string& eg_profile_id,
                              SetLockWithHelloCallback callback,
                              bool success);
@@ -99,6 +96,10 @@ class EgProfilesPageHandler : public eg::mojom::ProfilesPageHandler,
   const raw_ptr<ProfileAttributesStorage> storage_;
   const raw_ptr<PrefService> local_state_;
   const base::FilePath current_profile_path_;
+  // eg::profile_lock::CanLock() once per page: whether this PC has a Windows
+  // sign-in the lock prompt can check. Why cached: it reads system state and
+  // the page data is rebuilt on every change.
+  const bool can_lock_;
   PrefChangeRegistrar pref_registrar_;
   base::ScopedObservation<ProfileAttributesStorage,
                           ProfileAttributesStorage::Observer>

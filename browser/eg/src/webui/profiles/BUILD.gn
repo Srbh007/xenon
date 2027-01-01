@@ -30,6 +30,7 @@ source_set("profiles") {
     "//chrome/browser/eg/links:rules",
     "//chrome/browser/eg/prefs",
     "//chrome/browser/eg/profile_lock",
+    "//chrome/browser/eg/profile_lock:unlock",
     "//chrome/browser/eg/profiles",
     "//chrome/browser/eg/startup",
     "//chrome/browser/eg/temp_profile",
