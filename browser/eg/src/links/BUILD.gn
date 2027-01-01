@@ -5,7 +5,12 @@
 # Xenon link rules (P2-09). "rules" is pure logic (no browser deps) so its
 # unit test runs without a browser; "links" reads Local State and profiles.
 source_set("rules") {
-  visibility = [ ":*" ]
+  # Why the eg-profiles page: its link-rule editor saves only patterns that
+  # NormalizePattern() accepts.
+  visibility = [
+    ":*",
+    "//chrome/browser/eg/webui/profiles",
+  ]
   sources = [
     "eg_link_rules.cc",
     "eg_link_rules.h",

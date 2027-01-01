@@ -1,0 +1,909 @@
+Purpose: P5-05 profile lock with Windows Hello (F20). A profile whose
+EgProfileMeta.lock_with_hello is true asks for Windows Hello or the Windows
+password before its first window opens, from every opener: the window opener
+(profiles::OpenBrowserWindowForProfile), startup and second launches
+(ProcessCmdLineImpl, before the app, toast, jump list and Omnibox Everywhere
+branches), the startup restore (CanOpenProfileOnStartup) and the fallback
+profile choice. A UI lock, not encryption.
+Why: reuses Chromium's device re-auth (the password manager's). The low layer
+(chrome/browser/eg/profile_lock) has no UI deps; the Windows prompt is linked
+into //chrome/browser:core and installed from BrowserProcessImpl.
+
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1151,6 +1151,7 @@
+     "//chrome/browser/data_sharing",
+     "//chrome/browser/devtools",
+     "//chrome/browser/digital_credentials",
++    "//chrome/browser/eg/profile_lock:unlock",
+     "//chrome/browser/enterprise/connectors/device_trust:features",
+     "//chrome/browser/enterprise/network_header_injection",
+     "//chrome/browser/enterprise/platform_auth:features",
+--- a/chrome/browser/browser_process_impl.cc
++++ b/chrome/browser/browser_process_impl.cc
+@@ -60,6 +60,7 @@
+ #include "chrome/browser/devtools/remote_debugging_server.h"
+ #include "chrome/browser/download/download_request_limiter.h"
+ #include "chrome/browser/download/download_status_updater.h"
++#include "chrome/browser/eg/profile_lock/eg_profile_unlock.h"
+ #include "chrome/browser/eg/shields/eg_adblock_service.h"
+ #include "chrome/browser/global_features.h"
+ #include "chrome/browser/google/google_brand.h"
+@@ -1867,6 +1868,14 @@
+         Profile* profile = ProfileManager::GetLastUsedProfileIfLoaded();
+         return profile ? profile->GetPrefs() : nullptr;
+       }));
++
++#if BUILDFLAG(IS_WIN)
++  // EG (P5-05): plugs the Windows Hello prompt into the profile lock before
++  // any profile opens. Why here: this target already links the password
++  // manager and device re-auth code the prompt reuses; the profile manager
++  // that checks the lock must not.
++  eg::profile_lock::InstallUnlockPrompt();
++#endif  // BUILDFLAG(IS_WIN)
+ }
+ 
+ void BrowserProcessImpl::CreateIconManager() {
+--- a/chrome/browser/profiles/BUILD.gn
++++ b/chrome/browser/profiles/BUILD.gn
+@@ -559,6 +559,7 @@
+       "profile_window.cc",
+     ]
+     deps += [
++      "//chrome/browser/eg/profile_lock",
+       "//chrome/browser/ui:browser_window_header",
+       "//chrome/browser/ui/browser_window",
+       "//chrome/browser/ui/dialogs:browser_dialogs",
+--- a/chrome/browser/profiles/profile_window.cc
++++ b/chrome/browser/profiles/profile_window.cc
+@@ -60,6 +60,8 @@
+ #include "chrome/browser/ui/profiles/profile_picker.h"
+ #endif  // !BUILDFLAG(IS_CHROMEOS)
+ 
++#include "chrome/browser/eg/profile_lock/eg_profile_lock.h"
++
+ using base::UserMetricsAction;
+ using content::BrowserThread;
+ 
+@@ -170,6 +172,34 @@
+   }
+ #endif  // !BUILDFLAG(IS_CHROMEOS)
+ 
++  // EG (P5-05): a profile locked with Windows Hello asks for Windows Hello or
++  // the Windows password before its first window opens, then comes back here
++  // with every argument kept (command-line URLs included). Why only without a
++  // window: an open profile was already unlocked, so switching back to it
++  // does not ask again. A cancel runs `callback` with nullptr, as any failure.
++  if (eg::profile_lock::ShouldAskToUnlock(profile)) {
++    eg::profile_lock::RequestUnlock(
++        profile,
++        base::BindOnce(
++            [](base::OnceCallback<void(BrowserWindowInterface*)> callback,
++               bool always_create, bool is_new_profile,
++               bool open_command_line_urls, Profile* unlocked_profile) {
++              if (!unlocked_profile) {
++                if (callback) {
++                  std::move(callback).Run(nullptr);
++                }
++                return;
++              }
++              OpenBrowserWindowForProfile(std::move(callback), always_create,
++                                          is_new_profile,
++                                          open_command_line_urls,
++                                          unlocked_profile);
++            },
++            std::move(callback), always_create, is_new_profile,
++            open_command_line_urls));
++    return;
++  }
++
+   // If |always_create| is false, and we have a |callback| to run, check
+   // whether a browser already exists so that we can run the callback. We don't
+   // want to rely on the observer listening to OnBrowserSetLastActive in this
+--- a/chrome/browser/ui/startup/BUILD.gn
++++ b/chrome/browser/ui/startup/BUILD.gn
+@@ -234,6 +234,7 @@
+       "//chrome/browser/apps/platform_apps",
+       "//chrome/browser/custom_handlers",
+       "//chrome/browser/eg/links",
++      "//chrome/browser/eg/profile_lock",
+       "//chrome/browser/eg/startup",
+       "//chrome/browser/extensions",
+       "//chrome/browser/headless:command_processor",
+--- a/chrome/browser/ui/startup/startup_browser_creator.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator.cc
+@@ -44,6 +44,7 @@
+ #include "chrome/browser/browser_features.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/eg/links/eg_link_profile.h"
++#include "chrome/browser/eg/profile_lock/eg_profile_lock.h"
+ #include "chrome/browser/eg/startup/eg_startup_profiles.h"
+ #include "chrome/browser/extensions/startup_helper.h"
+ #include "chrome/browser/first_run/first_run.h"
+@@ -203,6 +204,14 @@
+     return false;
+   }
+ 
++  // EG (P5-05): a profile locked with Windows Hello never opens by itself; the
++  // profile picker shows, and picking the profile asks for Windows Hello
++  // (profiles::OpenBrowserWindowForProfile). Not when it has a window (it was
++  // unlocked) or the user just passed the prompt for this open.
++  if (eg::profile_lock::ShouldAskToUnlock(profile)) {
++    return false;
++  }
++
+   if (profile->IsGuestSession()) {
+     // Guest is not available unless a there is already a guest browser open
+     // (for example, launching a new browser after clicking on a downloaded file
+@@ -1127,6 +1136,58 @@
+   bool can_use_profile = profile_setup.can_use_profile;
+   Profile* privacy_safe_profile = profile_setup.privacy_safe_profile;
+ 
++#if !BUILDFLAG(IS_CHROMEOS)
++  // EG (P5-05): a profile locked with Windows Hello (and no window) opens
++  // only after the prompt, whatever asked for it: links, --app and --app-id
++  // shortcuts, toast clicks (--notification-launch-id), jump list actions and
++  // Omnibox Everywhere.
++  // Why here: every command line, at process start and from a second launch
++  // (ProcessCommandLineWithProfile), passes this point before those branches,
++  // and the mode stays kBrowserWindow, so their CHECKs hold.
++  if (profile_info.mode == StartupProfileMode::kBrowserWindow &&
++      !command_line.HasSwitch(switches::kNoStartupWindow) &&
++      eg::profile_lock::ShouldAskToUnlock(profile_info.profile)) {
++    if (process_startup == chrome::startup::IsProcessStartup::kYes) {
++      // Nothing on screen can own the prompt yet. A plain start goes on below
++      // (CanOpenProfileOnStartup skips the locked profile, so the other last
++      // open profiles still restore). A targeted start shows the picker,
++      // which keeps the command line's URLs for the profile picked there.
++      const bool targeted = !command_line.GetArgs().empty() ||
++                            command_line.HasSwitch(switches::kApp) ||
++                            command_line.HasSwitch(switches::kAppId) ||
++#if BUILDFLAG(IS_WIN)
++                            command_line.HasSwitch(
++                                switches::kNotificationLaunchId) ||
++                            command_line.HasSwitch(
++                                switches::kWinJumplistAction) ||
++#endif  // BUILDFLAG(IS_WIN)
++                            command_line.HasSwitch(switches::kOmniboxEverywhere);
++      if (targeted) {
++        ProfilePicker::SetOpenCommandLineUrlsInNextProfileOpened(true);
++        ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
++            ProfilePicker::EntryPoint::kOnStartup));
++        return true;
++      }
++    } else {
++      // A second launch: ask now, then run this same command line again for
++      // the unlocked profile, so its URLs and apps are not lost.
++      eg::profile_lock::RequestUnlock(
++          profile_info.profile,
++          base::BindOnce(
++              [](const base::CommandLine& command_line,
++                 const base::FilePath& cur_dir, Profile* unlocked_profile) {
++                if (unlocked_profile) {
++                  ProcessCommandLineWithProfile(
++                      command_line, cur_dir, StartupProfileMode::kBrowserWindow,
++                      unlocked_profile);
++                }
++              },
++              command_line, cur_dir));
++      return true;
++    }
++  }
++#endif  // !BUILDFLAG(IS_CHROMEOS)
++
+ #if !BUILDFLAG(IS_ANDROID)
+   // Try to focus an existing window/tab if --focus is present.
+   if (std::optional<bool> focus_result = MaybeHandleFocusRequest(
+@@ -1896,7 +1957,9 @@
+     // Return any profile that is not locked.
+     ProfileAttributesEntry* entry =
+         storage->GetProfileAttributesWithPath(profile->GetPath());
+-    if (!entry || !entry->IsSigninRequired()) {
++    // EG (P5-05): nor locked with Windows Hello.
++    if ((!entry || !entry->IsSigninRequired()) &&
++        !eg::profile_lock::ShouldAskToUnlock(profile)) {
+       return {profile, StartupProfileMode::kBrowserWindow};
+     }
+   }
+@@ -1913,7 +1976,8 @@
+   for (ProfileAttributesEntry* entry : storage->GetAllProfilesAttributes()) {
+     if (!entry->IsSigninRequired()) {
+       Profile* profile = profile_manager->GetProfile(entry->GetPath());
+-      if (profile) {
++      // EG (P5-05): nor locked with Windows Hello.
++      if (profile && !eg::profile_lock::ShouldAskToUnlock(profile)) {
+         return {profile, StartupProfileMode::kBrowserWindow};
+       }
+     }
+--- /dev/null
++++ b/chrome/browser/eg/profile_lock/BUILD.gn
+@@ -0,0 +1,78 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# Xenon profile lock with Windows Hello (P5-05, F20). "meta" is pure logic
++# (no browser deps) so its unit test runs without a browser. "profile_lock"
++# is the low layer the profile manager and startup check; it has no UI deps.
++# "unlock" is the Windows prompt (password manager and device re-auth code),
++# linked only from //chrome/browser:core, which already depends on both, and
++# plugged into the low layer at startup.
++source_set("meta") {
++  visibility = [ ":*" ]
++  sources = [
++    "eg_profile_lock_meta.cc",
++    "eg_profile_lock_meta.h",
++  ]
++  public_deps = [ "//base" ]
++}
++
++source_set("profile_lock") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_profile_lock.cc",
++    "eg_profile_lock.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [
++    ":meta",
++    "//chrome/browser:browser_process",
++    "//chrome/browser/eg/prefs",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/profiles:profile_util",
++    "//chrome/browser/profiles/keep_alive",
++    "//chrome/browser/ui/browser_window",
++    "//components/prefs",
++  ]
++}
++
++source_set("unlock") {
++  # Why: //chrome/browser:core installs the prompt; the eg-profiles page asks
++  # CanLock().
++  visibility = [ "//chrome/browser/*" ]
++  sources = [ "eg_profile_unlock.h" ]
++  public_deps = [ "//base" ]
++  if (is_win) {
++    sources += [ "eg_profile_unlock.cc" ]
++    deps = [
++      ":profile_lock",
++      "//chrome/browser:browser_process",
++      "//chrome/browser/device_reauth",
++      "//chrome/browser/password_manager",
++      "//chrome/browser/profiles:profile",
++      "//chrome/browser/profiles:profile_manager",
++      "//chrome/browser/profiles:profile_util",
++      "//chrome/browser/ui/browser_window",
++      "//chrome/browser/ui/profiles",
++      "//components/device_reauth",
++      "//components/prefs",
++      "//ui/aura",
++      "//ui/gfx",
++      "//ui/views",
++    ]
++  }
++}
++
++# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
++# comes later; the target is ready for that one-line dep.
++source_set("unit_tests") {
++  testonly = true
++  sources = [ "eg_profile_lock_meta_unittest.cc" ]
++  deps = [
++    ":meta",
++    "//base",
++    "//testing/gtest",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/profile_lock/eg_profile_lock.cc
+@@ -0,0 +1,193 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/profile_lock/eg_profile_lock.h"
++
++#include <map>
++#include <memory>
++#include <string>
++#include <utility>
++
++#include "base/check.h"
++#include "base/functional/bind.h"
++#include "base/location.h"
++#include "base/logging.h"
++#include "base/no_destructor.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/time/time.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/eg/profile_lock/eg_profile_lock_meta.h"
++#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
++#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++
++namespace eg::profile_lock {
++
++namespace {
++
++// When the user last passed the prompt, per profile folder. UI thread only.
++std::map<base::FilePath, base::TimeTicks>& UnlockGrants() {
++  static base::NoDestructor<std::map<base::FilePath, base::TimeTicks>> grants;
++  return *grants;
++}
++
++UnlockPrompt& Prompt() {
++  static base::NoDestructor<UnlockPrompt> prompt;
++  return *prompt;
++}
++
++// One prompt on screen, keyed by profile folder in Pending().
++struct PendingUnlock {
++  std::unique_ptr<ScopedProfileKeepAlive> keep_alive;
++  base::OnceCallback<void(Profile*)> done;
++};
++
++std::map<base::FilePath, PendingUnlock>& Pending() {
++  static base::NoDestructor<std::map<base::FilePath, PendingUnlock>> pending;
++  return *pending;
++}
++
++// The eg_profile_id of a regular profile, or empty. Why regular only: guest,
++// incognito and the system profile have no EgProfileMeta and are never
++// locked.
++std::string GetEgProfileId(const Profile* profile) {
++  if (!profile || profile->IsOffTheRecord() || profile->IsGuestSession() ||
++      profile->IsSystemProfile() || !g_browser_process ||
++      !g_browser_process->profile_manager()) {
++    return std::string();
++  }
++  const ProfileAttributesEntry* const entry =
++      g_browser_process->profile_manager()
++          ->GetProfileAttributesStorage()
++          .GetProfileAttributesWithPath(profile->GetPath());
++  return entry ? entry->GetEgProfileId() : std::string();
++}
++
++bool HasBrowsers(Profile* profile) {
++  ProfileBrowserCollection* const collection =
++      profile ? ProfileBrowserCollection::GetForProfile(profile) : nullptr;
++  return collection && !collection->IsEmpty();
++}
++
++// Ends the prompt for `profile_path`. On success grants the unlock and hands
++// the profile back; otherwise hands back nullptr. Either way the keep-alive
++// goes when this returns: after a cancel nothing else holds the locked
++// profile, so it unloads instead of staying in memory; after a pass the new
++// window already holds it.
++void Finish(const base::FilePath& profile_path, bool passed) {
++  auto it = Pending().find(profile_path);
++  if (it == Pending().end()) {
++    return;
++  }
++  PendingUnlock pending = std::move(it->second);
++  Pending().erase(it);
++  Profile* const profile =
++      g_browser_process->profile_manager()->GetProfileByPath(profile_path);
++  if (!passed || !profile) {
++    LOG(WARNING) << "EG profile lock: unlock not passed for "
++                 << profile_path.BaseName();
++    std::move(pending.done).Run(nullptr);
++    return;
++  }
++  UnlockGrants()[profile_path] = base::TimeTicks::Now();
++  std::move(pending.done).Run(profile);
++}
++
++// Why post: a prompt may answer synchronously; posting keeps `done` from
++// running inside the caller's own stack frame.
++void PostFinish(const base::FilePath& profile_path, bool passed) {
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&Finish, profile_path, passed));
++}
++
++}  // namespace
++
++bool IsLockedWithHello(const Profile* profile) {
++  const std::string id = GetEgProfileId(profile);
++  PrefService* const local_state =
++      g_browser_process ? g_browser_process->local_state() : nullptr;
++  if (id.empty() || !local_state) {
++    return false;
++  }
++  return IsLockedInMeta(local_state->GetDict(pref_names::kProfiles), id);
++}
++
++bool SetLockedWithHello(const Profile* profile, bool locked) {
++  const std::string id = GetEgProfileId(profile);
++  PrefService* const local_state =
++      g_browser_process ? g_browser_process->local_state() : nullptr;
++  if (id.empty() || !local_state) {
++    return false;
++  }
++  ScopedDictPrefUpdate update(local_state, pref_names::kProfiles);
++  SetLockedInMeta(update.Get(), id, locked);
++  return true;
++}
++
++bool HasOpenWindow(Profile* profile) {
++  if (!profile) {
++    return false;
++  }
++  // Why the incognito profile too: an open incognito window of this profile
++  // means the user already unlocked it in this session.
++  return HasBrowsers(profile) ||
++         HasBrowsers(profile->GetPrimaryOTRProfile(/*create_if_needed=*/false));
++}
++
++bool ShouldAskToUnlock(Profile* profile) {
++  if (!profile || !IsLockedWithHello(profile)) {
++    return false;
++  }
++  const bool has_window = HasOpenWindow(profile);
++  auto grant = UnlockGrants().find(profile->GetPath());
++  bool recently_unlocked = false;
++  if (grant != UnlockGrants().end()) {
++    recently_unlocked =
++        IsUnlockGrantFresh(grant->second, base::TimeTicks::Now());
++    // Why drop it once a window is open or it went stale: the grant was for
++    // that first window only; closing the window and opening again asks.
++    if (has_window || !recently_unlocked) {
++      UnlockGrants().erase(grant);
++    }
++  }
++  return MustAskToUnlock(/*locked=*/true, has_window, recently_unlocked);
++}
++
++void SetUnlockPrompt(UnlockPrompt prompt) {
++  Prompt() = std::move(prompt);
++}
++
++void RequestUnlock(Profile* profile, base::OnceCallback<void(Profile*)> done) {
++  CHECK(profile);
++  const base::FilePath path = profile->GetPath();
++  if (Pending().contains(path)) {
++    // Why nullptr: the first prompt is still on screen and opens the window
++    // when passed; a second prompt would only stack another dialog.
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(std::move(done), nullptr));
++    return;
++  }
++  PendingUnlock& pending = Pending()[path];
++  // Why kProfilePickerView: the prompt stands in for the picker's choice; the
++  // profile must stay loaded until the window opens or the user gives up.
++  pending.keep_alive = std::make_unique<ScopedProfileKeepAlive>(
++      profile, ProfileKeepAliveOrigin::kProfilePickerView);
++  pending.done = std::move(done);
++  if (Prompt().is_null()) {
++    // Why fail closed: without a prompt the lock could not be checked.
++    LOG(ERROR) << "EG profile lock: no unlock prompt installed";
++    PostFinish(path, false);
++    return;
++  }
++  Prompt().Run(profile, base::BindOnce(&PostFinish, path));
++}
++
++}  // namespace eg::profile_lock
+--- /dev/null
++++ b/chrome/browser/eg/profile_lock/eg_profile_lock.h
+@@ -0,0 +1,68 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) profile lock (P5-05, F20), browser side: whether a profile is
++// locked with Windows Hello (EgProfileMeta.lock_with_hello in Local State
++// eg.profiles), the check every opener makes before a locked profile's first
++// window (profiles::OpenBrowserWindowForProfile, startup's ProcessCmdLineImpl
++// and CanOpenProfileOnStartup), and the unlock request. The Windows prompt
++// lives in the UI layer (eg_profile_unlock.h) and is plugged in through
++// SetUnlockPrompt(), so this low layer never links the password manager or
++// device re-auth code.
++//
++// This is a UI lock, not encryption: the flag sits in Local State JSON and the
++// profile's files stay readable on disk, as in any Chromium profile. It keeps
++// people at this PC out of the profile's windows, nothing more.
++//
++// Known gap: a locked profile that is already loaded in background mode (an
++// extension with a persistent background page) can still open windows
++// through extensions or service workers without a prompt.
++
++#ifndef CHROME_BROWSER_EG_PROFILE_LOCK_EG_PROFILE_LOCK_H_
++#define CHROME_BROWSER_EG_PROFILE_LOCK_EG_PROFILE_LOCK_H_
++
++#include "base/files/file_path.h"
++#include "base/functional/callback.h"
++
++class Profile;
++
++namespace eg::profile_lock {
++
++// True when `profile` is a regular profile whose EgProfileMeta has
++// lock_with_hello set. False for guest, off-the-record and system profiles
++// and when Local State or the profile's attributes entry is missing.
++bool IsLockedWithHello(const Profile* profile);
++
++// Turns the lock on or off for `profile` (for the eg-profiles page and
++// Settings). Returns false, and changes nothing, when the profile has no
++// eg_profile_id or is not a regular profile.
++bool SetLockedWithHello(const Profile* profile, bool locked);
++
++// True when `profile`, or its incognito profile, has a browser window open.
++bool HasOpenWindow(Profile* profile);
++
++// Whether opening a window for `profile` must ask for Windows Hello first:
++// locked, no window open, and no prompt passed in the last
++// kUnlockGrantLifetime. Does not use the grant up, so every check on the way
++// to the first window agrees. UI thread only.
++bool ShouldAskToUnlock(Profile* profile);
++
++// The UI that asks the user: shows a prompt for `profile` and runs the
++// callback with true when the user passed it. Set once by the UI layer at
++// startup (eg::profile_lock::InstallUnlockPrompt()).
++using UnlockPrompt = base::RepeatingCallback<void(Profile* profile,
++                                                  base::OnceCallback<void(bool)>)>;
++void SetUnlockPrompt(UnlockPrompt prompt);
++
++// Asks to unlock `profile` through the installed prompt. Runs `done`
++// asynchronously with `profile` after the user passed (the unlock is granted
++// for kUnlockGrantLifetime), or with nullptr when they cancelled or failed,
++// when a prompt for this profile is already showing, or when no prompt is
++// installed (fails closed). Keeps the profile loaded only while the prompt
++// shows: after a cancel the profile may unload. UI thread only.
++void RequestUnlock(Profile* profile, base::OnceCallback<void(Profile*)> done);
++
++}  // namespace eg::profile_lock
++
++#endif  // CHROME_BROWSER_EG_PROFILE_LOCK_EG_PROFILE_LOCK_H_
+--- /dev/null
++++ b/chrome/browser/eg/profile_lock/eg_profile_lock_meta.cc
+@@ -0,0 +1,43 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/profile_lock/eg_profile_lock_meta.h"
++
++namespace eg::profile_lock {
++
++bool IsLockedInMeta(const base::DictValue& profiles,
++                    std::string_view eg_profile_id) {
++  if (eg_profile_id.empty()) {
++    return false;
++  }
++  const base::DictValue* meta = profiles.FindDict(eg_profile_id);
++  // Why value_or(false): only an explicit true locks; a missing or non-bool
++  // value (hand-edited Local State) must not lock the user out.
++  return meta && meta->FindBool(kLockWithHelloKey).value_or(false);
++}
++
++void SetLockedInMeta(base::DictValue& profiles,
++                     std::string_view eg_profile_id,
++                     bool locked) {
++  if (eg_profile_id.empty()) {
++    return;
++  }
++  // Why EnsureDict: a profile may have no EgProfileMeta yet (no colour or
++  // group chosen); the other keys of an existing dict stay as they are.
++  profiles.EnsureDict(eg_profile_id)->Set(kLockWithHelloKey, locked);
++}
++
++bool MustAskToUnlock(bool locked,
++                     bool has_open_window,
++                     bool recently_unlocked) {
++  return locked && !has_open_window && !recently_unlocked;
++}
++
++bool IsUnlockGrantFresh(base::TimeTicks granted_at, base::TimeTicks now) {
++  // Why the lower bound too: a grant from the future (a clock bug) is stale.
++  return !granted_at.is_null() && now >= granted_at &&
++         now - granted_at <= kUnlockGrantLifetime;
++}
++
++}  // namespace eg::profile_lock
+--- /dev/null
++++ b/chrome/browser/eg/profile_lock/eg_profile_lock_meta.h
+@@ -0,0 +1,52 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) profile lock (P5-05, F20), pure logic: reads and writes
++// EgProfileMeta.lock_with_hello in the Local State eg.profiles dict and
++// decides whether opening a profile must ask for Windows Hello first. No
++// browser deps, so its unit test runs without a browser.
++
++#ifndef CHROME_BROWSER_EG_PROFILE_LOCK_EG_PROFILE_LOCK_META_H_
++#define CHROME_BROWSER_EG_PROFILE_LOCK_EG_PROFILE_LOCK_META_H_
++
++#include <string_view>
++
++#include "base/time/time.h"
++#include "base/values.h"
++
++namespace eg::profile_lock {
++
++// EgProfileMeta key (architecture section 4.1).
++inline constexpr char kLockWithHelloKey[] = "lock_with_hello";
++
++// True when the EgProfileMeta of `eg_profile_id` in `profiles` (the value of
++// eg.profiles) has lock_with_hello set to true. A missing id, dict or key
++// means unlocked.
++bool IsLockedInMeta(const base::DictValue& profiles,
++                    std::string_view eg_profile_id);
++
++// Sets lock_with_hello for `eg_profile_id`, creating its EgProfileMeta dict
++// when missing; other keys of the dict are kept. Does nothing for an empty id.
++void SetLockedInMeta(base::DictValue& profiles,
++                     std::string_view eg_profile_id,
++                     bool locked);
++
++// How long a passed prompt lets the profile open without asking again. Why a
++// short time and not "once": after the prompt, one open can pass several
++// checks (startup's CanOpenProfileOnStartup, then the window opener); the
++// grant ends as soon as a window is open, or after this time.
++inline constexpr base::TimeDelta kUnlockGrantLifetime = base::Seconds(30);
++
++// Whether opening a profile must ask first. `has_open_window`: the profile
++// already has a window, so it was unlocked and Ctrl+N or switching back does
++// not ask again. `recently_unlocked`: the user passed the prompt a moment ago
++// and this is the open it was for.
++bool MustAskToUnlock(bool locked, bool has_open_window, bool recently_unlocked);
++
++// True while a grant made at `granted_at` still holds at `now`.
++bool IsUnlockGrantFresh(base::TimeTicks granted_at, base::TimeTicks now);
++
++}  // namespace eg::profile_lock
++
++#endif  // CHROME_BROWSER_EG_PROFILE_LOCK_EG_PROFILE_LOCK_META_H_
+--- /dev/null
++++ b/chrome/browser/eg/profile_lock/eg_profile_lock_meta_unittest.cc
+@@ -0,0 +1,74 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/profile_lock/eg_profile_lock_meta.h"
++
++#include "base/time/time.h"
++#include "base/values.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace eg::profile_lock {
++
++namespace {
++
++constexpr char kId[] = "0f8fad5b-d9cb-469f-a165-70867728950e";
++
++}  // namespace
++
++TEST(EgProfileLockMetaTest, MissingMeansUnlocked) {
++  base::DictValue profiles;
++  EXPECT_FALSE(IsLockedInMeta(profiles, kId));
++  EXPECT_FALSE(IsLockedInMeta(profiles, ""));
++  profiles.Set(kId, base::DictValue().Set("color", "#0E7C66"));
++  EXPECT_FALSE(IsLockedInMeta(profiles, kId));
++}
++
++TEST(EgProfileLockMetaTest, OnlyExplicitTrueLocks) {
++  base::DictValue profiles;
++  profiles.Set(kId, base::DictValue().Set(kLockWithHelloKey, "true"));
++  EXPECT_FALSE(IsLockedInMeta(profiles, kId));
++  profiles.Set(kId, base::DictValue().Set(kLockWithHelloKey, false));
++  EXPECT_FALSE(IsLockedInMeta(profiles, kId));
++  profiles.Set(kId, base::DictValue().Set(kLockWithHelloKey, true));
++  EXPECT_TRUE(IsLockedInMeta(profiles, kId));
++}
++
++TEST(EgProfileLockMetaTest, SetKeepsOtherKeys) {
++  base::DictValue profiles;
++  profiles.Set(kId, base::DictValue().Set("color", "#0E7C66"));
++  SetLockedInMeta(profiles, kId, true);
++  EXPECT_TRUE(IsLockedInMeta(profiles, kId));
++  const base::DictValue* meta = profiles.FindDict(kId);
++  ASSERT_TRUE(meta);
++  EXPECT_EQ("#0E7C66", *meta->FindString("color"));
++  SetLockedInMeta(profiles, kId, false);
++  EXPECT_FALSE(IsLockedInMeta(profiles, kId));
++}
++
++TEST(EgProfileLockMetaTest, SetCreatesMetaAndIgnoresEmptyId) {
++  base::DictValue profiles;
++  SetLockedInMeta(profiles, "", true);
++  EXPECT_TRUE(profiles.empty());
++  SetLockedInMeta(profiles, kId, true);
++  EXPECT_TRUE(IsLockedInMeta(profiles, kId));
++}
++
++TEST(EgProfileLockMetaTest, MustAskToUnlock) {
++  EXPECT_TRUE(MustAskToUnlock(true, false, false));
++  EXPECT_FALSE(MustAskToUnlock(false, false, false));
++  EXPECT_FALSE(MustAskToUnlock(true, true, false));
++  EXPECT_FALSE(MustAskToUnlock(true, false, true));
++}
++
++TEST(EgProfileLockMetaTest, UnlockGrantFreshness) {
++  const base::TimeTicks t = base::TimeTicks() + base::Seconds(100);
++  EXPECT_TRUE(IsUnlockGrantFresh(t, t));
++  EXPECT_TRUE(IsUnlockGrantFresh(t, t + kUnlockGrantLifetime));
++  EXPECT_FALSE(
++      IsUnlockGrantFresh(t, t + kUnlockGrantLifetime + base::Seconds(1)));
++  EXPECT_FALSE(IsUnlockGrantFresh(t, t - base::Seconds(1)));
++  EXPECT_FALSE(IsUnlockGrantFresh(base::TimeTicks(), t));
++}
++
++}  // namespace eg::profile_lock
+--- /dev/null
++++ b/chrome/browser/eg/profile_lock/eg_profile_unlock.cc
+@@ -0,0 +1,131 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/profile_lock/eg_profile_unlock.h"
++
++#include <memory>
++#include <string>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/functional/callback.h"
++#include "base/location.h"
++#include "base/logging.h"
++#include "base/strings/string_util.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/time/time.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/device_reauth/chrome_device_authenticator_factory.h"
++#include "chrome/browser/eg/profile_lock/eg_profile_lock.h"
++#include "chrome/browser/password_manager/password_manager_util_win.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
++#include "chrome/browser/ui/profiles/profile_picker.h"
++#include "components/device_reauth/device_authenticator.h"
++#include "components/device_reauth/device_reauth_metrics_util.h"
++#include "components/prefs/pref_service.h"
++#include "ui/aura/window.h"
++#include "ui/gfx/native_ui_types.h"
++#include "ui/views/view.h"
++#include "ui/views/widget/widget.h"
++
++namespace eg::profile_lock {
++
++namespace {
++
++// The text in the Windows prompt. Why English only for now: EG has no string
++// table of its own yet; the caption is Chromium's product name.
++std::u16string PromptMessage(const Profile* profile) {
++  std::u16string name;
++  const ProfileAttributesEntry* const entry =
++      g_browser_process->profile_manager()
++          ->GetProfileAttributesStorage()
++          .GetProfileAttributesWithPath(profile->GetPath());
++  if (entry) {
++    name = entry->GetName();
++  }
++  return name.empty()
++             ? std::u16string(u"Unlock this profile")
++             : base::ReplaceStringPlaceholders(u"Unlock the profile \"$1\"",
++                                               {name}, nullptr);
++}
++
++// The profile picker's own window, or null when the picker is closed. Why
++// GetViewForTesting(): it is the only accessor ProfilePicker exposes for its
++// view (it returns the live picker view, nothing test-only happens in it).
++gfx::NativeWindow GetPickerWindow() {
++  if (!ProfilePicker::IsOpen()) {
++    return gfx::NativeWindow();
++  }
++  views::View* const view = ProfilePicker::GetViewForTesting();
++  views::Widget* const widget = view ? view->GetWidget() : nullptr;
++  return widget ? widget->GetNativeWindow() : gfx::NativeWindow();
++}
++
++// Runs the authenticator's answer on a fresh task, and deletes the
++// authenticator there too, never inside its own call.
++void OnHelloAnswered(std::unique_ptr<device_reauth::DeviceAuthenticator> auth,
++                     base::OnceCallback<void(bool)> done,
++                     bool passed) {
++  base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE,
++                                                             std::move(auth));
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(std::move(done), passed));
++}
++
++void ShowWindowsPrompt(Profile* profile, base::OnceCallback<void(bool)> done) {
++  const std::u16string message = PromptMessage(profile);
++
++  // The picker is where the user just picked the profile: the prompt belongs
++  // on it. Why on this thread: that is how Chromium runs this prompt, so it
++  // stays attached to our window.
++  if (const gfx::NativeWindow picker = GetPickerWindow()) {
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTaskAndReplyWithResult(
++        FROM_HERE,
++        base::BindOnce(&password_manager_util_win::AuthenticateUser, picker,
++                       message, g_browser_process->local_state()),
++        std::move(done));
++    return;
++  }
++
++  if (GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser()) {
++    // Why a zero validity period: every first window of a locked profile
++    // asks; an earlier password-manager re-auth must not unlock it.
++    std::unique_ptr<device_reauth::DeviceAuthenticator> auth =
++        ChromeDeviceAuthenticatorFactory::GetForProfile(
++            profile, device_reauth::DeviceAuthParams(
++                         base::TimeDelta(),
++                         device_reauth::DeviceAuthSource::kDeviceLockPage));
++    device_reauth::DeviceAuthenticator* const raw = auth.get();
++    raw->AuthenticateWithMessage(
++        message,
++        base::BindOnce(&OnHelloAnswered, std::move(auth), std::move(done)));
++    return;
++  }
++
++  // No window can own the prompt (the profile was opened from outside, with
++  // nothing on screen): show the picker, where picking the profile asks.
++  LOG(WARNING) << "EG profile lock: no window to own the unlock prompt";
++  ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
++      ProfilePicker::EntryPoint::kProfileLocked));
++  std::move(done).Run(false);
++}
++
++}  // namespace
++
++void InstallUnlockPrompt() {
++  SetUnlockPrompt(base::BindRepeating(&ShowWindowsPrompt));
++}
++
++bool CanLock() {
++  PrefService* const local_state =
++      g_browser_process ? g_browser_process->local_state() : nullptr;
++  return local_state &&
++         password_manager_util_win::CanAuthenticateWithScreenLock(local_state);
++}
++
++}  // namespace eg::profile_lock
+--- /dev/null
++++ b/chrome/browser/eg/profile_lock/eg_profile_unlock.h
+@@ -0,0 +1,29 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) profile lock (P5-05, F20), Windows prompt (UI layer). Reuses
++// Chromium's device-authentication code, the code the password manager uses
++// to re-auth: ChromeDeviceAuthenticatorFactory (Windows Hello on Windows 11,
++// the credential prompt as fallback) when a browser window can own the
++// prompt, and password_manager_util_win::AuthenticateUser() owned by the
++// profile picker when the picker is open. Compiled into //chrome/browser:core
++// and plugged into the low layer with eg::profile_lock::SetUnlockPrompt().
++
++#ifndef CHROME_BROWSER_EG_PROFILE_LOCK_EG_PROFILE_UNLOCK_H_
++#define CHROME_BROWSER_EG_PROFILE_LOCK_EG_PROFILE_UNLOCK_H_
++
++namespace eg::profile_lock {
++
++// Installs the Windows prompt. Called once from
++// BrowserProcessImpl::PreMainMessageLoopRun(), before any profile opens.
++void InstallUnlockPrompt();
++
++// True when this PC has a Windows sign-in (password, PIN or Windows Hello)
++// that a prompt can check. Without one Chromium's prompt lets everyone in, so
++// the eg-profiles page warns before it turns the lock on.
++bool CanLock();
++
++}  // namespace eg::profile_lock
++
++#endif  // CHROME_BROWSER_EG_PROFILE_LOCK_EG_PROFILE_UNLOCK_H_

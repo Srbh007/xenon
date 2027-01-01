@@ -83,7 +83,7 @@
              GetPlaceholderAvatarIconParamsVisibleAgainstColor(
 --- /dev/null
 +++ b/chrome/browser/eg/links/BUILD.gn
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,52 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -91,7 +91,12 @@
 +# Xenon link rules (P2-09). "rules" is pure logic (no browser deps) so its
 +# unit test runs without a browser; "links" reads Local State and profiles.
 +source_set("rules") {
-+  visibility = [ ":*" ]
++  # Why the eg-profiles page: its link-rule editor saves only patterns that
++  # NormalizePattern() accepts.
++  visibility = [
++    ":*",
++    "//chrome/browser/eg/webui/profiles",
++  ]
 +  sources = [
 +    "eg_link_rules.cc",
 +    "eg_link_rules.h",
