@@ -1,0 +1,1277 @@
+--- a/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
++++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html.ts
+@@ -35,6 +35,11 @@
+         <cr-ripple></cr-ripple>
+       </a>
+     `}
++    <a role="menuitem" id="eg" href="/eg" class="cr-nav-menu-item">
++      <cr-icon icon="cr:settings-filled"></cr-icon>
++      <span class="menu-label">$i18n{egPageTitle}</span>
++      <cr-ripple></cr-ripple>
++    </a>
+     <a role="menuitem" id="appearance" href="/appearance"
+         ?hidden="${this.shouldHideMenuItem_(this.pageVisibility_?.appearance)}"
+         class="cr-nav-menu-item">
+--- a/chrome/browser/resources/settings/settings_main/settings_main.html.ts
++++ b/chrome/browser/resources/settings/settings_main/settings_main.html.ts
+@@ -31,6 +31,12 @@
+     </div>
+   ` : ''}
+ 
++  <div slot="view" id="eg">
++    ${this.renderPlugin_(this.routes_.EG) ? html`
++      <settings-eg-page></settings-eg-page>
++    ` : ''}
++  </div>
++
+   ${!this.settingsRefresh2026Enabled_ &&
+           this.showPage_(this.pageVisibility_?.people) ?
+       html`
+--- a/chrome/browser/resources/settings/settings_main/settings_main.ts
++++ b/chrome/browser/resources/settings/settings_main/settings_main.ts
+@@ -13,6 +13,7 @@
+ import '../ai_page/ai_page_index.js';
+ import '../appearance_page/appearance_page_index.js';
+ import '../autofill_page/autofill_page_index.js';
++import '../eg_page/eg_page.js';
+ import '../on_startup_page/on_startup_page.js';
+ import '../people_page/people_page_index.js';
+ import '../performance_page/performance_page_index.js';
+--- a/chrome/browser/resources/settings/router.ts
++++ b/chrome/browser/resources/settings/router.ts
+@@ -33,6 +33,7 @@
+   DICTATION: Route;
+   DOWNLOADS: Route;
+   EDIT_DICTIONARY: Route;
++  EG: Route;
+   NOISE: Route;
+   FONTS: Route;
+   GEMINI: Route;
+--- a/chrome/browser/resources/settings/route.ts
++++ b/chrome/browser/resources/settings/route.ts
+@@ -184,6 +184,10 @@
+   r.ABOUT = r.BASIC.createSection(
+       '/help', 'about', loadTimeData.getString('aboutPageTitle'));
+ 
++  // EG (P2-16): chrome://settings/eg, the Xenon section.
++  r.EG = r.BASIC.createSection(
++      '/eg', 'eg', loadTimeData.getString('egPageTitle'));
++
+   // Search page.
+   r.SEARCH = r.BASIC.createSection(
+       '/search', 'search', loadTimeData.getString('searchPageTitle'));
+--- a/chrome/browser/resources/settings/BUILD.gn
++++ b/chrome/browser/resources/settings/BUILD.gn
+@@ -575,6 +575,13 @@
+     ]
+   }
+ 
++  # EG (P2-16): chrome://settings/eg (sources in browser/eg/resources/webui).
++  ts_files += [
++    "eg_page/eg_browser_proxy.ts",
++    "eg_page/eg_page.html.ts",
++    "eg_page/eg_page.ts",
++  ]
++
+   # -----------------ts_files end -------------------------------
+ 
+   icons_html_files = [
+--- a/chrome/browser/ui/webui/settings/BUILD.gn
++++ b/chrome/browser/ui/webui/settings/BUILD.gn
+@@ -251,6 +251,7 @@
+     "//chrome/browser/crash_upload_list",
+     "//chrome/browser/custom_handlers",
+     "//chrome/browser/dictation",
++    "//chrome/browser/eg/settings",
+     "//chrome/browser/engagement",
+     "//chrome/browser/enterprise/browser_management:management_identity",
+     "//chrome/browser/extensions",
+--- a/chrome/browser/ui/webui/settings/settings_ui.cc
++++ b/chrome/browser/ui/webui/settings/settings_ui.cc
+@@ -28,6 +28,7 @@
+ #include "chrome/browser/contextual_tasks/contextual_tasks_context_service.h"
+ #include "chrome/browser/dictation/dictation_keyed_service.h"
+ #include "chrome/browser/dictation/features.h"
++#include "chrome/browser/eg/settings/settings_eg_handler.h"
+ #include "chrome/browser/glic/public/features.h"
+ #include "chrome/browser/glic/public/glic_enabling.h"
+ #include "chrome/browser/glic/public/glic_feature.h"
+@@ -525,6 +526,9 @@
+ 
+   AddLocalizedStrings(html_source, profile, web_ui->GetWebContents());
+   AddSecurityData(html_source);
++  // EG (P2-16): the Xenon section, chrome://settings/eg.
++  eg::AddSettingsEgStrings(html_source);
++  web_ui->AddMessageHandler(std::make_unique<eg::SettingsEgHandler>(profile));
+ 
+   ManagedUIHandler::Initialize(web_ui, html_source);
+ 
+--- /dev/null
++++ b/chrome/browser/eg/settings/BUILD.gn
+@@ -0,0 +1,52 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# chrome://settings/eg (P2-16): ThemeSettings checks and prefs (":theme") and
++# the Settings message handler that applies them live (":settings").
++source_set("theme") {
++  visibility = [ ":*" ]
++  sources = [
++    "eg_theme_settings.cc",
++    "eg_theme_settings.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [
++    "//chrome/browser/eg/prefs",
++    "//components/prefs",
++  ]
++}
++
++source_set("settings") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "settings_eg_handler.cc",
++    "settings_eg_handler.h",
++  ]
++  public_deps = [
++    "//base",
++    "//components/prefs",
++    "//content/public/browser",
++  ]
++  deps = [
++    ":theme",
++    "//chrome/browser:browser_process",
++    "//chrome/browser/eg/prefs",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/themes",
++    "//components/password_manager/core/common",
++  ]
++}
++
++source_set("unit_tests") {
++  testonly = true
++  sources = [ "eg_theme_settings_unittest.cc" ]
++  deps = [
++    ":theme",
++    "//base",
++    "//chrome/browser/eg/prefs",
++    "//testing/gtest",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/settings/eg_theme_settings.cc
+@@ -0,0 +1,151 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/settings/eg_theme_settings.h"
++
++#include <algorithm>
++#include <initializer_list>
++#include <string_view>
++#include <utility>
++
++#include "base/strings/string_util.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/pref_service.h"
++
++namespace eg {
++
++namespace {
++
++namespace pn = ::eg::pref_names;
++
++bool IsOneOf(std::string_view value,
++             std::initializer_list<std::string_view> allowed) {
++  return std::ranges::find(allowed, value) != allowed.end();
++}
++
++// Why not ParseProfileColor (eg/profiles): that target pulls in the profile
++// manager; this check needs only the "#RRGGBB" shape.
++bool IsHexColor(std::string_view hex) {
++  return hex.size() == 7 && hex[0] == '#' &&
++         std::ranges::all_of(hex.substr(1),
++                             [](char c) { return base::IsHexDigit(c); });
++}
++
++// Lower-case letters, digits and "_" only, so an id is safe to use as a
++// view name and in logs.
++bool IsToolbarButtonId(std::string_view id) {
++  return !id.empty() && id.size() <= kToolbarButtonIdMaxLength &&
++         std::ranges::all_of(id, [](char c) {
++           return base::IsAsciiLower(c) || base::IsAsciiDigit(c) || c == '_';
++         });
++}
++
++}  // namespace
++
++ThemeSettings::ThemeSettings() = default;
++ThemeSettings::ThemeSettings(const ThemeSettings&) = default;
++ThemeSettings& ThemeSettings::operator=(const ThemeSettings&) = default;
++ThemeSettings::~ThemeSettings() = default;
++
++std::optional<ThemeSettings> ThemeSettingsFromDict(const base::DictValue& dict) {
++  const std::string* mode = dict.FindString(kThemeKeyMode);
++  const std::string* accent = dict.FindString(kThemeKeyAccent);
++  const std::string* density = dict.FindString(kThemeKeyDensity);
++  const std::string* radius = dict.FindString(kThemeKeyRadius);
++  std::optional<int> font_scale = dict.FindInt(kThemeKeyFontScale);
++  const base::ListValue* buttons = dict.FindList(kThemeKeyToolbarButtons);
++  if (!mode || !accent || !density || !radius || !font_scale || !buttons) {
++    return std::nullopt;
++  }
++  if (!IsOneOf(*mode, {pn::kThemeModeSystem, pn::kThemeModeLight,
++                       pn::kThemeModeDark}) ||
++      !IsOneOf(*density, {pn::kThemeDensityComfortable,
++                          pn::kThemeDensityCompact}) ||
++      !IsOneOf(*radius, {pn::kThemeRadiusNormal, pn::kThemeRadiusSharp,
++                         pn::kThemeRadiusRound}) ||
++      !IsHexColor(*accent) || *font_scale < pn::kThemeFontScaleMin ||
++      *font_scale > pn::kThemeFontScaleMax ||
++      buttons->size() > kToolbarButtonsMax) {
++    return std::nullopt;
++  }
++  ThemeSettings settings;
++  for (const base::Value& button : *buttons) {
++    const std::string* id = button.GetIfString();
++    // Why reject duplicates: the toolbar shows each button once; a repeated
++    // id would make the saved order ambiguous.
++    if (!id || !IsToolbarButtonId(*id) ||
++        std::ranges::find(settings.toolbar_buttons, *id) !=
++            settings.toolbar_buttons.end()) {
++      return std::nullopt;
++    }
++    settings.toolbar_buttons.push_back(*id);
++  }
++  settings.mode = *mode;
++  settings.accent = base::ToLowerASCII(*accent);
++  settings.density = *density;
++  settings.radius = *radius;
++  settings.font_scale = *font_scale;
++  return settings;
++}
++
++base::DictValue ThemeSettingsToDict(const ThemeSettings& settings) {
++  base::ListValue buttons;
++  for (const std::string& id : settings.toolbar_buttons) {
++    buttons.Append(id);
++  }
++  return base::DictValue()
++      .Set(kThemeKeyMode, settings.mode)
++      .Set(kThemeKeyAccent, settings.accent)
++      .Set(kThemeKeyDensity, settings.density)
++      .Set(kThemeKeyRadius, settings.radius)
++      .Set(kThemeKeyFontScale, settings.font_scale)
++      .Set(kThemeKeyToolbarButtons, std::move(buttons));
++}
++
++ThemeSettings ReadThemeSettings(const PrefService& local_state,
++                                const PrefService& profile_prefs) {
++  ThemeSettings settings;
++  settings.mode = local_state.GetString(pn::kThemeMode);
++  settings.density = local_state.GetString(pn::kThemeDensity);
++  settings.radius = local_state.GetString(pn::kThemeRadius);
++  settings.font_scale = local_state.GetInteger(pn::kThemeFontScale);
++  settings.accent = profile_prefs.GetString(pn::kThemeAccent);
++  for (const base::Value& button :
++       profile_prefs.GetList(pn::kToolbarButtons)) {
++    // Why skip, not fail: a hand-edited pref must not hide the whole page.
++    if (const std::string* id = button.GetIfString()) {
++      settings.toolbar_buttons.push_back(*id);
++    }
++  }
++  return settings;
++}
++
++void WriteThemeSettings(const ThemeSettings& settings,
++                        PrefService& local_state,
++                        PrefService& profile_prefs) {
++  // Why compare first: every write notifies each observer (toolbar, pages,
++  // other Settings windows); an unchanged value should not.
++  auto set_string = [](PrefService& prefs, const char* name,
++                       const std::string& value) {
++    if (prefs.GetString(name) != value) {
++      prefs.SetString(name, value);
++    }
++  };
++  set_string(local_state, pn::kThemeMode, settings.mode);
++  set_string(local_state, pn::kThemeDensity, settings.density);
++  set_string(local_state, pn::kThemeRadius, settings.radius);
++  if (local_state.GetInteger(pn::kThemeFontScale) != settings.font_scale) {
++    local_state.SetInteger(pn::kThemeFontScale, settings.font_scale);
++  }
++  set_string(profile_prefs, pn::kThemeAccent, settings.accent);
++  base::ListValue buttons;
++  for (const std::string& id : settings.toolbar_buttons) {
++    buttons.Append(id);
++  }
++  if (profile_prefs.GetList(pn::kToolbarButtons) != buttons) {
++    profile_prefs.SetList(pn::kToolbarButtons, std::move(buttons));
++  }
++}
++
++}  // namespace eg
+--- /dev/null
++++ b/chrome/browser/eg/settings/eg_theme_settings.h
+@@ -0,0 +1,74 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// ThemeSettings (architecture section 4.1): the eg.theme.* and
++// eg.toolbar.buttons prefs as one value, with the checks that keep a bad
++// value from the Settings page out of the prefs.
++
++#ifndef CHROME_BROWSER_EG_SETTINGS_EG_THEME_SETTINGS_H_
++#define CHROME_BROWSER_EG_SETTINGS_EG_THEME_SETTINGS_H_
++
++#include <cstddef>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/values.h"
++
++class PrefService;
++
++namespace eg {
++
++// Keys of the dict the Settings page sends and receives (eg_browser_proxy.ts).
++inline constexpr char kThemeKeyMode[] = "mode";
++inline constexpr char kThemeKeyAccent[] = "accent";
++inline constexpr char kThemeKeyDensity[] = "density";
++inline constexpr char kThemeKeyRadius[] = "radius";
++inline constexpr char kThemeKeyFontScale[] = "fontScale";
++inline constexpr char kThemeKeyToolbarButtons[] = "toolbarButtons";
++
++// Caps that keep a toolbar list small enough for one row. The font scale
++// limits are eg::pref_names::kThemeFontScaleMin/Max.
++inline constexpr size_t kToolbarButtonsMax = 16;
++inline constexpr size_t kToolbarButtonIdMaxLength = 32;
++
++struct ThemeSettings {
++  ThemeSettings();
++  ThemeSettings(const ThemeSettings&);
++  ThemeSettings& operator=(const ThemeSettings&);
++  ~ThemeSettings();
++
++  // Pref strings: "system", "light", "dark".
++  std::string mode;
++  // "#RRGGBB" (lower case once parsed).
++  std::string accent;
++  // "comfortable" or "compact".
++  std::string density;
++  // "normal", "sharp" or "round".
++  std::string radius;
++  int font_scale = 100;
++  // Toolbar button ids, in order.
++  std::vector<std::string> toolbar_buttons;
++};
++
++// Parses and checks a dict from the page. nullopt if any key is missing, has
++// the wrong type or is out of range, so nothing is half saved.
++std::optional<ThemeSettings> ThemeSettingsFromDict(const base::DictValue& dict);
++
++// The dict the page reads.
++base::DictValue ThemeSettingsToDict(const ThemeSettings& settings);
++
++// Reads the prefs: mode, density, radius and font scale from Local State,
++// accent and toolbar buttons from `profile_prefs`.
++ThemeSettings ReadThemeSettings(const PrefService& local_state,
++                                const PrefService& profile_prefs);
++
++// Writes every pref whose value differs from what is stored.
++void WriteThemeSettings(const ThemeSettings& settings,
++                        PrefService& local_state,
++                        PrefService& profile_prefs);
++
++}  // namespace eg
++
++#endif  // CHROME_BROWSER_EG_SETTINGS_EG_THEME_SETTINGS_H_
+--- /dev/null
++++ b/chrome/browser/eg/settings/eg_theme_settings_unittest.cc
+@@ -0,0 +1,90 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Tests for ThemeSettingsFromDict: what the Settings page may save.
++
++#include "chrome/browser/eg/settings/eg_theme_settings.h"
++
++#include <cstddef>
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "base/values.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace eg {
++namespace {
++
++base::DictValue ValidDict() {
++  base::ListValue buttons;
++  buttons.Append("ram_meter");
++  buttons.Append("shields");
++  return base::DictValue()
++      .Set(kThemeKeyMode, "dark")
++      .Set(kThemeKeyAccent, "#0E7C66")
++      .Set(kThemeKeyDensity, "compact")
++      .Set(kThemeKeyRadius, "round")
++      .Set(kThemeKeyFontScale, 110)
++      .Set(kThemeKeyToolbarButtons, std::move(buttons));
++}
++
++TEST(EgThemeSettingsTest, ValidDictParsesAndLowersAccent) {
++  std::optional<ThemeSettings> s = ThemeSettingsFromDict(ValidDict());
++  ASSERT_TRUE(s.has_value());
++  EXPECT_EQ("dark", s->mode);
++  EXPECT_EQ("#0e7c66", s->accent);
++  EXPECT_EQ(110, s->font_scale);
++  ASSERT_EQ(2u, s->toolbar_buttons.size());
++  EXPECT_EQ("shields", s->toolbar_buttons[1]);
++}
++
++TEST(EgThemeSettingsTest, RoundTripsThroughDict) {
++  std::optional<ThemeSettings> s = ThemeSettingsFromDict(ValidDict());
++  ASSERT_TRUE(s.has_value());
++  std::optional<ThemeSettings> again =
++      ThemeSettingsFromDict(ThemeSettingsToDict(*s));
++  ASSERT_TRUE(again.has_value());
++  EXPECT_EQ(s->accent, again->accent);
++  EXPECT_EQ(s->toolbar_buttons, again->toolbar_buttons);
++}
++
++TEST(EgThemeSettingsTest, RejectsBadValues) {
++  EXPECT_FALSE(ThemeSettingsFromDict(ValidDict().Set(kThemeKeyMode, "blue")));
++  EXPECT_FALSE(ThemeSettingsFromDict(ValidDict().Set(kThemeKeyAccent, "red")));
++  EXPECT_FALSE(
++      ThemeSettingsFromDict(ValidDict().Set(kThemeKeyAccent, "#0E7C6G")));
++  EXPECT_FALSE(
++      ThemeSettingsFromDict(ValidDict().Set(kThemeKeyDensity, "roomy")));
++  EXPECT_FALSE(ThemeSettingsFromDict(ValidDict().Set(kThemeKeyRadius, "")));
++  EXPECT_FALSE(ThemeSettingsFromDict(ValidDict().Set(
++      kThemeKeyFontScale, pref_names::kThemeFontScaleMin - 1)));
++  EXPECT_FALSE(ThemeSettingsFromDict(ValidDict().Set(
++      kThemeKeyFontScale, pref_names::kThemeFontScaleMax + 1)));
++  base::DictValue missing = ValidDict();
++  missing.Remove(kThemeKeyRadius);
++  EXPECT_FALSE(ThemeSettingsFromDict(missing));
++}
++
++TEST(EgThemeSettingsTest, RejectsBadToolbarLists) {
++  base::ListValue dup;
++  dup.Append("shields");
++  dup.Append("shields");
++  EXPECT_FALSE(ThemeSettingsFromDict(
++      ValidDict().Set(kThemeKeyToolbarButtons, std::move(dup))));
++  base::ListValue bad_id;
++  bad_id.Append("Shields!");
++  EXPECT_FALSE(ThemeSettingsFromDict(
++      ValidDict().Set(kThemeKeyToolbarButtons, std::move(bad_id))));
++  base::ListValue too_many;
++  for (size_t i = 0; i <= kToolbarButtonsMax; ++i) {
++    too_many.Append("b" + std::to_string(i));
++  }
++  EXPECT_FALSE(ThemeSettingsFromDict(
++      ValidDict().Set(kThemeKeyToolbarButtons, std::move(too_many))));
++}
++
++}  // namespace
++}  // namespace eg
+--- /dev/null
++++ b/chrome/browser/eg/settings/settings_eg_handler.cc
+@@ -0,0 +1,249 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/settings/settings_eg_handler.h"
++
++#include <optional>
++#include <string>
++
++#include "base/check.h"
++#include "base/check_op.h"
++#include "base/functional/bind.h"
++#include "base/logging.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/eg/settings/eg_theme_settings.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/themes/theme_service.h"
++#include "chrome/browser/themes/theme_service_factory.h"
++#include "components/password_manager/core/common/password_manager_pref_names.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/web_ui_data_source.h"
++
++namespace eg {
++
++namespace {
++
++namespace pn = ::eg::pref_names;
++
++constexpr char kChangedEvent[] = "eg-theme-settings-changed";
++constexpr char kLeakCheckChangedEvent[] = "eg-leak-check-changed";
++constexpr const char* kLeakCheckPref =
++    password_manager::prefs::kPasswordLeakDetectionEnabled;
++
++ThemeService::BrowserColorScheme ToColorScheme(const std::string& mode) {
++  if (mode == pn::kThemeModeLight) {
++    return ThemeService::BrowserColorScheme::kLight;
++  }
++  if (mode == pn::kThemeModeDark) {
++    return ThemeService::BrowserColorScheme::kDark;
++  }
++  return ThemeService::BrowserColorScheme::kSystem;
++}
++
++PrefService* LocalState() {
++  return g_browser_process ? g_browser_process->local_state() : nullptr;
++}
++
++}  // namespace
++
++SettingsEgHandler::SettingsEgHandler(Profile* profile) : profile_(profile) {
++  DCHECK(profile_);
++}
++
++SettingsEgHandler::~SettingsEgHandler() = default;
++
++void SettingsEgHandler::RegisterMessages() {
++  web_ui()->RegisterMessageCallback(
++      "egGetThemeSettings",
++      base::BindRepeating(&SettingsEgHandler::HandleGetThemeSettings,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "egSetThemeSettings",
++      base::BindRepeating(&SettingsEgHandler::HandleSetThemeSettings,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "egGetLeakCheck",
++      base::BindRepeating(&SettingsEgHandler::HandleGetLeakCheck,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "egSetLeakCheck",
++      base::BindRepeating(&SettingsEgHandler::HandleSetLeakCheck,
++                          base::Unretained(this)));
++}
++
++void SettingsEgHandler::OnJavascriptAllowed() {
++  // Why observe while the page can hear it: changes come from other Settings
++  // windows and profiles too (W2: events, never polling).
++  base::RepeatingClosure changed = base::BindRepeating(
++      &SettingsEgHandler::OnThemePrefChanged, base::Unretained(this));
++  if (PrefService* local_state = LocalState()) {
++    local_state_registrar_.Init(local_state);
++    local_state_registrar_.Add(pn::kThemeMode, changed);
++    local_state_registrar_.Add(pn::kThemeDensity, changed);
++    local_state_registrar_.Add(pn::kThemeRadius, changed);
++    local_state_registrar_.Add(pn::kThemeFontScale, changed);
++  }
++  profile_registrar_.Init(profile_->GetPrefs());
++  profile_registrar_.Add(pn::kThemeAccent, changed);
++  profile_registrar_.Add(pn::kToolbarButtons, changed);
++  profile_registrar_.Add(
++      kLeakCheckPref,
++      base::BindRepeating(&SettingsEgHandler::OnLeakCheckPrefChanged,
++                          base::Unretained(this)));
++}
++
++void SettingsEgHandler::OnJavascriptDisallowed() {
++  local_state_registrar_.RemoveAll();
++  profile_registrar_.RemoveAll();
++}
++
++void SettingsEgHandler::HandleGetThemeSettings(const base::ListValue& args) {
++  CHECK_EQ(1u, args.size());
++  AllowJavascript();
++  PrefService* local_state = LocalState();
++  if (!local_state) {
++    RejectJavascriptCallback(args[0], base::Value());
++    return;
++  }
++  ResolveJavascriptCallback(
++      args[0], ThemeSettingsToDict(
++                   ReadThemeSettings(*local_state, *profile_->GetPrefs())));
++}
++
++void SettingsEgHandler::HandleSetThemeSettings(const base::ListValue& args) {
++  CHECK_EQ(2u, args.size());
++  AllowJavascript();
++  PrefService* local_state = LocalState();
++  const base::DictValue* dict = args[1].GetIfDict();
++  std::optional<ThemeSettings> after =
++      dict ? ThemeSettingsFromDict(*dict) : std::nullopt;
++  if (!local_state || !after) {
++    // Why log: the page only sends values it offers, so this means a bug or
++    // a stale page, worth seeing in the log.
++    LOG(WARNING) << "egSetThemeSettings: rejected an invalid ThemeSettings";
++    ResolveJavascriptCallback(args[0], base::Value(false));
++    return;
++  }
++  ThemeSettings before = ReadThemeSettings(*local_state, *profile_->GetPrefs());
++  WriteThemeSettings(*after, *local_state, *profile_->GetPrefs());
++  ApplyNativeTheme(before, *after);
++  ResolveJavascriptCallback(args[0], base::Value(true));
++}
++
++void SettingsEgHandler::OnThemePrefChanged() {
++  PrefService* local_state = LocalState();
++  if (!local_state || !IsJavascriptAllowed()) {
++    return;
++  }
++  FireWebUIListener(kChangedEvent,
++                    ThemeSettingsToDict(ReadThemeSettings(
++                        *local_state, *profile_->GetPrefs())));
++}
++
++base::DictValue SettingsEgHandler::LeakCheckState() {
++  const PrefService* prefs = profile_->GetPrefs();
++  // Why "managed": a policy-set value shows as a locked toggle, not as one
++  // that silently snaps back.
++  return base::DictValue()
++      .Set("enabled", prefs->GetBoolean(kLeakCheckPref))
++      .Set("managed", !prefs->IsUserModifiablePreference(kLeakCheckPref));
++}
++
++void SettingsEgHandler::HandleGetLeakCheck(const base::ListValue& args) {
++  CHECK_EQ(1u, args.size());
++  AllowJavascript();
++  ResolveJavascriptCallback(args[0], LeakCheckState());
++}
++
++void SettingsEgHandler::HandleSetLeakCheck(const base::ListValue& args) {
++  CHECK_EQ(1u, args.size());
++  PrefService* prefs = profile_->GetPrefs();
++  std::optional<bool> enabled = args[0].GetIfBool();
++  if (!enabled || !prefs->IsUserModifiablePreference(kLeakCheckPref)) {
++    LOG(WARNING) << "egSetLeakCheck: ignored (bad value or managed pref)";
++    return;
++  }
++  prefs->SetBoolean(kLeakCheckPref, *enabled);
++}
++
++void SettingsEgHandler::OnLeakCheckPrefChanged() {
++  if (IsJavascriptAllowed()) {
++    FireWebUIListener(kLeakCheckChangedEvent, LeakCheckState());
++  }
++}
++
++void ApplyNativeTheme(const ThemeSettings& before,
++                      const ThemeSettings& after) {
++  if (after.mode != before.mode && g_browser_process &&
++      g_browser_process->profile_manager()) {
++    // Why every loaded profile: eg.theme.mode is one Local State value for
++    // the whole browser, while Chromium keeps the colour scheme per profile.
++    const ThemeService::BrowserColorScheme scheme = ToColorScheme(after.mode);
++    for (Profile* loaded :
++         g_browser_process->profile_manager()->GetLoadedProfiles()) {
++      ThemeService* theme = ThemeServiceFactory::GetForProfile(loaded);
++      if (theme && theme->GetBrowserColorScheme() != scheme) {
++        theme->SetBrowserColorScheme(scheme);
++      }
++    }
++  }
++}
++
++void AddSettingsEgStrings(content::WebUIDataSource* html_source) {
++  // Why literal strings: Xenon's UI text is English for now; moving them to a
++  // .grdp later changes only this function.
++  static constexpr struct {
++    const char* name;
++    const char16_t* value;
++  } kStrings[] = {
++      {"egPageTitle", u"Xenon"},
++      {"egPagesProfiles", u"Profiles"},
++      {"egPagesProfilesSub", u"Colours, groups and link rules"},
++      {"egPagesMemory", u"Memory"},
++      {"egPagesMemorySub", u"Sleeping tabs and the RAM budget"},
++      {"egPagesShields", u"Shields"},
++      {"egPagesShieldsSub", u"Ad and tracker blocking, per site"},
++      {"egPagesAccount", u"Account and backup"},
++      {"egPagesAccountSub", u"Sync and .egbak backups"},
++      {"egPagesWelcome", u"Import from Chrome"},
++      {"egPagesWelcomeSub", u"Bring in Chrome profiles, passwords and tabs"},
++      {"egAppearanceTitle", u"Appearance"},
++      {"egThemeMode", u"Mode"},
++      {"egThemeModeSystem", u"Match Windows"},
++      {"egThemeModeLight", u"Light"},
++      {"egThemeModeDark", u"Dark"},
++      {"egThemeAccent", u"Accent colour"},
++      {"egThemeAccentReset", u"Reset"},
++      {"egThemeDensity", u"Density"},
++      {"egThemeDensityComfortable", u"Comfortable"},
++      {"egThemeDensityCompact", u"Compact"},
++      {"egThemeRadius", u"Corners"},
++      {"egThemeRadiusNormal", u"Normal"},
++      {"egThemeRadiusSharp", u"Sharp"},
++      {"egThemeRadiusRound", u"Round"},
++      {"egThemeFontScale", u"Font size"},
++      {"egToolbarButtons", u"Toolbar buttons"},
++      {"egToolbarRamMeter", u"RAM meter"},
++      {"egToolbarShields", u"Shields"},
++      {"egToolbarProfiles", u"Profiles"},
++      {"egToolbarDownloads", u"Downloads"},
++      {"egPasswordsTitle", u"Passwords"},
++      {"egLeakCheck", u"Warn me if a password was found in a data breach"},
++      {"egLeakCheckSub",
++       u"Only the first 5 characters of a hash of the password leave this "
++       u"PC"},
++      {"egThemeLoading", u"Loading\u2026"},
++      {"egThemeLoadFailed", u"Couldn't load the appearance settings."},
++      {"egThemeSaveFailed", u"Couldn't save that change. Try again."},
++  };
++  for (const auto& entry : kStrings) {
++    html_source->AddString(entry.name, entry.value);
++  }
++  html_source->AddString("egThemeAccentDefault", pn::kThemeAccentDefault);
++}
++
++}  // namespace eg
+--- /dev/null
++++ b/chrome/browser/eg/settings/settings_eg_handler.h
+@@ -0,0 +1,83 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Browser side of chrome://settings/eg (P2-16): the Xenon section and its
++// Appearance card. It reads and writes ThemeSettings and makes a change show
++// at once in every window.
++
++#ifndef CHROME_BROWSER_EG_SETTINGS_SETTINGS_EG_HANDLER_H_
++#define CHROME_BROWSER_EG_SETTINGS_SETTINGS_EG_HANDLER_H_
++
++#include "base/memory/raw_ptr.h"
++#include "base/values.h"
++#include "components/prefs/pref_change_registrar.h"
++#include "content/public/browser/web_ui_message_handler.h"
++
++class Profile;
++
++namespace content {
++class WebUIDataSource;
++}  // namespace content
++
++namespace eg {
++
++struct ThemeSettings;
++
++// The SettingsEgHandler of architecture section 5.1, as a Settings message
++// handler (chrome.send) rather than a Mojo interface: chrome://settings binds
++// no EG Mojo factory, and a message handler needs no edit to the interface
++// binders. Its messages carry the eg.mojom.SettingsEgHandler methods:
++//   "egGetThemeSettings" -> ThemeSettings dict (the one call on load, W2)
++//   "egSetThemeSettings"(dict) -> bool (false: out of range, nothing saved)
++// and the "eg-theme-settings-changed" event is SettingsEgPage's
++// OnThemeSettingsChanged. It also carries the leaked-password warning toggle
++// (password_manager::prefs::kPasswordLeakDetectionEnabled), whose Chromium
++// row Helium's remove-uneeded-ui.patch deleted; the check itself is the
++// private HIBP lookup (P5-04):
++//   "egGetLeakCheck" -> {enabled, managed}
++//   "egSetLeakCheck"(bool), then the "eg-leak-check-changed" event.
++class SettingsEgHandler : public content::WebUIMessageHandler {
++ public:
++  explicit SettingsEgHandler(Profile* profile);
++  SettingsEgHandler(const SettingsEgHandler&) = delete;
++  SettingsEgHandler& operator=(const SettingsEgHandler&) = delete;
++  ~SettingsEgHandler() override;
++
++  // content::WebUIMessageHandler:
++  void RegisterMessages() override;
++  void OnJavascriptAllowed() override;
++  void OnJavascriptDisallowed() override;
++
++ private:
++  void HandleGetThemeSettings(const base::ListValue& args);
++  void HandleSetThemeSettings(const base::ListValue& args);
++  void HandleGetLeakCheck(const base::ListValue& args);
++  void HandleSetLeakCheck(const base::ListValue& args);
++  base::DictValue LeakCheckState();
++  void OnLeakCheckPrefChanged();
++  // Sends the current prefs to the page after a change made anywhere (this
++  // window, another Settings window or another profile).
++  void OnThemePrefChanged();
++
++  raw_ptr<Profile> profile_;
++  PrefChangeRegistrar local_state_registrar_;
++  PrefChangeRegistrar profile_registrar_;
++};
++
++// Applies `after` to the native UI: mode (Local State) goes to every loaded
++// profile's ThemeService, which redraws their windows at once. Only a mode
++// that differs from `before` is applied, so a save never resets a scheme the
++// user picked in Chromium's own Appearance page. The accent is not pushed
++// into ThemeService: a user colour there would replace the Xenon token look
++// with a Material palette. It reaches the EG pages through the pref; the
++// native kColorEgAccent needs the colour mixer to read it (lane 19 / P2-05
++// follow-up). Density, radius and font scale are read by the EG pages.
++void ApplyNativeTheme(const ThemeSettings& before, const ThemeSettings& after);
++
++// Adds the strings of the Xenon section to chrome://settings.
++void AddSettingsEgStrings(content::WebUIDataSource* html_source);
++
++}  // namespace eg
++
++#endif  // CHROME_BROWSER_EG_SETTINGS_SETTINGS_EG_HANDLER_H_
+--- /dev/null
++++ b/chrome/browser/resources/settings/eg_page/eg_browser_proxy.ts
+@@ -0,0 +1,74 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Purpose: the page side of eg::SettingsEgHandler (chrome://settings/eg,
++// P2-16). Carries the eg.mojom.SettingsEgHandler methods over chrome.send.
++
++import {sendWithPromise} from 'chrome://resources/js/cr.js';
++
++// ThemeSettings (architecture section 4.1). Keys match eg_theme_settings.h.
++export interface ThemeSettings {
++  // 'system', 'light' or 'dark'.
++  mode: string;
++  // '#rrggbb'.
++  accent: string;
++  // 'comfortable' or 'compact'.
++  density: string;
++  // 'normal', 'sharp' or 'round'.
++  radius: string;
++  // Percent, 90 to 130.
++  fontScale: number;
++  // Toolbar button ids, in order.
++  toolbarButtons: string[];
++}
++
++// Fired with a ThemeSettings whenever a theme pref changes anywhere.
++export const THEME_SETTINGS_CHANGED_EVENT = 'eg-theme-settings-changed';
++
++// The leaked-password warning (password_manager kPasswordLeakDetectionEnabled).
++export interface LeakCheckState {
++  enabled: boolean;
++  // Set by policy: shown locked.
++  managed: boolean;
++}
++
++// Fired with a LeakCheckState whenever the pref changes.
++export const LEAK_CHECK_CHANGED_EVENT = 'eg-leak-check-changed';
++
++export interface EgBrowserProxy {
++  // The one call on load (rule W2).
++  getThemeSettings(): Promise<ThemeSettings>;
++  // Saves and applies at once. False: out of range, nothing saved.
++  setThemeSettings(settings: ThemeSettings): Promise<boolean>;
++  getLeakCheck(): Promise<LeakCheckState>;
++  setLeakCheck(enabled: boolean): void;
++}
++
++export class EgBrowserProxyImpl implements EgBrowserProxy {
++  getThemeSettings() {
++    return sendWithPromise<ThemeSettings>('egGetThemeSettings');
++  }
++
++  setThemeSettings(settings: ThemeSettings) {
++    return sendWithPromise<boolean>('egSetThemeSettings', settings);
++  }
++
++  getLeakCheck() {
++    return sendWithPromise<LeakCheckState>('egGetLeakCheck');
++  }
++
++  setLeakCheck(enabled: boolean) {
++    chrome.send('egSetLeakCheck', [enabled]);
++  }
++
++  static getInstance(): EgBrowserProxy {
++    return instance || (instance = new EgBrowserProxyImpl());
++  }
++
++  static setInstance(obj: EgBrowserProxy) {
++    instance = obj;
++  }
++}
++
++let instance: EgBrowserProxy|null = null;
+--- /dev/null
++++ b/chrome/browser/resources/settings/eg_page/eg_page.html.ts
+@@ -0,0 +1,115 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Purpose: template of <settings-eg-page> (chrome://settings/eg, P2-16).
++
++import {html} from 'chrome://resources/lit/v3_0/lit.rollup.js';
++
++import {loadTimeData} from '../i18n_setup.js';
++
++import type {EgOption, SelectKey, SettingsEgPageElement} from './eg_page.js';
++
++// One labelled <select> row; the label names the control for screen readers.
++function selectRow(
++    this: SettingsEgPageElement, key: SelectKey, labelId: string,
++    items: EgOption[]) {
++  return html`
++    <div class="cr-row">
++      <div class="flex cr-padded-text" id="${key}Label">
++        ${loadTimeData.getString(labelId)}
++      </div>
++      <select class="md-select" id="${key}" data-key="${key}"
++          aria-labelledby="${key}Label" @change="${this.onSelectChange_}">
++        ${items.map(item => html`
++          <option value="${item.value}"
++              ?selected="${this.isSelected_(key, item.value)}">
++            ${item.label}
++          </option>
++        `)}
++      </select>
++    </div>`;
++}
++
++export function getHtml(this: SettingsEgPageElement) {
++  return html`<!--_html_template_start_-->
++<settings-section page-title="$i18n{egPageTitle}"
++    class="cr-centered-card-container">
++  ${this.pageLinks_.map((link, index) => html`
++    <cr-link-row class="${index === 0 ? 'first' : 'hr'}" external
++        label="${link.label}" sub-label="${link.subLabel}"
++        data-url="${link.url}" @click="${this.onPageLinkClick_}">
++    </cr-link-row>
++  `)}
++</settings-section>
++<settings-section page-title="$i18n{egAppearanceTitle}"
++    class="cr-centered-card-container">
++  ${this.loadFailed_ ? html`
++    <div class="cr-row first" role="alert" id="loadFailed">
++      $i18n{egThemeLoadFailed}
++    </div>
++  ` : ''}
++  ${!this.settings_ && !this.loadFailed_ ? html`
++    <div class="cr-row first" aria-busy="true" id="loading">
++      $i18n{egThemeLoading}
++    </div>
++  ` : ''}
++  ${this.settings_ ? html`
++    ${this.saveFailed_ ? html`
++      <div class="cr-row first" role="alert" id="saveFailed">
++        $i18n{egThemeSaveFailed}
++      </div>
++    ` : ''}
++    ${selectRow.call(this, 'mode', 'egThemeMode', this.modeOptions_)}
++    <div class="cr-row">
++      <div class="flex cr-padded-text" id="accentLabel">
++        $i18n{egThemeAccent}
++      </div>
++      <input type="color" id="accent" aria-labelledby="accentLabel"
++          .value="${this.settings_.accent}" @change="${this.onAccentChange_}">
++      <cr-button id="accentReset" @click="${this.onAccentResetClick_}">
++        $i18n{egThemeAccentReset}
++      </cr-button>
++    </div>
++    ${selectRow.call(
++        this, 'density', 'egThemeDensity', this.densityOptions_)}
++    ${selectRow.call(
++        this, 'radius', 'egThemeRadius', this.radiusOptions_)}
++    ${selectRow.call(
++        this, 'fontScale', 'egThemeFontScale',
++        this.fontScaleOptions_())}
++    <div class="cr-row">
++      <div class="flex cr-padded-text" id="toolbarLabel">
++        $i18n{egToolbarButtons}
++      </div>
++    </div>
++    <div role="group" aria-labelledby="toolbarLabel" id="toolbar">
++      ${this.toolbarOptions_.map(item => html`
++        <div class="cr-row continuation">
++          <cr-checkbox data-id="${item.value}"
++              ?checked="${this.hasButton_(item.value)}"
++              @change="${this.onToolbarChange_}">
++            ${item.label}
++          </cr-checkbox>
++        </div>
++      `)}
++    </div>
++  ` : ''}
++</settings-section>
++<settings-section page-title="$i18n{egPasswordsTitle}"
++    class="cr-centered-card-container">
++  <div class="cr-row first">
++    <div class="flex cr-padded-text" aria-hidden="true">
++      <div>$i18n{egLeakCheck}</div>
++      <div class="secondary">$i18n{egLeakCheckSub}</div>
++    </div>
++    <cr-toggle id="leakCheck" aria-label="$i18n{egLeakCheck}"
++        aria-description="$i18n{egLeakCheckSub}"
++        ?checked="${!!this.leakCheck_?.enabled}"
++        ?disabled="${!this.leakCheck_ || this.leakCheck_.managed}"
++        @change="${this.onLeakCheckChange_}">
++    </cr-toggle>
++  </div>
++</settings-section>
++<!--_html_template_end_-->`;
++}
+--- /dev/null
++++ b/chrome/browser/resources/settings/eg_page/eg_page.ts
+@@ -0,0 +1,254 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++/**
++ * @fileoverview
++ * 'settings-eg-page' is chrome://settings/eg (P2-16): the Xenon section with
++ * links to the EG pages, and Appearance (eg.theme.* and eg.toolbar.buttons).
++ * A change is saved at once and shows at once in every window.
++ */
++import 'chrome://resources/cr_elements/cr_button/cr_button.js';
++import 'chrome://resources/cr_elements/cr_checkbox/cr_checkbox.js';
++import 'chrome://resources/cr_elements/cr_link_row/cr_link_row.js';
++import 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';
++import '../settings_page/settings_section.js';
++
++import {getCss as getMdSelectLit} from 'chrome://resources/cr_elements/md_select_lit.css.js';
++import {WebUiListenerMixinLit} from 'chrome://resources/cr_elements/web_ui_listener_mixin_lit.js';
++import {OpenWindowProxyImpl} from 'chrome://resources/js/open_window_proxy.js';
++import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
++
++import {loadTimeData} from '../i18n_setup.js';
++import {getSearchManager} from '../search_settings.js';
++import type {SettingsPlugin} from '../settings_main/settings_plugin.js';
++import {getCss as getSettingsSharedLit} from '../settings_shared_lit.css.js';
++
++import type {EgBrowserProxy, LeakCheckState, ThemeSettings} from './eg_browser_proxy.js';
++import {EgBrowserProxyImpl, LEAK_CHECK_CHANGED_EVENT, THEME_SETTINGS_CHANGED_EVENT} from './eg_browser_proxy.js';
++import {getHtml} from './eg_page.html.js';
++
++export interface EgOption {
++  value: string;
++  label: string;
++}
++
++// One link row per EG page (architecture section 5.1).
++export interface EgPageLink {
++  url: string;
++  label: string;
++  subLabel: string;
++}
++
++// The toolbar buttons Xenon ships (architecture section 6.1 default order).
++const TOOLBAR_BUTTONS: Array<[string, string]> = [
++  ['ram_meter', 'egToolbarRamMeter'],
++  ['shields', 'egToolbarShields'],
++  ['profiles', 'egToolbarProfiles'],
++  ['downloads', 'egToolbarDownloads'],
++];
++
++// chrome:// URL and string id of each EG page.
++const PAGE_LINKS: Array<[string, string]> = [
++  ['chrome://eg-profiles', 'egPagesProfiles'],
++  ['chrome://eg-memory', 'egPagesMemory'],
++  ['chrome://eg-shields', 'egPagesShields'],
++  ['chrome://eg-account', 'egPagesAccount'],
++  ['chrome://eg-welcome', 'egPagesWelcome'],
++];
++
++function options(pairs: Array<[string, string]>): EgOption[] {
++  return pairs.map(([value, id]) => ({value, label: loadTimeData.getString(id)}));
++}
++
++// The ThemeSettings keys a <select> can change.
++export type SelectKey = 'mode'|'density'|'radius'|'fontScale';
++
++const SettingsEgPageElementBase = WebUiListenerMixinLit(CrLitElement);
++
++export class SettingsEgPageElement extends SettingsEgPageElementBase implements
++    SettingsPlugin {
++  static get is() {
++    return 'settings-eg-page';
++  }
++
++  static override get styles() {
++    return [getSettingsSharedLit(), getMdSelectLit()];
++  }
++
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  static override get properties() {
++    return {
++      settings_: {type: Object},
++      loadFailed_: {type: Boolean},
++      saveFailed_: {type: Boolean},
++      leakCheck_: {type: Object},
++    };
++  }
++
++  protected accessor settings_: ThemeSettings|null = null;
++  protected accessor loadFailed_: boolean = false;
++  protected accessor saveFailed_: boolean = false;
++  protected accessor leakCheck_: LeakCheckState|null = null;
++
++  protected readonly pageLinks_: EgPageLink[] = PAGE_LINKS.map(
++      ([url, id]) => ({
++        url,
++        label: loadTimeData.getString(id),
++        subLabel: loadTimeData.getString(`${id}Sub`),
++      }));
++  protected readonly modeOptions_: EgOption[] = options([
++    ['system', 'egThemeModeSystem'],
++    ['light', 'egThemeModeLight'],
++    ['dark', 'egThemeModeDark'],
++  ]);
++  protected readonly densityOptions_: EgOption[] = options([
++    ['comfortable', 'egThemeDensityComfortable'],
++    ['compact', 'egThemeDensityCompact'],
++  ]);
++  protected readonly radiusOptions_: EgOption[] = options([
++    ['normal', 'egThemeRadiusNormal'],
++    ['sharp', 'egThemeRadiusSharp'],
++    ['round', 'egThemeRadiusRound'],
++  ]);
++  protected readonly toolbarOptions_: EgOption[] = options(TOOLBAR_BUTTONS);
++
++  private browserProxy_: EgBrowserProxy = EgBrowserProxyImpl.getInstance();
++
++  override connectedCallback() {
++    super.connectedCallback();
++    this.addWebUiListener(
++        THEME_SETTINGS_CHANGED_EVENT, (settings: ThemeSettings) => {
++          this.settings_ = settings;
++        });
++    this.browserProxy_.getThemeSettings().then(
++        settings => {
++          this.settings_ = settings;
++          this.loadFailed_ = false;
++        },
++        () => {
++          this.loadFailed_ = true;
++        });
++    this.addWebUiListener(
++        LEAK_CHECK_CHANGED_EVENT, (state: LeakCheckState) => {
++          this.leakCheck_ = state;
++        });
++    this.browserProxy_.getLeakCheck().then(state => {
++      this.leakCheck_ = state;
++    });
++  }
++
++  protected onLeakCheckChange_(e: CustomEvent<boolean>) {
++    this.browserProxy_.setLeakCheck(e.detail);
++  }
++
++  // Font sizes in steps of 10, plus the stored one if it is between steps.
++  protected fontScaleOptions_(): EgOption[] {
++    const values = [90, 100, 110, 120, 130];
++    const current = this.settings_?.fontScale;
++    if (current !== undefined && !values.includes(current)) {
++      values.push(current);
++      values.sort((a, b) => a - b);
++    }
++    return values.map(v => ({value: String(v), label: `${v}%`}));
++  }
++
++  protected isSelected_(key: SelectKey, value: string): boolean {
++    return !!this.settings_ && String(this.settings_[key]) === value;
++  }
++
++  protected hasButton_(id: string): boolean {
++    return !!this.settings_ && this.settings_.toolbarButtons.includes(id);
++  }
++
++  protected onPageLinkClick_(e: Event) {
++    const url = (e.currentTarget as HTMLElement).dataset['url'];
++    if (url) {
++      OpenWindowProxyImpl.getInstance().openUrl(url);
++    }
++  }
++
++  protected onSelectChange_(e: Event) {
++    const select = e.target as HTMLSelectElement;
++    const key = select.dataset['key'] as SelectKey;
++    if (!this.settings_) {
++      return;
++    }
++    const next = {...this.settings_};
++    if (key === 'fontScale') {
++      next.fontScale = Number(select.value);
++    } else {
++      next[key] = select.value;
++    }
++    this.save_(next);
++  }
++
++  protected onAccentChange_(e: Event) {
++    if (!this.settings_) {
++      return;
++    }
++    this.save_(
++        {...this.settings_, accent: (e.target as HTMLInputElement).value});
++  }
++
++  protected onAccentResetClick_() {
++    if (!this.settings_) {
++      return;
++    }
++    this.save_({
++      ...this.settings_,
++      accent: loadTimeData.getString('egThemeAccentDefault').toLowerCase(),
++    });
++  }
++
++  // Unchecking removes the button; checking adds it at the end, so the
++  // order the user already has is kept.
++  protected onToolbarChange_(e: CustomEvent<boolean>) {
++    if (!this.settings_) {
++      return;
++    }
++    const id = (e.target as HTMLElement).dataset['id'];
++    if (!id) {
++      return;
++    }
++    const buttons = this.settings_.toolbarButtons.filter(b => b !== id);
++    if (e.detail) {
++      buttons.push(id);
++    }
++    this.save_({...this.settings_, toolbarButtons: buttons});
++  }
++
++  private async save_(next: ThemeSettings) {
++    const previous = this.settings_;
++    // Why show it before the answer: the native theme redraws at once too,
++    // so the page must not lag behind the windows.
++    this.settings_ = next;
++    let ok = false;
++    try {
++      ok = await this.browserProxy_.setThemeSettings(next);
++    } catch {
++      ok = false;
++    }
++    this.saveFailed_ = !ok;
++    if (!ok) {
++      this.settings_ = previous;
++    }
++  }
++
++  // SettingsPlugin implementation
++  async searchContents(query: string) {
++    const searchRequest = await getSearchManager().search(query, this);
++    return searchRequest.getSearchResult();
++  }
++}
++
++declare global {
++  interface HTMLElementTagNameMap {
++    'settings-eg-page': SettingsEgPageElement;
++  }
++}
++
++customElements.define(SettingsEgPageElement.is, SettingsEgPageElement);

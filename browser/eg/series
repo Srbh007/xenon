@@ -38,3 +38,10 @@ profiles/profile-color-titlebar.patch
 # profiles. startup-set's hunks sit next to link-rules' lines, so keep this order.
 profiles/link-rules.patch
 profiles/startup-set.patch
+# Build 5 lane 4 (P2-16): chrome://settings/eg, the Xenon section (links to the EG pages) and
+# Appearance (eg.theme.mode, accent, density, radius, font_scale, eg.toolbar.buttons) in
+# Chromium's own Settings structure (menu item, view, route, one message handler). Page sources:
+# browser/eg/resources/webui/settings-eg/ -> chrome/browser/resources/settings/eg_page/. A change
+# applies at once: mode via every loaded profile's ThemeService; the other prefs are read live by
+# the EG pages (the native accent needs the colour mixer to read eg.theme.accent: lane 19 follow-up).
+webui/settings-eg-section.patch
