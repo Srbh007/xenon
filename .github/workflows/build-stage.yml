@@ -188,6 +188,29 @@ jobs:
           & "$env:RUNNER_TEMP\eg-rust\vendor-eg-crates.ps1" -Src 'C:\helium-windows\build\src' -Lock "$env:RUNNER_TEMP\eg-rust\crates.lock"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # Why (B5-D8): one run must list every compile error, not stop at the first. build.py calls
+      # `python third_party\depot_tools\autoninja.py -j N -C out\Default <targets>` (scripts/gn.py),
+      # autoninja passes unknown flags through to siso/ninja, and neither reads -k from the
+      # environment. So this sitecustomize, on PYTHONPATH for the stage only, appends
+      # EG_AUTONINJA_EXTRA_ARGS (-k 0: keep going past any number of failures) to autoninja.py's
+      # arguments; every other Python process is left alone and windows/ stays unedited (W2-D2).
+      - name: Keep going past compile errors (siso/ninja -k 0)
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'eg-py'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $py = @(
+            'import os, sys',
+            "if sys.argv and os.path.basename(sys.argv[0]).lower() == 'autoninja.py':",
+            "    _extra = os.environ.get('EG_AUTONINJA_EXTRA_ARGS', '').split()",
+            '    if _extra:',
+            '        sys.argv[1:1] = _extra',
+            "        print('autoninja: added ' + ' '.join(_extra), flush=True)"
+          )
+          [IO.File]::WriteAllText((Join-Path $dir 'sitecustomize.py'), (($py -join "`n") + "`n"))
+          "PYTHONPATH=$dir" >> $env:GITHUB_ENV
+          'EG_AUTONINJA_EXTRA_ARGS=-k 0' >> $env:GITHUB_ENV
+
       - uses: ./.github/actions/stage
         id: stage
         with:
