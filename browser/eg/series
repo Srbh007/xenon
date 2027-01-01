@@ -40,9 +40,10 @@ profiles/link-rules.patch
 profiles/startup-set.patch
 
 # Build 5 lane 10 (P3-09): uBlock removed. THE SWITCH is these 5 lines plus the 11 uncommented
-# P3-09 lines in browser/series-remove.txt (6 helium/core/ublock-*.patch + 5 dependents): turn
-# both on or both off together. Each file below is a Helium dependent rebased without uBlock, in
-# Helium's original order; keep this order (each builds on the one before it).
+# P3-09 lines in browser/series-remove.txt: the 6 helium/core/ublock-*.patch (ublock-helium-services
+# among them) and 5 dependents (ublock-show-in-settings, dropped for good, and the 4 rebased below).
+# Turn both on or both off together. Below: the services pref/strings part of ublock-helium-services,
+# then the 4 dependents rebased without uBlock, in Helium's order; keep it (each builds on the last).
 shields/rebase-ublock-helium-services.patch
 shields/rebase-fixups-component-setup.patch
 shields/rebase-web-push-service.patch
