@@ -1,0 +1,78 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon profile lock with Windows Hello (P5-05, F20). "meta" is pure logic
+# (no browser deps) so its unit test runs without a browser; "profile_lock"
+# reads EgProfileMeta.lock_with_hello for the open and startup checks;
+# "unlock" shows the Windows prompt and is used only by profile_window.cc.
+source_set("meta") {
+  visibility = [ ":*" ]
+  sources = [
+    "eg_profile_lock_meta.cc",
+    "eg_profile_lock_meta.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
+source_set("profile_lock") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_profile_lock.cc",
+    "eg_profile_lock.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    ":meta",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_util",
+    "//chrome/browser/ui/browser_window",
+    "//components/prefs",
+  ]
+}
+
+source_set("unlock") {
+  # Why narrower: the prompt pulls in the password manager and device
+  # re-auth code; only the profile manager's window opener needs it.
+  visibility = [ "//chrome/browser/profiles:*" ]
+  public_deps = [ "//base" ]
+  if (is_win) {
+    sources = [
+      "eg_profile_unlock.cc",
+      "eg_profile_unlock.h",
+    ]
+    deps = [
+      ":profile_lock",
+      "//chrome/browser:browser_process",
+      "//chrome/browser/device_reauth",
+      "//chrome/browser/password_manager",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/profiles:profile_manager",
+      "//chrome/browser/profiles:profile_util",
+      "//chrome/browser/profiles/keep_alive",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/profiles",
+      "//components/device_reauth",
+      "//components/prefs",
+      "//ui/aura",
+      "//ui/gfx",
+      "//ui/views",
+    ]
+  }
+}
+
+# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
+# comes later; the target is ready for that one-line dep.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_profile_lock_meta_unittest.cc" ]
+  deps = [
+    ":meta",
+    "//base",
+    "//testing/gtest",
+  ]
+}

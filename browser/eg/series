@@ -44,3 +44,9 @@ profiles/startup-set.patch
 # (eg_webui_paks.gni) and resource_ids for all five pages. eg-profiles-page: chrome://eg-profiles.
 webui/eg-webui-host.patch
 webui/eg-profiles-page.patch
+# Build 5 lane 17 (P5-05, P5-06). profile-lock: a profile with EgProfileMeta.lock_with_hello asks for
+# Windows Hello / the Windows password before its first window opens (profile_window.cc) and never opens
+# by itself at startup (startup_browser_creator.cc). temp-profile: eg::temp_profile on Chromium's
+# ephemeral profiles, deleted when the last window closes. Keep this order (shared profiles/BUILD.gn hunk).
+profiles/profile-lock.patch
+profiles/temp-profile.patch
