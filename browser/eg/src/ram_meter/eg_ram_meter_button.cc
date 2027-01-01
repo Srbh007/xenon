@@ -8,6 +8,10 @@
 
 #include <utility>
 
+#include "base/functional/bind.h"
+#include "base/location.h"
+#include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/eg/ram_meter/eg_saved_by_sleep.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/views/accessibility/view_accessibility.h"
 
@@ -18,7 +22,7 @@ RamMeterButton::RamMeterButton(PressedCallback callback)
   // Why text only: the figure is the point of the button (DM5); an icon
   // would only take toolbar room from it.
   ShowReading(MemoryMeterSampler::Get().last_reading());
-  UpdateObservation();
+  RegisterSavedBySleepProvider();
 }
 
 RamMeterButton::~RamMeterButton() {
@@ -33,21 +37,51 @@ void RamMeterButton::VisibilityChanged(views::View* starting_from,
   UpdateObservation();
 }
 
+void RamMeterButton::AddedToWidget() {
+  ToolbarButton::AddedToWidget();
+  UpdateObservation();
+}
+
+void RamMeterButton::RemovedFromWidget() {
+  ToolbarButton::RemovedFromWidget();
+  UpdateObservation();
+}
+
 void RamMeterButton::OnMemoryReading(const MemoryReading& reading) {
   ShowReading(reading);
 }
 
+bool RamMeterButton::WantsObservation() const {
+  return GetVisible() && GetWidget();
+}
+
 void RamMeterButton::UpdateObservation() {
-  const bool want = GetVisible();
-  if (want == observing_) {
+  if (!WantsObservation()) {
+    if (observing_) {
+      observing_ = false;
+      MemoryMeterSampler::Get().RemoveObserver(this);
+    }
     return;
   }
-  observing_ = want;
-  if (want) {
-    MemoryMeterSampler::Get().AddObserver(this);
-  } else {
-    MemoryMeterSampler::Get().RemoveObserver(this);
+  if (observing_ || start_pending_) {
+    return;
   }
+  // Why post: the toolbar adds this button visible and hides it later in
+  // the same Init() when eg.toolbar.buttons leaves ram_meter out; starting
+  // now would take one sample for a meter nobody sees.
+  start_pending_ = true;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&RamMeterButton::StartObservingIfWanted,
+                                weak_factory_.GetWeakPtr()));
+}
+
+void RamMeterButton::StartObservingIfWanted() {
+  start_pending_ = false;
+  if (observing_ || !WantsObservation()) {
+    return;
+  }
+  observing_ = true;
+  MemoryMeterSampler::Get().AddObserver(this);
 }
 
 void RamMeterButton::ShowReading(const std::optional<MemoryReading>& reading) {

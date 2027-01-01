@@ -73,7 +73,7 @@
    InitLayout();
  
    auto flex_preferred =
-@@ -2559,8 +2572,46 @@
+@@ -2559,8 +2572,49 @@
    ShowSingletonTab(browser_, GURL(eg::ram_meter::kEgMemoryPageUrl));
  }
  
@@ -114,8 +114,12 @@
 +}
 +
  void ToolbarView::OnShowAvatarButtonChanged() {
-   avatar_->SetVisible(show_avatar_button_.GetValue());
-+  // EG (P5-09): eg.toolbar.buttons may still hide it.
+-  avatar_->SetVisible(show_avatar_button_.GetValue());
++  // EG (P5-09): avatar_ is null when the WebUI avatar button is on; and
++  // eg.toolbar.buttons may still hide it.
++  if (avatar_) {
++    avatar_->SetVisible(show_avatar_button_.GetValue());
++  }
 +  ApplyEgToolbarButtons(/*sync_downloads_pin=*/false);
  }
  

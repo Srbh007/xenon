@@ -96,6 +96,8 @@ class MemoryMeterSampler {
   base::RepeatingTimer timer_;
   std::optional<MemoryReading> last_reading_;
   bool request_in_flight_ = false;
+  // Ticks skipped while a request was in flight; see kMaxSkippedTicks.
+  int skipped_ticks_ = 0;
   bool logged_failure_ = false;
   base::WeakPtrFactory<MemoryMeterSampler> weak_factory_{this};
 };

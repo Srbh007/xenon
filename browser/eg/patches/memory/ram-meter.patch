@@ -99,13 +99,15 @@
  bool NetworkStateIsAnimated(tabs::TabNetworkState network_state) {
 --- /dev/null
 +++ b/chrome/browser/eg/ram_meter/BUILD.gn
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,55 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
 +
 +# Xenon RAM meter (P3-16, DM5, F48). "sampler" measures the private memory of
-+# every browser process (no views deps); "button" is the toolbar button.
++# every browser process (no views deps); "button" is the toolbar button and
++# takes "saved by sleeping tabs" from the memory policy
++# (//chrome/browser/eg/memory).
 +# Why ":button" depends only on the toolbar_button leaf: the toolbar's :impl
 +# depends on this target, so depending on :impl or :toolbar would be a cycle.
 +source_set("sampler") {
@@ -127,6 +129,8 @@
 +  sources = [
 +    "eg_ram_meter_button.cc",
 +    "eg_ram_meter_button.h",
++    "eg_saved_by_sleep.cc",
++    "eg_saved_by_sleep.h",
 +  ]
 +  public_deps = [
 +    ":sampler",
@@ -134,6 +138,7 @@
 +  ]
 +  deps = [
 +    "//base",
++    "//chrome/browser/eg/memory",
 +    "//ui/base/metadata",
 +    "//ui/views",
 +  ]
@@ -152,7 +157,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/ram_meter/eg_memory_meter.cc
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,161 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -183,6 +188,10 @@
 +}
 +
 +constexpr double kKbPerGb = 1024.0 * 1024.0;
++
++// Why 3 ticks (30 s): a reply that never comes must not freeze the meter;
++// after this many skipped ticks the request counts as lost.
++constexpr int kMaxSkippedTicks = 3;
 +
 +}  // namespace
 +
@@ -252,8 +261,17 @@
 +void MemoryMeterSampler::Sample() {
 +  // Why skip while one is in flight: a slow dump must not pile up requests.
 +  if (request_in_flight_) {
-+    return;
++    if (++skipped_ticks_ < kMaxSkippedTicks) {
++      return;
++    }
++    // Why invalidate: a late reply to the lost request must not land after
++    // the new one and show an older figure.
++    LOG(WARNING) << "EG RAM meter: no memory dump reply after "
++                 << skipped_ticks_ << " ticks; asking again";
++    weak_factory_.InvalidateWeakPtrs();
++    request_in_flight_ = false;
 +  }
++  skipped_ticks_ = 0;
 +  auto* instrumentation =
 +      memory_instrumentation::MemoryInstrumentation::GetInstance();
 +  if (!instrumentation) {
@@ -303,7 +321,7 @@
 +}  // namespace eg::ram_meter
 --- /dev/null
 +++ b/chrome/browser/eg/ram_meter/eg_memory_meter.h
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,107 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -402,6 +420,8 @@
 +  base::RepeatingTimer timer_;
 +  std::optional<MemoryReading> last_reading_;
 +  bool request_in_flight_ = false;
++  // Ticks skipped while a request was in flight; see kMaxSkippedTicks.
++  int skipped_ticks_ = 0;
 +  bool logged_failure_ = false;
 +  base::WeakPtrFactory<MemoryMeterSampler> weak_factory_{this};
 +};
@@ -456,7 +476,7 @@
 +}  // namespace eg::ram_meter
 --- /dev/null
 +++ b/chrome/browser/eg/ram_meter/eg_ram_meter_button.cc
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,101 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -467,6 +487,10 @@
 +
 +#include <utility>
 +
++#include "base/functional/bind.h"
++#include "base/location.h"
++#include "base/task/sequenced_task_runner.h"
++#include "chrome/browser/eg/ram_meter/eg_saved_by_sleep.h"
 +#include "ui/base/metadata/metadata_impl_macros.h"
 +#include "ui/views/accessibility/view_accessibility.h"
 +
@@ -477,7 +501,7 @@
 +  // Why text only: the figure is the point of the button (DM5); an icon
 +  // would only take toolbar room from it.
 +  ShowReading(MemoryMeterSampler::Get().last_reading());
-+  UpdateObservation();
++  RegisterSavedBySleepProvider();
 +}
 +
 +RamMeterButton::~RamMeterButton() {
@@ -492,21 +516,51 @@
 +  UpdateObservation();
 +}
 +
++void RamMeterButton::AddedToWidget() {
++  ToolbarButton::AddedToWidget();
++  UpdateObservation();
++}
++
++void RamMeterButton::RemovedFromWidget() {
++  ToolbarButton::RemovedFromWidget();
++  UpdateObservation();
++}
++
 +void RamMeterButton::OnMemoryReading(const MemoryReading& reading) {
 +  ShowReading(reading);
 +}
 +
++bool RamMeterButton::WantsObservation() const {
++  return GetVisible() && GetWidget();
++}
++
 +void RamMeterButton::UpdateObservation() {
-+  const bool want = GetVisible();
-+  if (want == observing_) {
++  if (!WantsObservation()) {
++    if (observing_) {
++      observing_ = false;
++      MemoryMeterSampler::Get().RemoveObserver(this);
++    }
 +    return;
 +  }
-+  observing_ = want;
-+  if (want) {
-+    MemoryMeterSampler::Get().AddObserver(this);
-+  } else {
-+    MemoryMeterSampler::Get().RemoveObserver(this);
++  if (observing_ || start_pending_) {
++    return;
 +  }
++  // Why post: the toolbar adds this button visible and hides it later in
++  // the same Init() when eg.toolbar.buttons leaves ram_meter out; starting
++  // now would take one sample for a meter nobody sees.
++  start_pending_ = true;
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&RamMeterButton::StartObservingIfWanted,
++                                weak_factory_.GetWeakPtr()));
++}
++
++void RamMeterButton::StartObservingIfWanted() {
++  start_pending_ = false;
++  if (observing_ || !WantsObservation()) {
++    return;
++  }
++  observing_ = true;
++  MemoryMeterSampler::Get().AddObserver(this);
 +}
 +
 +void RamMeterButton::ShowReading(const std::optional<MemoryReading>& reading) {
@@ -526,7 +580,7 @@
 +}  // namespace eg::ram_meter
 --- /dev/null
 +++ b/chrome/browser/eg/ram_meter/eg_ram_meter_button.h
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,54 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -538,6 +592,7 @@
 +#ifndef CHROME_BROWSER_EG_RAM_METER_EG_RAM_METER_BUTTON_H_
 +#define CHROME_BROWSER_EG_RAM_METER_EG_RAM_METER_BUTTON_H_
 +
++#include "base/memory/weak_ptr.h"
 +#include "chrome/browser/eg/ram_meter/eg_memory_meter.h"
 +#include "chrome/browser/ui/views/toolbar/toolbar_button.h"
 +#include "ui/base/metadata/metadata_header_macros.h"
@@ -556,19 +611,97 @@
 +
 +  // views::View:
 +  void VisibilityChanged(views::View* starting_from, bool is_visible) override;
++  void AddedToWidget() override;
++  void RemovedFromWidget() override;
 +
 +  // MemoryMeterSampler::Observer:
 +  void OnMemoryReading(const MemoryReading& reading) override;
 +
 + private:
-+  // Watches the sampler only while this button is visible, so a hidden
-+  // meter (eg.toolbar.buttons without ram_meter) costs nothing.
++  // Watches the sampler only while this button is visible in a window, so a
++  // hidden meter (eg.toolbar.buttons without ram_meter) never samples.
++  // Stopping is immediate; starting waits one task (StartObservingIfWanted)
++  // so the toolbar can apply eg.toolbar.buttons first.
 +  void UpdateObservation();
++  void StartObservingIfWanted();
++  bool WantsObservation() const;
 +  void ShowReading(const std::optional<MemoryReading>& reading);
 +
 +  bool observing_ = false;
++  bool start_pending_ = false;
++  base::WeakPtrFactory<RamMeterButton> weak_factory_{this};
 +};
 +
 +}  // namespace eg::ram_meter
 +
 +#endif  // CHROME_BROWSER_EG_RAM_METER_EG_RAM_METER_BUTTON_H_
+--- /dev/null
++++ b/chrome/browser/eg/ram_meter/eg_saved_by_sleep.cc
+@@ -0,0 +1,43 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// "Saved by sleeping tabs" for the RAM meter. See eg_saved_by_sleep.h.
++
++#include "chrome/browser/eg/ram_meter/eg_saved_by_sleep.h"
++
++#include <cstdint>
++#include <optional>
++
++#include "base/functional/bind.h"
++#include "chrome/browser/eg/memory/eg_memory_policy.h"
++#include "chrome/browser/eg/ram_meter/eg_memory_meter.h"
++
++namespace eg::ram_meter {
++
++namespace {
++
++// Why nullopt when there is no policy: early startup, shutdown and tests
++// have no Performance Manager graph; the tooltip then leaves "saved" out
++// instead of showing a wrong 0.
++std::optional<uint64_t> SavedKbFromMemoryPolicy() {
++  const eg::memory::EgMemoryPolicy* policy =
++      eg::memory::EgMemoryPolicy::Get();
++  if (!policy) {
++    return std::nullopt;
++  }
++  return policy->GetSnapshot().saved_bytes / 1024;
++}
++
++}  // namespace
++
++void RegisterSavedBySleepProvider() {
++  static bool registered = false;
++  if (registered) {
++    return;
++  }
++  registered = true;
++  SetSavedBySleepProvider(base::BindRepeating(&SavedKbFromMemoryPolicy));
++}
++
++}  // namespace eg::ram_meter
+--- /dev/null
++++ b/chrome/browser/eg/ram_meter/eg_saved_by_sleep.h
+@@ -0,0 +1,21 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Connects the RAM meter's "saved by sleeping tabs" figure (P3-16, DM5) to
++// the memory budget policy (P3-11, eg::memory::EgMemoryPolicy). Kept in the
++// meter's own files so the policy does not need to know about the meter.
++
++#ifndef CHROME_BROWSER_EG_RAM_METER_EG_SAVED_BY_SLEEP_H_
++#define CHROME_BROWSER_EG_RAM_METER_EG_SAVED_BY_SLEEP_H_
++
++namespace eg::ram_meter {
++
++// Sets the sampler's SavedBySleepProvider to read
++// EgMemoryPolicy::Get()->GetSnapshot().saved_bytes. Safe to call more than
++// once; only the first call registers. UI thread only.
++void RegisterSavedBySleepProvider();
++
++}  // namespace eg::ram_meter
++
++#endif  // CHROME_BROWSER_EG_RAM_METER_EG_SAVED_BY_SLEEP_H_

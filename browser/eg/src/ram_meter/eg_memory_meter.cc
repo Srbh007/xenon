@@ -29,6 +29,10 @@ SavedBySleepProvider& SavedProvider() {
 
 constexpr double kKbPerGb = 1024.0 * 1024.0;
 
+// Why 3 ticks (30 s): a reply that never comes must not freeze the meter;
+// after this many skipped ticks the request counts as lost.
+constexpr int kMaxSkippedTicks = 3;
+
 }  // namespace
 
 void SetSavedBySleepProvider(SavedBySleepProvider provider) {
@@ -97,8 +101,17 @@ void MemoryMeterSampler::RemoveObserver(Observer* observer) {
 void MemoryMeterSampler::Sample() {
   // Why skip while one is in flight: a slow dump must not pile up requests.
   if (request_in_flight_) {
-    return;
+    if (++skipped_ticks_ < kMaxSkippedTicks) {
+      return;
+    }
+    // Why invalidate: a late reply to the lost request must not land after
+    // the new one and show an older figure.
+    LOG(WARNING) << "EG RAM meter: no memory dump reply after "
+                 << skipped_ticks_ << " ticks; asking again";
+    weak_factory_.InvalidateWeakPtrs();
+    request_in_flight_ = false;
   }
+  skipped_ticks_ = 0;
   auto* instrumentation =
       memory_instrumentation::MemoryInstrumentation::GetInstance();
   if (!instrumentation) {
