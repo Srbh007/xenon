@@ -44,3 +44,8 @@ profiles/startup-set.patch
 # (eg_webui_paks.gni) and resource_ids for all five pages. eg-profiles-page: chrome://eg-profiles.
 webui/eg-webui-host.patch
 webui/eg-profiles-page.patch
+# Build 5 lane 16 (P4-14, P4-15). eg-account-page: chrome://eg-account (log in, recovery key, what
+# syncs, devices; "Sync server not set up" while eg.sync.server_url is empty or the placeholder)
+# and the offline .egbak backup of every profile's passwords and Xenon settings (scrypt +
+# XChaCha20-Poly1305). New files only; its EG-PAGES registry lines are in eg-webui-host.patch.
+webui/eg-account-page.patch

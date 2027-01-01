@@ -32,6 +32,7 @@ source_set("host") {
     "//content/public/browser",
 
     # EG-PAGES dep: one line per page.
+    "//chrome/browser/eg/webui/account",
     "//chrome/browser/eg/webui/profiles",
   ]
 }

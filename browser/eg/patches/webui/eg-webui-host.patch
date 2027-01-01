@@ -113,7 +113,7 @@
    # START ios/ section.
 --- /dev/null
 +++ b/chrome/browser/eg/webui/eg_webui_configs.cc
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,36 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -126,6 +126,7 @@
 +#include "content/public/browser/web_ui_controller_interface_binder.h"
 +#include "content/public/browser/webui_config_map.h"
 +// EG-PAGES include: one line per page, sorted.
++#include "chrome/browser/eg/webui/account/eg_account_ui.h"
 +#include "chrome/browser/eg/webui/profiles/eg_profiles_ui.h"
 +
 +namespace eg::webui {
@@ -134,6 +135,7 @@
 +  auto& map = content::WebUIConfigMap::GetInstance();
 +  // EG-PAGES config: one line per page.
 +  map.AddWebUIConfig(std::make_unique<EgProfilesUIConfig>());
++  map.AddWebUIConfig(std::make_unique<EgAccountUIConfig>());
 +}
 +
 +void PopulateWebUIFrameBinders(
@@ -143,6 +145,8 @@
 +  // EG-PAGES binder: one line per page.
 +  content::RegisterWebUIControllerInterfaceBinder<
 +      eg::mojom::ProfilesPageHandlerFactory, EgProfilesUI>(map);
++  content::RegisterWebUIControllerInterfaceBinder<
++      eg::mojom::AccountPageHandlerFactory, EgAccountUI>(map);
 +}
 +
 +}  // namespace eg::webui
@@ -208,7 +212,7 @@
 +#endif  // CHROME_BROWSER_EG_WEBUI_EG_WEBUI_HOSTS_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/eg_webui_paks.gni
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,23 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -222,6 +226,7 @@
 +
 +  # EG-PAGES pak: one line per page.
 +  "$root_gen_dir/chrome/eg_profiles_resources.pak",
++  "$root_gen_dir/chrome/eg_account_resources.pak",
 +]
 +
 +eg_webui_pak_deps = [
@@ -229,6 +234,7 @@
 +
 +  # EG-PAGES pak dep: one line per page.
 +  "//chrome/browser/eg/webui/profiles/resources:resources",
++  "//chrome/browser/eg/webui/account/resources:resources",
 +]
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shared/BUILD.gn

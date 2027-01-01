@@ -1,0 +1,3326 @@
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/BUILD.gn
+@@ -0,0 +1,106 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++import("//mojo/public/tools/bindings/mojom.gni")
++
++# chrome://eg-account (P4-14) and the .egbak backup (P4-15), in the page
++# pattern of //chrome/browser/eg/webui/profiles: this folder holds the
++# controller, its config, the Mojo handler and the backup code; resources/
++# holds the TypeScript + Lit page built by build_webui().
++
++# Why its own mojom file: the account page never edits the shared
++# eg_pages.mojom (build 5 decision B5-D6). Same module, eg.mojom.
++mojom("mojo_bindings") {
++  sources = [ "eg_account.mojom" ]
++  public_deps = [ "//mojo/public/mojom/base" ]
++  webui_module_path = "/"
++}
++
++# The account interface EgAccountService (sync/eg-account-service.patch)
++# implements; no browser deps, so the service can depend on it.
++source_set("backend") {
++  visibility = [ "//chrome/browser/eg/*" ]
++  sources = [
++    "eg_account_backend.cc",
++    "eg_account_backend.h",
++  ]
++  public_deps = [ "//base" ]
++}
++
++# The .egbak file format: pure, so its unit test needs no browser.
++source_set("egbak_format") {
++  visibility = [ ":*" ]
++  sources = [
++    "egbak_format.cc",
++    "egbak_format.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [
++    "//chrome/browser/eg/prefs",
++    "//third_party/boringssl",
++  ]
++}
++
++source_set("account") {
++  # Why: only the registry (//chrome/browser/eg/webui:host) creates pages.
++  visibility = [ "//chrome/browser/eg/webui:host" ]
++  sources = [
++    "eg_account_page_handler.cc",
++    "eg_account_page_handler.h",
++    "eg_account_ui.cc",
++    "eg_account_ui.h",
++    "eg_backup_job.cc",
++    "eg_backup_job.h",
++    "eg_sync_server_probe.cc",
++    "eg_sync_server_probe.h",
++  ]
++  public_deps = [
++    ":backend",
++    ":egbak_format",
++    ":mojo_bindings",
++    "//base",
++    "//components/prefs",
++    "//content/public/browser",
++    "//mojo/public/cpp/bindings",
++    "//ui/webui",
++    "//url",
++  ]
++  deps = [
++    "//chrome/browser:browser_process",
++    "//chrome/browser/eg/prefs",
++    "//chrome/browser/eg/webui:hosts",
++    "//chrome/browser/eg/webui/account/resources:resources",
++    "//chrome/browser/eg/webui/shared",
++    "//chrome/browser/password_manager/factories",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/profiles:profile_util",
++    "//chrome/browser/profiles/keep_alive",
++    "//chrome/common:constants",
++    "//components/keyed_service/core",
++    "//components/password_manager/core/browser:password_form",
++    "//components/password_manager/core/browser:password_string",
++    "//components/password_manager/core/browser/password_store:password_store_interface",
++    "//net",
++    "//net/traffic_annotation",
++    "//services/network/public/cpp",
++  ]
++  if (is_win) {
++    # Why the header target only: :impl is already linked into the browser,
++    # and depending on it from a WebUI page risks a dependency cycle.
++    deps += [ "//chrome/browser/device_reauth" ]
++  }
++}
++
++# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
++# comes later (as for //chrome/browser/eg/links:unit_tests).
++source_set("unit_tests") {
++  testonly = true
++  sources = [ "egbak_format_unittest.cc" ]
++  deps = [
++    ":egbak_format",
++    "//base",
++    "//testing/gtest",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/eg_account.mojom
+@@ -0,0 +1,121 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-account (P4-14, P4-15; docs/architecture.md section 5.1).
++// Same module as eg_pages.mojom; its own file so the account page never
++// edits the shared one (build 5 decision B5-D6).
++// Rule W2: the page makes one GetPageData() call on load; later changes
++// arrive as OnPageDataChanged().
++
++module eg.mojom;
++
++import "mojo/public/mojom/base/time.mojom";
++
++// Whether the eg-sync server can be used.
++enum SyncServerState {
++  // eg.sync.server_url is empty or still the placeholder host (Q3).
++  kNotSetUp,
++  // Set, but GET /health failed or timed out.
++  kUnreachable,
++  // GET /health answered {status: "ok"}.
++  kReady,
++};
++
++// What an account call ended with (eg-sync errors, architecture 5.2).
++enum AccountResult {
++  kOk,
++  kServerNotSetUp,
++  kUnreachable,
++  // 401: wrong email, passphrase or recovery key (the server never says
++  // which).
++  kWrongCredentials,
++  // 429: try again later.
++  kRateLimited,
++  // 403 on register: bad invite.
++  kBadInvite,
++  // This build has no account service yet.
++  kNotAvailable,
++  kFailed,
++};
++
++// GET /v1/devices row.
++struct AccountDevice {
++  string id;
++  string name;
++  string platform;
++  mojo_base.mojom.JSTime last_seen;
++  // True for this PC.
++  bool current;
++};
++
++struct AccountPageData {
++  SyncServerState server_state;
++  // Origin of eg.sync.server_url, for display; empty when not set up.
++  string server_origin;
++  bool signed_in;
++  string email;
++  // This profile's eg.sync.enabled_types ("passwords", "bookmarks",
++  // "settings", "link_rules").
++  array<string> enabled_types;
++  // Empty unless signed in and the server answered.
++  array<AccountDevice> devices;
++};
++
++// What BackUpNow() and RestoreBackup() ended with.
++enum BackupResult {
++  kOk,
++  // The Windows sign-in check was cancelled or failed.
++  kReauthFailed,
++  kPassphraseTooShort,
++  kNotEgbak,
++  kUnsupportedVersion,
++  kTooLarge,
++  kWrongPassphraseOrDamaged,
++  kFailed,
++  // Another backup or restore is running.
++  kBusy,
++};
++
++interface AccountPageHandlerFactory {
++  CreateAccountPageHandler(pending_remote<AccountPage> page,
++                           pending_receiver<AccountPageHandler> handler);
++};
++
++// Browser side of chrome://eg-account.
++interface AccountPageHandler {
++  // The one call on load. Checks the server once (5 s timeout).
++  GetPageData() => (AccountPageData data);
++  // The "Try again" button of the not-reachable state.
++  CheckServer() => (SyncServerState state);
++  // Main action: log in with email and passphrase.
++  LogIn(string email, string passphrase) => (AccountResult result);
++  // Sign-up with an invite. `recovery_words` (24) are shown once, on success
++  // only.
++  Register(string email, string invite, string passphrase)
++      => (AccountResult result, array<string> recovery_words);
++  // Sets a new passphrase with the 24-word recovery key.
++  Recover(string email, string recovery_key, string new_passphrase)
++      => (AccountResult result);
++  LogOut() => ();
++  // Replaces this profile's eg.sync.enabled_types. False (nothing saved) if
++  // a type is unknown.
++  SetEnabledTypes(array<string> types) => (bool success);
++  // Signs another device out (DELETE /v1/devices/{id}).
++  RevokeDevice(string device_id) => (AccountResult result);
++  // Main action of the backup card: asks for Windows sign-in, then writes
++  // every profile's passwords and Xenon settings into one encrypted .egbak.
++  // The page saves `file` (already encrypted) under `file_name`.
++  BackUpNow(string passphrase)
++      => (BackupResult result, array<uint8> file, string file_name);
++  // Restores a .egbak: profiles are matched by eg_profile_id; a profile not
++  // on this PC is created. Counts are what was written.
++  RestoreBackup(array<uint8> file, string passphrase)
++      => (BackupResult result, uint32 profiles, uint32 passwords);
++};
++
++// Page side of chrome://eg-account.
++interface AccountPage {
++  // Sign-in state, the server state or the synced types changed.
++  OnPageDataChanged(AccountPageData data);
++};
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/eg_account_backend.cc
+@@ -0,0 +1,31 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/account/eg_account_backend.h"
++
++#include "base/check.h"
++
++namespace eg::account {
++
++namespace {
++
++// Why a plain pointer: EgAccountService owns itself (browser-wide) and
++// clears this before it is destroyed; every use is on the UI thread.
++EgAccountBackend* g_backend = nullptr;
++
++}  // namespace
++
++// static
++EgAccountBackend* EgAccountBackend::GetInstance() {
++  return g_backend;
++}
++
++// static
++void EgAccountBackend::SetInstance(EgAccountBackend* backend) {
++  // Why: two services registering means one would be used after free.
++  CHECK(!backend || !g_backend);
++  g_backend = backend;
++}
++
++}  // namespace eg::account
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/eg_account_backend.h
+@@ -0,0 +1,107 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The account calls chrome://eg-account needs (P4-14), as a small interface
++// that matches the eg-sync API (docs/architecture.md section 5.2). The
++// browser-wide EgAccountService (P4-11, sync/eg-account-service.patch)
++// implements it and registers itself with SetInstance() when it is created,
++// so the page never depends on the service target and works (showing "not
++// available") in a build without it.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_ACCOUNT_EG_ACCOUNT_BACKEND_H_
++#define CHROME_BROWSER_EG_WEBUI_ACCOUNT_EG_ACCOUNT_BACKEND_H_
++
++#include <string>
++#include <vector>
++
++#include "base/functional/callback.h"
++#include "base/time/time.h"
++
++namespace eg::account {
++
++// What a call ended with; maps eg-sync HTTP answers (architecture 5.2).
++enum class AccountCallResult {
++  kOk,
++  // eg.sync.server_url not set.
++  kServerNotSetUp,
++  // Network error, timeout or 503 busy after the retry cap.
++  kUnreachable,
++  // 401.
++  kWrongCredentials,
++  // 429.
++  kRateLimited,
++  // 403 on register.
++  kBadInvite,
++  kFailed,
++};
++
++struct AccountDeviceInfo {
++  std::string id;
++  std::string name;
++  std::string platform;
++  base::Time last_seen;
++  bool current = false;
++};
++
++class EgAccountBackend {
++ public:
++  using ResultCallback = base::OnceCallback<void(AccountCallResult)>;
++  using RegisterCallback =
++      base::OnceCallback<void(AccountCallResult,
++                              std::vector<std::string> recovery_words)>;
++  using DevicesCallback =
++      base::OnceCallback<void(AccountCallResult,
++                              std::vector<AccountDeviceInfo>)>;
++
++  // Observers hear about sign-in and sign-out, so an open page updates
++  // (rule W2: events, not polling).
++  class Observer {
++   public:
++    virtual void OnAccountStateChanged() = 0;
++
++   protected:
++    virtual ~Observer() = default;
++  };
++
++  virtual ~EgAccountBackend() = default;
++
++  // The registered backend, or null in a build without the account service.
++  // UI thread only.
++  static EgAccountBackend* GetInstance();
++  // Called by EgAccountService on creation (and with null on shutdown).
++  static void SetInstance(EgAccountBackend* backend);
++
++  virtual bool IsSignedIn() const = 0;
++  // The signed-in email; empty when signed out.
++  virtual std::string GetEmail() const = 0;
++
++  // prelogin -> derive keys -> login; keeps the tokens (OSCrypt).
++  virtual void LogIn(const std::string& email,
++                     const std::string& passphrase,
++                     ResultCallback callback) = 0;
++  // register with an invite; `recovery_words` are the 24 words on success.
++  virtual void Register(const std::string& email,
++                        const std::string& invite,
++                        const std::string& passphrase,
++                        RegisterCallback callback) = 0;
++  // POST /v1/auth/recover with the recovery key, then a normal login.
++  virtual void Recover(const std::string& email,
++                       const std::string& recovery_key,
++                       const std::string& new_passphrase,
++                       ResultCallback callback) = 0;
++  // Forgets the tokens and keys on this PC (the server keeps the data).
++  virtual void LogOut(base::OnceClosure callback) = 0;
++  // GET /v1/devices.
++  virtual void GetDevices(DevicesCallback callback) = 0;
++  // DELETE /v1/devices/{id}.
++  virtual void RevokeDevice(const std::string& device_id,
++                            ResultCallback callback) = 0;
++
++  virtual void AddObserver(Observer* observer) = 0;
++  virtual void RemoveObserver(Observer* observer) = 0;
++};
++
++}  // namespace eg::account
++
++#endif  // CHROME_BROWSER_EG_WEBUI_ACCOUNT_EG_ACCOUNT_BACKEND_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/eg_account_page_handler.cc
+@@ -0,0 +1,429 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/account/eg_account_page_handler.h"
++
++#include <algorithm>
++#include <initializer_list>
++#include <set>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/location.h"
++#include "base/logging.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/eg/webui/account/eg_backup_job.h"
++#include "chrome/browser/profiles/profile.h"
++#include "components/prefs/pref_service.h"
++
++#if BUILDFLAG(IS_WIN)
++#include "chrome/browser/device_reauth/win/authenticator_win.h"
++#endif
++
++namespace eg::account {
++
++namespace {
++
++using eg::mojom::AccountResult;
++using eg::mojom::BackupResult;
++using eg::mojom::SyncServerState;
++
++constexpr std::string_view kKnownSyncTypes[] = {
++    eg::pref_names::kSyncTypePasswords,
++    eg::pref_names::kSyncTypeBookmarks,
++    eg::pref_names::kSyncTypeSettings,
++    eg::pref_names::kSyncTypeLinkRules,
++};
++
++// Why caps: the page is trusted, but a broken renderer must not make the
++// browser hash megabytes of "passphrase".
++constexpr size_t kMaxFieldChars = 1024;
++
++bool FieldsOk(std::initializer_list<const std::string*> fields) {
++  return std::ranges::all_of(fields, [](const std::string* f) {
++    return !f->empty() && f->size() <= kMaxFieldChars;
++  });
++}
++
++// Wipes a copy of a secret once it's no longer needed.
++void Wipe(std::string& secret) {
++  std::fill(secret.begin(), secret.end(), '\0');
++  secret.clear();
++}
++
++}  // namespace
++
++EgAccountPageHandler::EgAccountPageHandler(
++    Profile* profile,
++    mojo::PendingRemote<eg::mojom::AccountPage> page,
++    mojo::PendingReceiver<eg::mojom::AccountPageHandler> receiver)
++    : profile_(profile),
++      page_(std::move(page)),
++      receiver_(this, std::move(receiver)) {
++  // Why prefs observers: the synced types can change in another window of
++  // this profile, the server URL in any profile (rule W2: events).
++  profile_prefs_.Init(profile_->GetPrefs());
++  profile_prefs_.Add(eg::pref_names::kSyncEnabledTypes,
++                     base::BindRepeating(&EgAccountPageHandler::PushPageData,
++                                         base::Unretained(this)));
++  local_prefs_.Init(g_browser_process->local_state());
++  local_prefs_.Add(eg::pref_names::kSyncServerUrl,
++                   base::BindRepeating(&EgAccountPageHandler::PushPageData,
++                                       base::Unretained(this)));
++  if (EgAccountBackend* backend = EgAccountBackend::GetInstance()) {
++    backend_observation_.Observe(backend);
++  }
++}
++
++EgAccountPageHandler::~EgAccountPageHandler() = default;
++
++// static
++bool EgAccountPageHandler::IsKnownSyncType(const std::string& type) {
++  return std::ranges::find(kKnownSyncTypes, type) !=
++         std::ranges::end(kKnownSyncTypes);
++}
++
++// static
++AccountResult EgAccountPageHandler::ToMojo(AccountCallResult result) {
++  switch (result) {
++    case AccountCallResult::kOk:
++      return AccountResult::kOk;
++    case AccountCallResult::kServerNotSetUp:
++      return AccountResult::kServerNotSetUp;
++    case AccountCallResult::kUnreachable:
++      return AccountResult::kUnreachable;
++    case AccountCallResult::kWrongCredentials:
++      return AccountResult::kWrongCredentials;
++    case AccountCallResult::kRateLimited:
++      return AccountResult::kRateLimited;
++    case AccountCallResult::kBadInvite:
++      return AccountResult::kBadInvite;
++    case AccountCallResult::kFailed:
++      return AccountResult::kFailed;
++  }
++  return AccountResult::kFailed;
++}
++
++// ---- Page data -------------------------------------------------------------
++
++void EgAccountPageHandler::GetPageData(GetPageDataCallback callback) {
++  BuildPageData(std::move(callback));
++}
++
++void EgAccountPageHandler::CheckServer(CheckServerCallback callback) {
++  probe_.Check(base::BindOnce(
++      [](base::WeakPtr<EgAccountPageHandler> self,
++         CheckServerCallback callback, SyncServerState state) {
++        if (self) {
++          const bool changed = self->server_state_ != state;
++          self->server_state_ = state;
++          if (changed) {
++            self->PushPageData();
++          }
++        }
++        std::move(callback).Run(state);
++      },
++      weak_factory_.GetWeakPtr(), std::move(callback)));
++}
++
++void EgAccountPageHandler::BuildPageData(
++    base::OnceCallback<void(eg::mojom::AccountPageDataPtr)> callback) {
++  // Why probe on every build: "not reachable" must clear by itself once the
++  // server is back, and a build happens only on load or on an event.
++  probe_.Check(base::BindOnce(&EgAccountPageHandler::OnServerChecked,
++                              weak_factory_.GetWeakPtr(),
++                              std::move(callback)));
++}
++
++void EgAccountPageHandler::OnServerChecked(
++    base::OnceCallback<void(eg::mojom::AccountPageDataPtr)> callback,
++    SyncServerState state) {
++  server_state_ = state;
++  auto data = eg::mojom::AccountPageData::New();
++  data->server_state = state;
++  if (state != SyncServerState::kNotSetUp) {
++    data->server_origin =
++        GetConfiguredServerOrigin(*g_browser_process->local_state()).spec();
++  }
++  for (const base::Value& type :
++       profile_->GetPrefs()->GetList(eg::pref_names::kSyncEnabledTypes)) {
++    if (type.is_string() && IsKnownSyncType(type.GetString())) {
++      data->enabled_types.push_back(type.GetString());
++    }
++  }
++  EgAccountBackend* backend = EgAccountBackend::GetInstance();
++  if (backend && backend->IsSignedIn()) {
++    data->signed_in = true;
++    data->email = backend->GetEmail();
++  }
++  if (!data->signed_in || state != SyncServerState::kReady) {
++    std::move(callback).Run(std::move(data));
++    return;
++  }
++  backend->GetDevices(base::BindOnce(&EgAccountPageHandler::OnDevices,
++                                     weak_factory_.GetWeakPtr(),
++                                     std::move(data), std::move(callback)));
++}
++
++void EgAccountPageHandler::OnDevices(
++    eg::mojom::AccountPageDataPtr data,
++    base::OnceCallback<void(eg::mojom::AccountPageDataPtr)> callback,
++    AccountCallResult result,
++    std::vector<AccountDeviceInfo> devices) {
++  if (result == AccountCallResult::kOk) {
++    for (const AccountDeviceInfo& d : devices) {
++      data->devices.push_back(eg::mojom::AccountDevice::New(
++          d.id, d.name, d.platform, d.last_seen, d.current));
++    }
++  } else {
++    LOG(WARNING) << "eg-account: device list failed ("
++                 << static_cast<int>(result) << ")";
++  }
++  std::move(callback).Run(std::move(data));
++}
++
++void EgAccountPageHandler::PushPageData() {
++  BuildPageData(base::BindOnce(
++      [](base::WeakPtr<EgAccountPageHandler> self,
++         eg::mojom::AccountPageDataPtr data) {
++        if (self) {
++          self->page_->OnPageDataChanged(std::move(data));
++        }
++      },
++      weak_factory_.GetWeakPtr()));
++}
++
++void EgAccountPageHandler::OnAccountStateChanged() {
++  PushPageData();
++}
++
++EgAccountBackend* EgAccountPageHandler::UsableBackend(
++    AccountResult* why_not) const {
++  if (server_state_ == SyncServerState::kNotSetUp) {
++    *why_not = AccountResult::kServerNotSetUp;
++    return nullptr;
++  }
++  if (server_state_ == SyncServerState::kUnreachable) {
++    *why_not = AccountResult::kUnreachable;
++    return nullptr;
++  }
++  EgAccountBackend* backend = EgAccountBackend::GetInstance();
++  if (!backend) {
++    *why_not = AccountResult::kNotAvailable;
++  }
++  return backend;
++}
++
++// ---- Account ---------------------------------------------------------------
++
++void EgAccountPageHandler::LogIn(const std::string& email,
++                                 const std::string& passphrase,
++                                 LogInCallback callback) {
++  AccountResult why_not = AccountResult::kFailed;
++  EgAccountBackend* backend = UsableBackend(&why_not);
++  if (!backend || !FieldsOk({&email, &passphrase})) {
++    std::move(callback).Run(backend ? AccountResult::kFailed : why_not);
++    return;
++  }
++  backend->LogIn(email, passphrase,
++                 base::BindOnce(&EgAccountPageHandler::ToMojo)
++                     .Then(std::move(callback)));
++}
++
++void EgAccountPageHandler::Register(const std::string& email,
++                                    const std::string& invite,
++                                    const std::string& passphrase,
++                                    RegisterCallback callback) {
++  AccountResult why_not = AccountResult::kFailed;
++  EgAccountBackend* backend = UsableBackend(&why_not);
++  if (!backend || !FieldsOk({&email, &invite, &passphrase})) {
++    std::move(callback).Run(backend ? AccountResult::kFailed : why_not, {});
++    return;
++  }
++  backend->Register(
++      email, invite, passphrase,
++      base::BindOnce(
++          [](RegisterCallback callback, AccountCallResult result,
++             std::vector<std::string> words) {
++            // Why: the words are only ever shown after a real sign-up.
++            if (result != AccountCallResult::kOk) {
++              words.clear();
++            }
++            std::move(callback).Run(ToMojo(result), words);
++          },
++          std::move(callback)));
++}
++
++void EgAccountPageHandler::Recover(const std::string& email,
++                                   const std::string& recovery_key,
++                                   const std::string& new_passphrase,
++                                   RecoverCallback callback) {
++  AccountResult why_not = AccountResult::kFailed;
++  EgAccountBackend* backend = UsableBackend(&why_not);
++  if (!backend || !FieldsOk({&email, &recovery_key, &new_passphrase})) {
++    std::move(callback).Run(backend ? AccountResult::kFailed : why_not);
++    return;
++  }
++  backend->Recover(email, recovery_key, new_passphrase,
++                   base::BindOnce(&EgAccountPageHandler::ToMojo)
++                       .Then(std::move(callback)));
++}
++
++void EgAccountPageHandler::LogOut(LogOutCallback callback) {
++  // Why no server check: signing out only forgets local keys and tokens.
++  EgAccountBackend* backend = EgAccountBackend::GetInstance();
++  if (!backend) {
++    std::move(callback).Run();
++    return;
++  }
++  backend->LogOut(std::move(callback));
++}
++
++void EgAccountPageHandler::SetEnabledTypes(
++    const std::vector<std::string>& types,
++    SetEnabledTypesCallback callback) {
++  base::ListValue list;
++  std::set<std::string> seen;
++  for (const std::string& type : types) {
++    if (!IsKnownSyncType(type)) {
++      std::move(callback).Run(false);
++      return;
++    }
++    // Why skip repeats: the list is a set.
++    if (seen.insert(type).second) {
++      list.Append(type);
++    }
++  }
++  // Works offline: the types are this profile's pref; sync reads them later.
++  profile_->GetPrefs()->SetList(eg::pref_names::kSyncEnabledTypes,
++                                std::move(list));
++  std::move(callback).Run(true);
++}
++
++void EgAccountPageHandler::RevokeDevice(const std::string& device_id,
++                                        RevokeDeviceCallback callback) {
++  AccountResult why_not = AccountResult::kFailed;
++  EgAccountBackend* backend = UsableBackend(&why_not);
++  if (!backend || !FieldsOk({&device_id})) {
++    std::move(callback).Run(backend ? AccountResult::kFailed : why_not);
++    return;
++  }
++  backend->RevokeDevice(
++      device_id,
++      base::BindOnce(
++          [](base::WeakPtr<EgAccountPageHandler> self,
++             RevokeDeviceCallback callback, AccountCallResult result) {
++            std::move(callback).Run(ToMojo(result));
++            if (self && result == AccountCallResult::kOk) {
++              self->PushPageData();
++            }
++          },
++          weak_factory_.GetWeakPtr(), std::move(callback)));
++}
++
++// ---- Backup (works with no server) -----------------------------------------
++
++void EgAccountPageHandler::BackUpNow(const std::string& passphrase,
++                                     BackUpNowCallback callback) {
++  if (backup_job_
++#if BUILDFLAG(IS_WIN)
++      || authenticator_
++#endif
++  ) {
++    std::move(callback).Run(BackupResult::kBusy, {}, std::string());
++    return;
++  }
++  if (passphrase.size() < eg::backup::kMinPassphraseChars ||
++      passphrase.size() > kMaxFieldChars) {
++    std::move(callback).Run(BackupResult::kPassphraseTooShort, {},
++                            std::string());
++    return;
++  }
++#if BUILDFLAG(IS_WIN)
++  // Why ask Windows first: the file holds every saved password, the same as
++  // Chromium's password export, which also asks (DM14). A PC with no sign-in
++  // method set up can't ask; the backup passphrase still protects the file.
++  authenticator_ = std::make_unique<AuthenticatorWin>();
++  if (authenticator_->CanAuthenticateWithScreenLock()) {
++    authenticator_->AuthenticateUser(
++        u"Xenon wants to back up your saved passwords.",
++        base::BindOnce(&EgAccountPageHandler::OnReauthForBackup,
++                       weak_factory_.GetWeakPtr(), passphrase,
++                       std::move(callback)));
++    return;
++  }
++#endif
++  OnReauthForBackup(passphrase, std::move(callback), /*authenticated=*/true);
++}
++
++void EgAccountPageHandler::OnReauthForBackup(std::string passphrase,
++                                             BackUpNowCallback callback,
++                                             bool authenticated) {
++#if BUILDFLAG(IS_WIN)
++  authenticator_.reset();
++#endif
++  if (!authenticated) {
++    Wipe(passphrase);
++    std::move(callback).Run(BackupResult::kReauthFailed, {}, std::string());
++    return;
++  }
++  backup_job_ = std::make_unique<eg::backup::EgBackupJob>();
++  backup_job_->Backup(
++      std::move(passphrase),
++      base::BindOnce(&EgAccountPageHandler::OnBackupDone,
++                     weak_factory_.GetWeakPtr(), std::move(callback)));
++}
++
++void EgAccountPageHandler::OnBackupDone(BackUpNowCallback callback,
++                                        BackupResult result,
++                                        std::vector<uint8_t> file) {
++  // Why DeleteSoon: this runs inside the job's own callback.
++  base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
++      FROM_HERE, std::move(backup_job_));
++  const std::string name =
++      result == BackupResult::kOk
++          ? eg::backup::EgBackupJob::MakeFileName(base::Time::Now())
++          : std::string();
++  std::move(callback).Run(result, file, name);
++}
++
++void EgAccountPageHandler::RestoreBackup(const std::vector<uint8_t>& file,
++                                         const std::string& passphrase,
++                                         RestoreBackupCallback callback) {
++  if (backup_job_
++#if BUILDFLAG(IS_WIN)
++      || authenticator_
++#endif
++  ) {
++    std::move(callback).Run(BackupResult::kBusy, 0, 0);
++    return;
++  }
++  if (passphrase.empty() || passphrase.size() > kMaxFieldChars) {
++    std::move(callback).Run(BackupResult::kWrongPassphraseOrDamaged, 0, 0);
++    return;
++  }
++  // Why no Windows check here: restoring only adds what the file holds, and
++  // the file's passphrase is the proof.
++  backup_job_ = std::make_unique<eg::backup::EgBackupJob>();
++  backup_job_->Restore(
++      file, passphrase,
++      base::BindOnce(&EgAccountPageHandler::OnRestoreDone,
++                     weak_factory_.GetWeakPtr(), std::move(callback)));
++}
++
++void EgAccountPageHandler::OnRestoreDone(RestoreBackupCallback callback,
++                                         BackupResult result,
++                                         uint32_t profiles,
++                                         uint32_t passwords) {
++  base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
++      FROM_HERE, std::move(backup_job_));
++  std::move(callback).Run(result, profiles, passwords);
++  PushPageData();
++}
++
++}  // namespace eg::account
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/eg_account_page_handler.h
+@@ -0,0 +1,136 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Browser side of chrome://eg-account (eg.mojom.AccountPageHandler,
++// docs/architecture.md section 5.1): sign-in, recovery key, what syncs,
++// devices (P4-14) and the offline .egbak backup (P4-15). One handler per
++// open page. Account calls go through EgAccountBackend; while the server is
++// not set up or not reachable they answer without touching the network.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_ACCOUNT_EG_ACCOUNT_PAGE_HANDLER_H_
++#define CHROME_BROWSER_EG_WEBUI_ACCOUNT_EG_ACCOUNT_PAGE_HANDLER_H_
++
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "build/build_config.h"
++#include "chrome/browser/eg/webui/account/eg_account.mojom.h"
++#include "chrome/browser/eg/webui/account/eg_account_backend.h"
++#include "chrome/browser/eg/webui/account/eg_sync_server_probe.h"
++#include "components/prefs/pref_change_registrar.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "mojo/public/cpp/bindings/remote.h"
++
++class Profile;
++
++#if BUILDFLAG(IS_WIN)
++class AuthenticatorWinInterface;
++#endif
++
++namespace eg::backup {
++class EgBackupJob;
++}  // namespace eg::backup
++
++namespace eg::account {
++
++class EgAccountPageHandler : public eg::mojom::AccountPageHandler,
++                             public EgAccountBackend::Observer {
++ public:
++  EgAccountPageHandler(
++      Profile* profile,
++      mojo::PendingRemote<eg::mojom::AccountPage> page,
++      mojo::PendingReceiver<eg::mojom::AccountPageHandler> receiver);
++  EgAccountPageHandler(const EgAccountPageHandler&) = delete;
++  EgAccountPageHandler& operator=(const EgAccountPageHandler&) = delete;
++  ~EgAccountPageHandler() override;
++
++  // Pure checks, unit tested.
++  static bool IsKnownSyncType(const std::string& type);
++  static eg::mojom::AccountResult ToMojo(AccountCallResult result);
++
++  // eg::mojom::AccountPageHandler:
++  void GetPageData(GetPageDataCallback callback) override;
++  void CheckServer(CheckServerCallback callback) override;
++  void LogIn(const std::string& email,
++             const std::string& passphrase,
++             LogInCallback callback) override;
++  void Register(const std::string& email,
++                const std::string& invite,
++                const std::string& passphrase,
++                RegisterCallback callback) override;
++  void Recover(const std::string& email,
++               const std::string& recovery_key,
++               const std::string& new_passphrase,
++               RecoverCallback callback) override;
++  void LogOut(LogOutCallback callback) override;
++  void SetEnabledTypes(const std::vector<std::string>& types,
++                       SetEnabledTypesCallback callback) override;
++  void RevokeDevice(const std::string& device_id,
++                    RevokeDeviceCallback callback) override;
++  void BackUpNow(const std::string& passphrase,
++                 BackUpNowCallback callback) override;
++  void RestoreBackup(const std::vector<uint8_t>& file,
++                     const std::string& passphrase,
++                     RestoreBackupCallback callback) override;
++
++  // EgAccountBackend::Observer:
++  void OnAccountStateChanged() override;
++
++ private:
++  // Builds the page data: server state from the last probe, sign-in state,
++  // this profile's types, then (signed in and ready) the device list.
++  void BuildPageData(
++      base::OnceCallback<void(eg::mojom::AccountPageDataPtr)> callback);
++  void OnServerChecked(
++      base::OnceCallback<void(eg::mojom::AccountPageDataPtr)> callback,
++      eg::mojom::SyncServerState state);
++  void OnDevices(eg::mojom::AccountPageDataPtr data,
++                 base::OnceCallback<void(eg::mojom::AccountPageDataPtr)>
++                     callback,
++                 AccountCallResult result,
++                 std::vector<AccountDeviceInfo> devices);
++  void PushPageData();
++  // The backend if the server is usable, else the result to answer with.
++  EgAccountBackend* UsableBackend(eg::mojom::AccountResult* why_not) const;
++
++  void OnReauthForBackup(std::string passphrase,
++                         BackUpNowCallback callback,
++                         bool authenticated);
++  void OnBackupDone(BackUpNowCallback callback,
++                    eg::mojom::BackupResult result,
++                    std::vector<uint8_t> file);
++  void OnRestoreDone(RestoreBackupCallback callback,
++                     eg::mojom::BackupResult result,
++                     uint32_t profiles,
++                     uint32_t passwords);
++
++  // The profile that owns the page; outlives the WebUI and so this handler.
++  raw_ptr<Profile> profile_;
++  mojo::Remote<eg::mojom::AccountPage> page_;
++  mojo::Receiver<eg::mojom::AccountPageHandler> receiver_;
++
++  EgSyncServerProbe probe_;
++  eg::mojom::SyncServerState server_state_ =
++      eg::mojom::SyncServerState::kNotSetUp;
++  PrefChangeRegistrar profile_prefs_;
++  PrefChangeRegistrar local_prefs_;
++  std::unique_ptr<eg::backup::EgBackupJob> backup_job_;
++#if BUILDFLAG(IS_WIN)
++  // Windows Hello / PIN check before a backup holds every password (DM14).
++  std::unique_ptr<AuthenticatorWinInterface> authenticator_;
++#endif
++  base::ScopedObservation<EgAccountBackend, EgAccountBackend::Observer>
++      backend_observation_{this};
++  base::WeakPtrFactory<EgAccountPageHandler> weak_factory_{this};
++};
++
++}  // namespace eg::account
++
++#endif  // CHROME_BROWSER_EG_WEBUI_ACCOUNT_EG_ACCOUNT_PAGE_HANDLER_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/eg_account_ui.cc
+@@ -0,0 +1,53 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/account/eg_account_ui.h"
++
++#include <utility>
++
++#include "chrome/browser/eg/webui/account/eg_account_page_handler.h"
++#include "chrome/browser/eg/webui/eg_webui_hosts.h"
++#include "chrome/browser/eg/webui/shared/eg_webui_shared.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/grit/eg_account_resources.h"
++#include "chrome/grit/eg_account_resources_map.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/web_ui_data_source.h"
++#include "content/public/common/url_constants.h"
++#include "ui/webui/webui_util.h"
++
++namespace eg::webui {
++
++EgAccountUIConfig::EgAccountUIConfig()
++    : DefaultWebUIConfig(content::kChromeUIScheme, kAccountHost) {}
++
++EgAccountUI::EgAccountUI(content::WebUI* web_ui)
++    : ui::MojoWebUIController(web_ui) {
++  content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
++      Profile::FromWebUI(web_ui), kAccountHost);
++  // Why SetupWebUIDataSource: the Chromium default CSP with Trusted Types,
++  // which Lit needs, and every generated file of resources/.
++  webui::SetupWebUIDataSource(source, kEgAccountResources,
++                              IDR_EG_ACCOUNT_EG_ACCOUNT_HTML);
++  AddSharedResources(source);
++}
++
++EgAccountUI::~EgAccountUI() = default;
++
++void EgAccountUI::BindInterface(
++    mojo::PendingReceiver<eg::mojom::AccountPageHandlerFactory> receiver) {
++  factory_receiver_.reset();
++  factory_receiver_.Bind(std::move(receiver));
++}
++
++void EgAccountUI::CreateAccountPageHandler(
++    mojo::PendingRemote<eg::mojom::AccountPage> page,
++    mojo::PendingReceiver<eg::mojom::AccountPageHandler> handler) {
++  handler_ = std::make_unique<eg::account::EgAccountPageHandler>(
++      Profile::FromWebUI(web_ui()), std::move(page), std::move(handler));
++}
++
++WEB_UI_CONTROLLER_TYPE_IMPL(EgAccountUI)
++
++}  // namespace eg::webui
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/eg_account_ui.h
+@@ -0,0 +1,66 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-account (P4-14, P4-15): log in, recovery key, what syncs,
++// devices, and the offline .egbak backup. The controller serves the page and
++// hands it its AccountPageHandler (eg_account.mojom) through the factory.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_ACCOUNT_EG_ACCOUNT_UI_H_
++#define CHROME_BROWSER_EG_WEBUI_ACCOUNT_EG_ACCOUNT_UI_H_
++
++#include <memory>
++
++#include "chrome/browser/eg/webui/account/eg_account.mojom.h"
++#include "content/public/browser/webui_config.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "ui/webui/mojo_web_ui_controller.h"
++
++namespace content {
++class WebUI;
++}  // namespace content
++
++namespace eg::account {
++class EgAccountPageHandler;
++}  // namespace eg::account
++
++namespace eg::webui {
++
++class EgAccountUI;
++
++class EgAccountUIConfig : public content::DefaultWebUIConfig<EgAccountUI> {
++ public:
++  EgAccountUIConfig();
++};
++
++class EgAccountUI : public ui::MojoWebUIController,
++                    public eg::mojom::AccountPageHandlerFactory {
++ public:
++  explicit EgAccountUI(content::WebUI* web_ui);
++  EgAccountUI(const EgAccountUI&) = delete;
++  EgAccountUI& operator=(const EgAccountUI&) = delete;
++  ~EgAccountUI() override;
++
++  // Called by the binder registered in PopulateWebUIFrameBinders().
++  void BindInterface(
++      mojo::PendingReceiver<eg::mojom::AccountPageHandlerFactory> receiver);
++
++  // eg::mojom::AccountPageHandlerFactory:
++  void CreateAccountPageHandler(
++      mojo::PendingRemote<eg::mojom::AccountPage> page,
++      mojo::PendingReceiver<eg::mojom::AccountPageHandler> handler) override;
++
++ private:
++  // Why reset on rebind: a reload makes a new page; the old pipe is gone.
++  mojo::Receiver<eg::mojom::AccountPageHandlerFactory> factory_receiver_{
++      this};
++  std::unique_ptr<eg::account::EgAccountPageHandler> handler_;
++
++  WEB_UI_CONTROLLER_TYPE_DECL();
++};
++
++}  // namespace eg::webui
++
++#endif  // CHROME_BROWSER_EG_WEBUI_ACCOUNT_EG_ACCOUNT_UI_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/eg_backup_job.cc
+@@ -0,0 +1,473 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/account/eg_backup_job.h"
++
++#include <algorithm>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/location.h"
++#include "base/logging.h"
++#include "base/memory/raw_ptr.h"
++#include "base/strings/stringprintf.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/task/thread_pool.h"
++#include "base/time/time.h"
++#include "base/uuid.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/password_manager/factories/profile_password_store_factory.h"
++#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
++#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/common/pref_names.h"
++#include "components/keyed_service/core/service_access_type.h"
++#include "components/password_manager/core/browser/password_form.h"
++#include "components/password_manager/core/browser/password_store/password_store_consumer.h"
++#include "components/password_manager/core/browser/password_store/password_store_interface.h"
++#include "components/password_manager/core/browser/password_store/stored_credential.h"
++#include "components/password_manager/core/browser/password_string.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "url/gurl.h"
++
++namespace eg::backup {
++
++namespace {
++
++using eg::mojom::BackupResult;
++using password_manager::PasswordForm;
++using password_manager::StoredCredential;
++
++ProfileAttributesStorage& Storage() {
++  return g_browser_process->profile_manager()->GetProfileAttributesStorage();
++}
++
++ProfileAttributesEntry* FindEntryByEgId(const std::string& eg_profile_id) {
++  for (ProfileAttributesEntry* entry : Storage().GetAllProfilesAttributes()) {
++    if (entry->GetEgProfileId() == eg_profile_id) {
++      return entry;
++    }
++  }
++  return nullptr;
++}
++
++// Copies the allowed prefs of `prefs` into `out`.
++void ReadPrefs(const PrefService& prefs,
++               base::span<const std::string_view> names,
++               base::DictValue& out) {
++  for (std::string_view name : names) {
++    const PrefService::Preference* pref = prefs.FindPreference(name);
++    if (pref && pref->GetValue()) {
++      out.Set(name, pref->GetValue()->Clone());
++    }
++  }
++}
++
++// Writes one backed-up pref. Why the checks: a pref this build doesn't
++// register, a managed one, or a value of another type is skipped instead of
++// tripping PrefService. `merge_dict` keeps entries this PC has and the file
++// doesn't (eg.profiles holds every profile's meta, keyed by eg_profile_id).
++void WritePref(PrefService& prefs,
++               std::string_view name,
++               const base::Value& value,
++               bool merge_dict) {
++  const PrefService::Preference* pref = prefs.FindPreference(name);
++  if (!pref || !pref->IsUserModifiable() || pref->GetType() != value.type()) {
++    return;
++  }
++  if (merge_dict && value.is_dict()) {
++    base::DictValue merged = prefs.GetDict(name).Clone();
++    for (const auto [key, entry] : value.GetDict()) {
++      merged.Set(key, entry.Clone());
++    }
++    prefs.SetDict(name, std::move(merged));
++    return;
++  }
++  prefs.Set(name, value);
++}
++
++BackupPassword ToBackup(const StoredCredential& form) {
++  BackupPassword pw;
++  pw.scheme = static_cast<int>(form.scheme);
++  pw.signon_realm = form.signon_realm;
++  pw.url = form.url.spec();
++  pw.action = form.action.spec();
++  pw.username_element = form.username_element;
++  pw.username_value = form.username_value;
++  pw.password_element = form.password_element;
++  pw.password_value = form.password_value.value();
++  pw.display_name = form.display_name;
++  pw.blocked_by_user = form.blocked_by_user;
++  pw.date_created = form.date_created;
++  return pw;
++}
++
++StoredCredential FromBackup(const BackupPassword& pw) {
++  StoredCredential form;
++  form.scheme = static_cast<PasswordForm::Scheme>(pw.scheme);
++  form.signon_realm = pw.signon_realm;
++  form.url = GURL(pw.url);
++  form.action = GURL(pw.action);
++  form.username_element = pw.username_element;
++  form.username_value = pw.username_value;
++  form.password_element = pw.password_element;
++  form.password_value =
++      password_manager::PasswordString(std::u16string(pw.password_value));
++  form.display_name = pw.display_name;
++  form.blocked_by_user = pw.blocked_by_user;
++  form.date_created = pw.date_created;
++  form.date_password_modified = pw.date_created;
++  form.type = PasswordForm::Type::kImported;
++  form.in_store = PasswordForm::Store::kProfileStore;
++  return form;
++}
++
++// Thread pool: JSON -> encrypted file. Clears the JSON (it holds passwords).
++std::optional<std::vector<uint8_t>> SealOnPool(std::string json,
++                                               std::string passphrase) {
++  std::optional<std::vector<uint8_t>> file = Seal(json, passphrase);
++  std::fill(json.begin(), json.end(), '\0');
++  std::fill(passphrase.begin(), passphrase.end(), '\0');
++  return file;
++}
++
++BackupResult ToResult(OpenError error) {
++  switch (error) {
++    case OpenError::kNotEgbak:
++      return BackupResult::kNotEgbak;
++    case OpenError::kUnsupportedVersion:
++      return BackupResult::kUnsupportedVersion;
++    case OpenError::kTooLarge:
++      return BackupResult::kTooLarge;
++    case OpenError::kWrongPassphraseOrDamaged:
++    case OpenError::kBadDocument:
++      return BackupResult::kWrongPassphraseOrDamaged;
++  }
++  return BackupResult::kFailed;
++}
++
++// Thread pool: encrypted file -> checked document.
++base::expected<BackupDocument, BackupResult> OpenOnPool(
++    std::vector<uint8_t> file,
++    std::string passphrase) {
++  base::expected<std::string, OpenError> json = Open(file, passphrase);
++  std::fill(passphrase.begin(), passphrase.end(), '\0');
++  if (!json.has_value()) {
++    return base::unexpected(ToResult(json.error()));
++  }
++  std::optional<BackupDocument> doc = ParseDocument(*json);
++  std::fill(json->begin(), json->end(), '\0');
++  if (!doc) {
++    // Why: the passphrase was right, so the writer was broken or hostile.
++    LOG(WARNING) << "eg-account: .egbak opened but its document is invalid";
++    return base::unexpected(BackupResult::kWrongPassphraseOrDamaged);
++  }
++  return std::move(*doc);
++}
++
++constexpr base::TaskTraits kPoolTraits = {base::TaskPriority::USER_VISIBLE};
++
++}  // namespace
++
++// Reads one profile's saved passwords; PasswordStoreConsumer wants a
++// WeakPtr, so this small object owns the callback.
++class EgBackupJob::PasswordReader
++    : public password_manager::PasswordStoreConsumer {
++ public:
++  using DoneCallback = base::OnceCallback<void(std::vector<BackupPassword>)>;
++
++  explicit PasswordReader(DoneCallback done) : done_(std::move(done)) {}
++  ~PasswordReader() override = default;
++
++  base::WeakPtr<password_manager::PasswordStoreConsumer> GetWeakPtr() {
++    return weak_factory_.GetWeakPtr();
++  }
++
++  // password_manager::PasswordStoreConsumer:
++  void OnGetPasswordStoreResultsOrErrorFrom(
++      password_manager::PasswordStoreInterface* store,
++      base::expected<std::vector<StoredCredential>,
++                     password_manager::PasswordStoreBackendError>
++          results_or_error) override {
++    std::vector<BackupPassword> passwords;
++    if (results_or_error.has_value()) {
++      for (const StoredCredential& form : *results_or_error) {
++        // Why skip federated sign-ins: they carry no password to restore.
++        if (form.federation_origin.IsValid()) {
++          continue;
++        }
++        passwords.push_back(ToBackup(form));
++      }
++    } else {
++      LOG(WARNING) << "eg-account: a profile's password store could not be "
++                      "read; its passwords are not in the backup";
++    }
++    if (done_) {
++      std::move(done_).Run(std::move(passwords));
++    }
++  }
++
++ private:
++  DoneCallback done_;
++  base::WeakPtrFactory<PasswordReader> weak_factory_{this};
++};
++
++EgBackupJob::EgBackupJob() = default;
++
++EgBackupJob::~EgBackupJob() {
++  std::fill(passphrase_.begin(), passphrase_.end(), '\0');
++  current_profile_ = nullptr;
++}
++
++// static
++std::string EgBackupJob::MakeFileName(base::Time now) {
++  base::Time::Exploded t;
++  now.LocalExplode(&t);
++  return base::StringPrintf("xenon-backup-%04d-%02d-%02d-%02d%02d.%s", t.year,
++                            t.month, t.day_of_month, t.hour, t.minute,
++                            kFileExtension);
++}
++
++// ---- Backup ----------------------------------------------------------------
++
++void EgBackupJob::Backup(std::string passphrase, BackupCallback callback) {
++  backup_callback_ = std::move(callback);
++  if (passphrase.size() < kMinPassphraseChars) {
++    std::move(backup_callback_).Run(BackupResult::kPassphraseTooShort, {});
++    return;
++  }
++  passphrase_ = std::move(passphrase);
++  doc_.created_at = base::Time::Now();
++  ReadPrefs(*g_browser_process->local_state(), LocalStatePrefNames(),
++            doc_.local_state);
++  for (ProfileAttributesEntry* entry : Storage().GetAllProfilesAttributes()) {
++    // Why: omitted entries are hidden or half-made profiles, not the user's.
++    if (!entry->IsOmitted()) {
++      pending_paths_.push_back(entry->GetPath());
++    }
++  }
++  BackupNextProfile();
++}
++
++void EgBackupJob::BackupNextProfile() {
++  if (next_index_ >= pending_paths_.size()) {
++    std::string json = SerializeDocument(doc_);
++    doc_ = BackupDocument();
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, kPoolTraits,
++        base::BindOnce(&SealOnPool, std::move(json), std::move(passphrase_)),
++        base::BindOnce(&EgBackupJob::OnSealed, weak_factory_.GetWeakPtr()));
++    passphrase_.clear();
++    return;
++  }
++  ProfileManager* manager = g_browser_process->profile_manager();
++  const base::FilePath& path = pending_paths_[next_index_];
++  if (Profile* loaded = manager->GetProfileByPath(path)) {
++    OnBackupProfileLoaded(loaded);
++    return;
++  }
++  if (!manager->LoadProfileByPath(
++          path, /*incognito=*/false,
++          base::BindOnce(&EgBackupJob::OnBackupProfileLoaded,
++                         weak_factory_.GetWeakPtr()))) {
++    OnBackupProfileLoaded(nullptr);
++  }
++}
++
++void EgBackupJob::OnBackupProfileLoaded(Profile* profile) {
++  keep_alive_ =
++      profile ? ScopedProfileKeepAlive::TryAcquire(
++                    // Why this origin: a short read of the profile's data,
++                    // like the statistics the profile menu gathers.
++                    profile, ProfileKeepAliveOrigin::kProfileStatistics)
++              : nullptr;
++  scoped_refptr<password_manager::PasswordStoreInterface> store =
++      keep_alive_ ? ProfilePasswordStoreFactory::GetForProfile(
++                        profile, ServiceAccessType::EXPLICIT_ACCESS)
++                  : nullptr;
++  if (!keep_alive_) {
++    LOG(WARNING) << "eg-account: a profile could not be loaded for backup";
++    ++next_index_;
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(&EgBackupJob::BackupNextProfile,
++                                  weak_factory_.GetWeakPtr()));
++    return;
++  }
++  current_profile_ = profile;
++  if (!store) {
++    OnPasswordsRead({});
++    return;
++  }
++  reader_ = std::make_unique<PasswordReader>(base::BindOnce(
++      &EgBackupJob::OnPasswordsRead, weak_factory_.GetWeakPtr()));
++  store->GetAllLogins(reader_->GetWeakPtr());
++}
++
++void EgBackupJob::OnPasswordsRead(std::vector<BackupPassword> passwords) {
++  Profile* profile = current_profile_;
++  ProfileAttributesEntry* entry =
++      Storage().GetProfileAttributesWithPath(profile->GetPath());
++  const std::string eg_id = entry ? entry->GetEgProfileId() : std::string();
++  // Why skip a profile without a valid id: a restore matches by it.
++  if (base::Uuid::ParseLowercase(eg_id).is_valid()) {
++    BackupProfile saved;
++    saved.eg_profile_id = eg_id;
++    saved.name = entry->GetLocalProfileName();
++    ReadPrefs(*profile->GetPrefs(), ProfilePrefNames(), saved.prefs);
++    saved.passwords = std::move(passwords);
++    doc_.profiles.push_back(std::move(saved));
++  }
++  current_profile_ = nullptr;
++  keep_alive_.reset();
++  // Why DeleteSoon: this runs inside the reader's own callback.
++  if (reader_) {
++    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
++        FROM_HERE, std::move(reader_));
++  }
++  ++next_index_;
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&EgBackupJob::BackupNextProfile,
++                                weak_factory_.GetWeakPtr()));
++}
++
++void EgBackupJob::OnSealed(std::optional<std::vector<uint8_t>> file) {
++  if (!file) {
++    LOG(ERROR) << "eg-account: encrypting the backup failed";
++    std::move(backup_callback_).Run(BackupResult::kFailed, {});
++    return;
++  }
++  std::move(backup_callback_).Run(BackupResult::kOk, std::move(*file));
++}
++
++// ---- Restore ---------------------------------------------------------------
++
++void EgBackupJob::Restore(std::vector<uint8_t> file,
++                          std::string passphrase,
++                          RestoreCallback callback) {
++  restore_callback_ = std::move(callback);
++  if (file.size() > kMaxFileBytes) {
++    FinishRestore(BackupResult::kTooLarge);
++    return;
++  }
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE, kPoolTraits,
++      base::BindOnce(&OpenOnPool, std::move(file), std::move(passphrase)),
++      base::BindOnce(&EgBackupJob::OnOpened, weak_factory_.GetWeakPtr()));
++}
++
++void EgBackupJob::OnOpened(base::expected<BackupDocument, BackupResult> doc) {
++  if (!doc.has_value()) {
++    FinishRestore(doc.error());
++    return;
++  }
++  doc_ = std::move(*doc);
++  PrefService& local_state = *g_browser_process->local_state();
++  for (const auto [name, value] : doc_.local_state) {
++    WritePref(local_state, name, value,
++              /*merge_dict=*/name == eg::pref_names::kProfiles);
++  }
++  next_index_ = 0;
++  RestoreNextProfile();
++}
++
++void EgBackupJob::RestoreNextProfile() {
++  if (next_index_ >= doc_.profiles.size()) {
++    FinishRestore(BackupResult::kOk);
++    return;
++  }
++  const BackupProfile& saved = doc_.profiles[next_index_];
++  ProfileManager* manager = g_browser_process->profile_manager();
++  if (ProfileAttributesEntry* entry = FindEntryByEgId(saved.eg_profile_id)) {
++    creating_ = false;
++    if (Profile* loaded = manager->GetProfileByPath(entry->GetPath())) {
++      OnRestoreProfileReady(loaded);
++      return;
++    }
++    if (!manager->LoadProfileByPath(
++            entry->GetPath(), /*incognito=*/false,
++            base::BindOnce(&EgBackupJob::OnRestoreProfileReady,
++                           weak_factory_.GetWeakPtr()))) {
++      OnRestoreProfileReady(nullptr);
++    }
++    return;
++  }
++  creating_ = true;
++  ProfileManager::CreateMultiProfileAsync(
++      saved.name, Storage().ChooseAvatarIconIndexForNewProfile(),
++      /*is_hidden=*/false,
++      base::BindOnce(&EgBackupJob::OnRestoreProfileReady,
++                     weak_factory_.GetWeakPtr()));
++}
++
++void EgBackupJob::OnRestoreProfileReady(Profile* profile) {
++  const BackupProfile& saved = doc_.profiles[next_index_];
++  keep_alive_ = profile ? ScopedProfileKeepAlive::TryAcquire(
++                              profile, ProfileKeepAliveOrigin::kProfileStatistics)
++                        : nullptr;
++  if (!keep_alive_) {
++    LOG(WARNING) << "eg-account: a backed-up profile could not be opened";
++    OnPasswordsAdded();
++    return;
++  }
++  current_profile_ = profile;
++  if (creating_) {
++    // Why write Local State directly: ProfileAttributesEntry reads
++    // eg_profile_id from profile.info_cache each time and has no setter
++    // (profiles/profile-id.patch makes the id once). A restored profile must
++    // get its old id back, or sync and the next restore can't match it.
++    ScopedDictPrefUpdate update(g_browser_process->local_state(),
++                                prefs::kProfileAttributes);
++    if (base::DictValue* attrs = update->FindDict(
++            Storage().StorageKeyFromProfilePath(profile->GetPath()))) {
++      attrs->Set(ProfileAttributesEntry::kEgProfileIdKey,
++                 saved.eg_profile_id);
++    }
++  }
++  for (const auto [name, value] : saved.prefs) {
++    WritePref(*profile->GetPrefs(), name, value, /*merge_dict=*/false);
++  }
++  ++restored_profiles_;
++
++  scoped_refptr<password_manager::PasswordStoreInterface> store =
++      ProfilePasswordStoreFactory::GetForProfile(
++          profile, ServiceAccessType::EXPLICIT_ACCESS);
++  if (!store || saved.passwords.empty()) {
++    OnPasswordsAdded();
++    return;
++  }
++  std::vector<StoredCredential> forms;
++  forms.reserve(saved.passwords.size());
++  for (const BackupPassword& pw : saved.passwords) {
++    forms.push_back(FromBackup(pw));
++  }
++  restored_passwords_ += static_cast<uint32_t>(forms.size());
++  // Why AddLogins: a login with the same primary key (realm, url, fields,
++  // username) replaces the one on this PC, so a restore never duplicates.
++  store->AddLogins(std::move(forms),
++                   base::BindOnce(&EgBackupJob::OnPasswordsAdded,
++                                  weak_factory_.GetWeakPtr()));
++}
++
++void EgBackupJob::OnPasswordsAdded() {
++  current_profile_ = nullptr;
++  keep_alive_.reset();
++  ++next_index_;
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&EgBackupJob::RestoreNextProfile,
++                                weak_factory_.GetWeakPtr()));
++}
++
++void EgBackupJob::FinishRestore(BackupResult result) {
++  // Why: the document holds every password in plain text.
++  doc_ = BackupDocument();
++  std::move(restore_callback_)
++      .Run(result, restored_profiles_, restored_passwords_);
++}
++
++}  // namespace eg::backup
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/eg_backup_job.h
+@@ -0,0 +1,96 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Writes and restores the .egbak backup (P4-15) for every profile on this
++// PC, fully offline. Backup: each profile in turn is loaded (kept alive only
++// while it is read), its saved passwords and Xenon profile prefs are read,
++// then the document is encrypted on the thread pool. Restore: the file is
++// opened on the thread pool, then each backed-up profile is matched by
++// eg_profile_id (a missing one is created with that id) and gets its prefs
++// and passwords back. One job at a time; deleting the job cancels it.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_ACCOUNT_EG_BACKUP_JOB_H_
++#define CHROME_BROWSER_EG_WEBUI_ACCOUNT_EG_BACKUP_JOB_H_
++
++#include <cstdint>
++#include <memory>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/functional/callback.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/types/expected.h"
++#include "chrome/browser/eg/webui/account/eg_account.mojom.h"
++#include "chrome/browser/eg/webui/account/egbak_format.h"
++
++class Profile;
++class ScopedProfileKeepAlive;
++
++namespace eg::backup {
++
++class EgBackupJob {
++ public:
++  using BackupCallback =
++      base::OnceCallback<void(eg::mojom::BackupResult,
++                              std::vector<uint8_t> file)>;
++  using RestoreCallback = base::OnceCallback<
++      void(eg::mojom::BackupResult, uint32_t profiles, uint32_t passwords)>;
++
++  EgBackupJob();
++  EgBackupJob(const EgBackupJob&) = delete;
++  EgBackupJob& operator=(const EgBackupJob&) = delete;
++  ~EgBackupJob();
++
++  // Call one of these once per job.
++  void Backup(std::string passphrase, BackupCallback callback);
++  void Restore(std::vector<uint8_t> file,
++               std::string passphrase,
++               RestoreCallback callback);
++
++  // "xenon-backup-YYYY-MM-DD-HHMM.egbak", local time.
++  static std::string MakeFileName(base::Time now);
++
++ private:
++  class PasswordReader;
++
++  // Backup steps.
++  void BackupNextProfile();
++  void OnBackupProfileLoaded(Profile* profile);
++  void OnPasswordsRead(std::vector<BackupPassword> passwords);
++  void OnSealed(std::optional<std::vector<uint8_t>> file);
++
++  // Restore steps.
++  void OnOpened(base::expected<BackupDocument, eg::mojom::BackupResult> doc);
++  void RestoreNextProfile();
++  void OnRestoreProfileReady(Profile* profile);
++  void OnPasswordsAdded();
++  void FinishRestore(eg::mojom::BackupResult result);
++
++  // Profiles still to visit (backup: paths; restore: index into doc_).
++  std::vector<base::FilePath> pending_paths_;
++  size_t next_index_ = 0;
++  // The profile being read or written, held so it isn't destroyed meanwhile.
++  std::unique_ptr<ScopedProfileKeepAlive> keep_alive_;
++  // That profile; valid while keep_alive_ is held.
++  raw_ptr<Profile> current_profile_ = nullptr;
++  // Restore: the current profile is being created (not found by id).
++  bool creating_ = false;
++  std::unique_ptr<PasswordReader> reader_;
++
++  std::string passphrase_;
++  BackupDocument doc_;
++  uint32_t restored_profiles_ = 0;
++  uint32_t restored_passwords_ = 0;
++
++  BackupCallback backup_callback_;
++  RestoreCallback restore_callback_;
++  base::WeakPtrFactory<EgBackupJob> weak_factory_{this};
++};
++
++}  // namespace eg::backup
++
++#endif  // CHROME_BROWSER_EG_WEBUI_ACCOUNT_EG_BACKUP_JOB_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/eg_sync_server_probe.cc
+@@ -0,0 +1,110 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/account/eg_sync_server_probe.h"
++
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/time/time.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/pref_service.h"
++#include "net/http/http_response_headers.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/shared_url_loader_factory.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "url/url_constants.h"
++
++namespace eg::account {
++
++namespace {
++
++// Rule R7: every external call has a timeout.
++constexpr base::TimeDelta kHealthTimeout = base::Seconds(5);
++
++constexpr net::NetworkTrafficAnnotationTag kHealthAnnotation =
++    net::DefineNetworkTrafficAnnotation("eg_sync_health", R"(
++        semantics {
++          sender: "Xenon account page"
++          description:
++            "Checks that the user's eg-sync server answers before the "
++            "account page offers to log in."
++          trigger: "The user opens chrome://eg-account or presses Try again."
++          data: "None. A GET of /health on the configured eg-sync origin."
++          destination: OTHER
++          destination_other: "The eg-sync server set in eg.sync.server_url."
++        }
++        policy {
++          cookies_allowed: NO
++          setting: "Only runs while chrome://eg-account is open."
++          policy_exception_justification: "Not a Google service."
++        })");
++
++}  // namespace
++
++GURL ServerOriginFromPrefValue(const std::string& value) {
++  if (value.empty()) {
++    return GURL();
++  }
++  GURL url(value);
++  // Why compare with the default: until the Q3 domain exists, the pref holds
++  // a placeholder host that must read as "not set up", not "not reachable".
++  if (!url.is_valid() || !url.SchemeIs(url::kHttpsScheme) ||
++      url.host().empty() ||
++      url == GURL(eg::pref_names::kSyncServerUrlDefault)) {
++    return GURL();
++  }
++  return url.DeprecatedGetOriginAsURL();
++}
++
++GURL GetConfiguredServerOrigin(const PrefService& local_state) {
++  return ServerOriginFromPrefValue(
++      local_state.GetString(eg::pref_names::kSyncServerUrl));
++}
++
++EgSyncServerProbe::EgSyncServerProbe() = default;
++EgSyncServerProbe::~EgSyncServerProbe() = default;
++
++void EgSyncServerProbe::Check(Callback callback) {
++  waiting_.push_back(std::move(callback));
++  if (loader_) {
++    return;
++  }
++  const GURL origin = GetConfiguredServerOrigin(*g_browser_process->local_state());
++  if (origin.is_empty()) {
++    Finish(eg::mojom::SyncServerState::kNotSetUp);
++    return;
++  }
++  auto request = std::make_unique<network::ResourceRequest>();
++  request->url = origin.Resolve("/health");
++  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
++  loader_ =
++      network::SimpleURLLoader::Create(std::move(request), kHealthAnnotation);
++  loader_->SetTimeoutDuration(kHealthTimeout);
++  loader_->DownloadHeadersOnly(
++      g_browser_process->shared_url_loader_factory().get(),
++      base::BindOnce(&EgSyncServerProbe::OnDone, weak_factory_.GetWeakPtr()));
++}
++
++void EgSyncServerProbe::OnDone(
++    scoped_refptr<net::HttpResponseHeaders> headers) {
++  loader_.reset();
++  // Why 200 only: /health answers 503 {status: "degraded"} when its database
++  // is down, and then logging in would fail anyway.
++  Finish(headers && headers->response_code() == 200
++             ? eg::mojom::SyncServerState::kReady
++             : eg::mojom::SyncServerState::kUnreachable);
++}
++
++void EgSyncServerProbe::Finish(eg::mojom::SyncServerState state) {
++  std::vector<Callback> waiting = std::move(waiting_);
++  waiting_.clear();
++  for (Callback& callback : waiting) {
++    std::move(callback).Run(state);
++  }
++}
++
++}  // namespace eg::account
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/eg_sync_server_probe.h
+@@ -0,0 +1,66 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Tells chrome://eg-account whether eg-sync can be used: "not set up" when
++// Local State eg.sync.server_url is empty or still the placeholder host (Q3
++// domain open), "not reachable" when GET /health fails, else "ready".
++
++#ifndef CHROME_BROWSER_EG_WEBUI_ACCOUNT_EG_SYNC_SERVER_PROBE_H_
++#define CHROME_BROWSER_EG_WEBUI_ACCOUNT_EG_SYNC_SERVER_PROBE_H_
++
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "base/functional/callback.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/memory/weak_ptr.h"
++#include "chrome/browser/eg/webui/account/eg_account.mojom.h"
++#include "url/gurl.h"
++
++class PrefService;
++
++namespace net {
++class HttpResponseHeaders;
++}  // namespace net
++
++namespace network {
++class SimpleURLLoader;
++}  // namespace network
++
++namespace eg::account {
++
++// The eg-sync origin from `local_state`, or an empty GURL when the pref is
++// empty, not https, or the placeholder default. Pure, so it is unit tested.
++GURL GetConfiguredServerOrigin(const PrefService& local_state);
++GURL ServerOriginFromPrefValue(const std::string& value);
++
++class EgSyncServerProbe {
++ public:
++  using Callback = base::OnceCallback<void(eg::mojom::SyncServerState)>;
++
++  EgSyncServerProbe();
++  EgSyncServerProbe(const EgSyncServerProbe&) = delete;
++  EgSyncServerProbe& operator=(const EgSyncServerProbe&) = delete;
++  ~EgSyncServerProbe();
++
++  // One GET <origin>/health with a 5 s timeout and no retry (rule R7; the
++  // page's "Try again" button is the retry). A Check() while one is running
++  // waits for that one's answer, so every callback runs exactly once (Mojo
++  // reply callbacks must never be dropped).
++  void Check(Callback callback);
++
++ private:
++  void OnDone(scoped_refptr<net::HttpResponseHeaders> headers);
++  void Finish(eg::mojom::SyncServerState state);
++
++  std::vector<Callback> waiting_;
++
++  std::unique_ptr<network::SimpleURLLoader> loader_;
++  base::WeakPtrFactory<EgSyncServerProbe> weak_factory_{this};
++};
++
++}  // namespace eg::account
++
++#endif  // CHROME_BROWSER_EG_WEBUI_ACCOUNT_EG_SYNC_SERVER_PROBE_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/egbak_format.cc
+@@ -0,0 +1,399 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/account/egbak_format.h"
++
++#include <algorithm>
++#include <array>
++#include <utility>
++
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/uuid.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "third_party/boringssl/src/include/openssl/aead.h"
++#include "third_party/boringssl/src/include/openssl/evp.h"
++#include "third_party/boringssl/src/include/openssl/mem.h"
++#include "third_party/boringssl/src/include/openssl/rand.h"
++
++namespace eg::backup {
++
++namespace {
++
++constexpr std::array<uint8_t, kMagicBytes> kMagic = {'X', 'E', 'N', 'O',
++                                                     'N', 'B', 'A', 'K'};
++constexpr uint8_t kScryptR = 8;
++constexpr uint8_t kScryptP = 1;
++constexpr size_t kKeyBytes = 32;
++// Header offsets.
++constexpr size_t kVersionAt = kMagicBytes;
++constexpr size_t kKdfAt = kVersionAt + 1;
++constexpr size_t kLogNAt = kKdfAt + 1;
++constexpr size_t kRAt = kLogNAt + 1;
++constexpr size_t kPAt = kRAt + 1;
++constexpr size_t kSaltAt = kPAt + 1 + 3;
++constexpr size_t kNonceAt = kSaltAt + kSaltBytes;
++static_assert(kNonceAt + kNonceBytes == kHeaderBytes);
++
++// Document keys and limits.
++constexpr char kDocFormat[] = "format";
++constexpr char kDocFormatValue[] = "xenon-egbak";
++constexpr char kDocVersion[] = "version";
++constexpr char kDocCreatedAt[] = "created_at";
++constexpr char kDocLocalState[] = "local_state";
++constexpr char kDocProfiles[] = "profiles";
++constexpr char kProfileId[] = "eg_profile_id";
++constexpr char kProfileName[] = "name";
++constexpr char kProfilePrefs[] = "prefs";
++constexpr char kProfilePasswords[] = "passwords";
++constexpr char kPwScheme[] = "scheme";
++constexpr char kPwSignonRealm[] = "signon_realm";
++constexpr char kPwUrl[] = "url";
++constexpr char kPwAction[] = "action";
++constexpr char kPwUsernameElement[] = "username_element";
++constexpr char kPwUsernameValue[] = "username_value";
++constexpr char kPwPasswordElement[] = "password_element";
++constexpr char kPwPasswordValue[] = "password_value";
++constexpr char kPwDisplayName[] = "display_name";
++constexpr char kPwBlocked[] = "blocked_by_user";
++constexpr char kPwDateCreated[] = "date_created";
++// Why: more profiles than the 64 vaults eg-sync allows means a crafted file.
++constexpr size_t kMaxProfiles = 64;
++constexpr size_t kMaxPasswordsPerProfile = 100000;
++// PasswordForm::Scheme::kMaxValue (kUsernameOnly).
++constexpr int kMaxScheme = 4;
++
++constexpr std::string_view kLocalStatePrefs[] = {
++    eg::pref_names::kProfiles,
++    eg::pref_names::kLinkRules,
++    eg::pref_names::kThemeMode,
++    eg::pref_names::kThemeDensity,
++    eg::pref_names::kThemeRadius,
++    eg::pref_names::kThemeFontScale,
++    eg::pref_names::kMemoryBudgetMb,
++    eg::pref_names::kMemoryBudgetEnabled,
++    eg::pref_names::kMemoryIdleSleepMin,
++    eg::pref_names::kMemoryBatterySleepMin,
++    eg::pref_names::kMemoryHoverWakeMs,
++    eg::pref_names::kMemoryNeverSleepPinned,
++    eg::pref_names::kMemoryProfileCacheMb,
++    eg::pref_names::kMemoryTotalCacheMb,
++    eg::pref_names::kFilterUpdateHours,
++    eg::pref_names::kUpdateChannel,
++};
++
++constexpr std::string_view kProfilePrefNames[] = {
++    eg::pref_names::kShieldsEnabled,   eg::pref_names::kShieldsSites,
++    eg::pref_names::kShieldsCleanLinks, eg::pref_names::kThemeAccent,
++    eg::pref_names::kToolbarButtons,   eg::pref_names::kSyncEnabledTypes,
++};
++
++// scrypt(passphrase, salt) -> 32-byte key. Why max_mem with headroom:
++// BoringSSL needs 128 * r * N bytes plus a little; its default cap is 65 MiB,
++// just under what N = 2^16 needs.
++std::optional<std::array<uint8_t, kKeyBytes>> DeriveKey(
++    std::string_view passphrase,
++    base::span<const uint8_t> salt,
++    uint8_t log_n) {
++  const uint64_t n = uint64_t{1} << log_n;
++  const size_t max_mem = static_cast<size_t>(128 * kScryptR * n) +
++                         (16u * 1024 * 1024);
++  std::array<uint8_t, kKeyBytes> key;
++  if (EVP_PBE_scrypt(passphrase.data(), passphrase.size(), salt.data(),
++                     salt.size(), n, kScryptR, kScryptP, max_mem, key.data(),
++                     key.size()) != 1) {
++    return std::nullopt;
++  }
++  return key;
++}
++
++std::string TimeToString(base::Time time) {
++  return base::NumberToString(
++      time.ToDeltaSinceWindowsEpoch().InMicroseconds());
++}
++
++std::optional<base::Time> TimeFromString(const std::string* text) {
++  int64_t micros = 0;
++  if (!text || !base::StringToInt64(*text, &micros) || micros < 0) {
++    return std::nullopt;
++  }
++  return base::Time::FromDeltaSinceWindowsEpoch(base::Microseconds(micros));
++}
++
++// Copies only allowed names out of `in`.
++base::DictValue FilterPrefs(const base::DictValue& in,
++                            base::span<const std::string_view> allowed) {
++  base::DictValue out;
++  for (std::string_view name : allowed) {
++    if (const base::Value* value = in.Find(name)) {
++      out.Set(name, value->Clone());
++    }
++  }
++  return out;
++}
++
++std::optional<std::u16string> FindString16(const base::DictValue& dict,
++                                           std::string_view key) {
++  const std::string* text = dict.FindString(key);
++  if (!text) {
++    return std::nullopt;
++  }
++  return base::UTF8ToUTF16(*text);
++}
++
++std::optional<BackupPassword> ParsePassword(const base::DictValue& dict) {
++  BackupPassword pw;
++  std::optional<int> scheme = dict.FindInt(kPwScheme);
++  const std::string* realm = dict.FindString(kPwSignonRealm);
++  const std::string* url = dict.FindString(kPwUrl);
++  const std::string* action = dict.FindString(kPwAction);
++  std::optional<std::u16string> username_element =
++      FindString16(dict, kPwUsernameElement);
++  std::optional<std::u16string> username_value =
++      FindString16(dict, kPwUsernameValue);
++  std::optional<std::u16string> password_element =
++      FindString16(dict, kPwPasswordElement);
++  std::optional<std::u16string> password_value =
++      FindString16(dict, kPwPasswordValue);
++  std::optional<std::u16string> display_name =
++      FindString16(dict, kPwDisplayName);
++  std::optional<bool> blocked = dict.FindBool(kPwBlocked);
++  std::optional<base::Time> created =
++      TimeFromString(dict.FindString(kPwDateCreated));
++  if (!scheme || *scheme < 0 || *scheme > kMaxScheme || !realm ||
++      realm->empty() || !url || !action || !username_element ||
++      !username_value || !password_element || !password_value ||
++      !display_name || !blocked || !created) {
++    return std::nullopt;
++  }
++  pw.scheme = *scheme;
++  pw.signon_realm = *realm;
++  pw.url = *url;
++  pw.action = *action;
++  pw.username_element = std::move(*username_element);
++  pw.username_value = std::move(*username_value);
++  pw.password_element = std::move(*password_element);
++  pw.password_value = std::move(*password_value);
++  pw.display_name = std::move(*display_name);
++  pw.blocked_by_user = *blocked;
++  pw.date_created = *created;
++  return pw;
++}
++
++}  // namespace
++
++BackupPassword::BackupPassword() = default;
++BackupPassword::BackupPassword(BackupPassword&&) = default;
++BackupPassword& BackupPassword::operator=(BackupPassword&&) = default;
++// Why: the password must not linger in freed memory longer than needed.
++BackupPassword::~BackupPassword() {
++  std::fill(password_value.begin(), password_value.end(), u'\0');
++}
++
++BackupProfile::BackupProfile() = default;
++BackupProfile::BackupProfile(BackupProfile&&) = default;
++BackupProfile& BackupProfile::operator=(BackupProfile&&) = default;
++BackupProfile::~BackupProfile() = default;
++
++BackupDocument::BackupDocument() = default;
++BackupDocument::BackupDocument(BackupDocument&&) = default;
++BackupDocument& BackupDocument::operator=(BackupDocument&&) = default;
++BackupDocument::~BackupDocument() = default;
++
++base::span<const std::string_view> LocalStatePrefNames() {
++  return kLocalStatePrefs;
++}
++
++base::span<const std::string_view> ProfilePrefNames() {
++  return kProfilePrefNames;
++}
++
++std::optional<std::vector<uint8_t>> SealWithParamsForTesting(
++    std::string_view plaintext,
++    std::string_view passphrase,
++    base::span<const uint8_t> salt,
++    base::span<const uint8_t> nonce,
++    uint8_t log_n) {
++  if (passphrase.size() < kMinPassphraseChars || salt.size() != kSaltBytes ||
++      nonce.size() != kNonceBytes || log_n < kMinLogN || log_n > kMaxLogN) {
++    return std::nullopt;
++  }
++  std::optional<std::array<uint8_t, kKeyBytes>> key =
++      DeriveKey(passphrase, salt, log_n);
++  if (!key) {
++    return std::nullopt;
++  }
++
++  std::vector<uint8_t> out(kHeaderBytes + plaintext.size() + kTagBytes);
++  std::copy(kMagic.begin(), kMagic.end(), out.begin());
++  out[kVersionAt] = kFormatVersion;
++  out[kKdfAt] = kKdfScrypt;
++  out[kLogNAt] = log_n;
++  out[kRAt] = kScryptR;
++  out[kPAt] = kScryptP;
++  std::copy(salt.begin(), salt.end(), out.begin() + kSaltAt);
++  std::copy(nonce.begin(), nonce.end(), out.begin() + kNonceAt);
++
++  bssl::ScopedEVP_AEAD_CTX ctx;
++  size_t written = 0;
++  const bool ok =
++      EVP_AEAD_CTX_init(ctx.get(), EVP_aead_xchacha20_poly1305(), key->data(),
++                        key->size(), EVP_AEAD_DEFAULT_TAG_LENGTH,
++                        nullptr) == 1 &&
++      EVP_AEAD_CTX_seal(
++          ctx.get(), out.data() + kHeaderBytes, &written,
++          out.size() - kHeaderBytes, out.data() + kNonceAt, kNonceBytes,
++          reinterpret_cast<const uint8_t*>(plaintext.data()), plaintext.size(),
++          out.data(), kHeaderBytes) == 1;
++  OPENSSL_cleanse(key->data(), key->size());
++  if (!ok || written != plaintext.size() + kTagBytes) {
++    return std::nullopt;
++  }
++  return out;
++}
++
++std::optional<std::vector<uint8_t>> Seal(std::string_view plaintext,
++                                         std::string_view passphrase) {
++  std::array<uint8_t, kSaltBytes> salt;
++  std::array<uint8_t, kNonceBytes> nonce;
++  if (RAND_bytes(salt.data(), salt.size()) != 1 ||
++      RAND_bytes(nonce.data(), nonce.size()) != 1) {
++    return std::nullopt;
++  }
++  return SealWithParamsForTesting(plaintext, passphrase, salt, nonce,
++                                  kDefaultLogN);
++}
++
++base::expected<std::string, OpenError> Open(base::span<const uint8_t> file,
++                                            std::string_view passphrase) {
++  if (file.size() > kMaxFileBytes) {
++    return base::unexpected(OpenError::kTooLarge);
++  }
++  if (file.size() < kHeaderBytes + kTagBytes ||
++      !std::equal(kMagic.begin(), kMagic.end(), file.begin())) {
++    return base::unexpected(OpenError::kNotEgbak);
++  }
++  if (file[kVersionAt] != kFormatVersion || file[kKdfAt] != kKdfScrypt ||
++      file[kRAt] != kScryptR || file[kPAt] != kScryptP ||
++      file[kLogNAt] < kMinLogN || file[kLogNAt] > kMaxLogN) {
++    return base::unexpected(OpenError::kUnsupportedVersion);
++  }
++  std::optional<std::array<uint8_t, kKeyBytes>> key = DeriveKey(
++      passphrase, file.subspan(kSaltAt, kSaltBytes), file[kLogNAt]);
++  if (!key) {
++    return base::unexpected(OpenError::kWrongPassphraseOrDamaged);
++  }
++
++  const size_t cipher_bytes = file.size() - kHeaderBytes;
++  std::string plain(cipher_bytes, '\0');
++  bssl::ScopedEVP_AEAD_CTX ctx;
++  size_t written = 0;
++  const bool ok =
++      EVP_AEAD_CTX_init(ctx.get(), EVP_aead_xchacha20_poly1305(), key->data(),
++                        key->size(), EVP_AEAD_DEFAULT_TAG_LENGTH,
++                        nullptr) == 1 &&
++      EVP_AEAD_CTX_open(ctx.get(), reinterpret_cast<uint8_t*>(plain.data()),
++                        &written, plain.size(), file.data() + kNonceAt,
++                        kNonceBytes, file.data() + kHeaderBytes, cipher_bytes,
++                        file.data(), kHeaderBytes) == 1;
++  OPENSSL_cleanse(key->data(), key->size());
++  if (!ok) {
++    return base::unexpected(OpenError::kWrongPassphraseOrDamaged);
++  }
++  plain.resize(written);
++  return plain;
++}
++
++std::string SerializeDocument(const BackupDocument& doc) {
++  base::DictValue root;
++  root.Set(kDocFormat, kDocFormatValue);
++  root.Set(kDocVersion, int{kFormatVersion});
++  root.Set(kDocCreatedAt, TimeToString(doc.created_at));
++  root.Set(kDocLocalState, FilterPrefs(doc.local_state, LocalStatePrefNames()));
++  base::ListValue profiles;
++  for (const BackupProfile& profile : doc.profiles) {
++    base::DictValue p;
++    p.Set(kProfileId, profile.eg_profile_id);
++    p.Set(kProfileName, profile.name);
++    p.Set(kProfilePrefs, FilterPrefs(profile.prefs, ProfilePrefNames()));
++    base::ListValue passwords;
++    for (const BackupPassword& pw : profile.passwords) {
++      base::DictValue d;
++      d.Set(kPwScheme, pw.scheme);
++      d.Set(kPwSignonRealm, pw.signon_realm);
++      d.Set(kPwUrl, pw.url);
++      d.Set(kPwAction, pw.action);
++      d.Set(kPwUsernameElement, pw.username_element);
++      d.Set(kPwUsernameValue, pw.username_value);
++      d.Set(kPwPasswordElement, pw.password_element);
++      d.Set(kPwPasswordValue, pw.password_value);
++      d.Set(kPwDisplayName, pw.display_name);
++      d.Set(kPwBlocked, pw.blocked_by_user);
++      d.Set(kPwDateCreated, TimeToString(pw.date_created));
++      passwords.Append(std::move(d));
++    }
++    p.Set(kProfilePasswords, std::move(passwords));
++    profiles.Append(std::move(p));
++  }
++  root.Set(kDocProfiles, std::move(profiles));
++  // Why value_or: WriteJson fails only on binary values or a huge depth, and
++  // the document has neither.
++  return base::WriteJson(root).value_or(std::string());
++}
++
++std::optional<BackupDocument> ParseDocument(std::string_view json) {
++  std::optional<base::DictValue> root =
++      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
++  if (!root) {
++    return std::nullopt;
++  }
++  const std::string* format = root->FindString(kDocFormat);
++  std::optional<int> version = root->FindInt(kDocVersion);
++  std::optional<base::Time> created =
++      TimeFromString(root->FindString(kDocCreatedAt));
++  const base::DictValue* local_state = root->FindDict(kDocLocalState);
++  const base::ListValue* profiles = root->FindList(kDocProfiles);
++  if (!format || *format != kDocFormatValue || version != kFormatVersion ||
++      !created || !local_state || !profiles ||
++      profiles->size() > kMaxProfiles) {
++    return std::nullopt;
++  }
++
++  BackupDocument doc;
++  doc.created_at = *created;
++  doc.local_state = FilterPrefs(*local_state, LocalStatePrefNames());
++  for (const base::Value& entry : *profiles) {
++    const base::DictValue* p = entry.GetIfDict();
++    if (!p) {
++      return std::nullopt;
++    }
++    const std::string* id = p->FindString(kProfileId);
++    std::optional<std::u16string> name = FindString16(*p, kProfileName);
++    const base::DictValue* prefs = p->FindDict(kProfilePrefs);
++    const base::ListValue* passwords = p->FindList(kProfilePasswords);
++    if (!id || !base::Uuid::ParseLowercase(*id).is_valid() || !name ||
++        !prefs || !passwords || passwords->size() > kMaxPasswordsPerProfile) {
++      return std::nullopt;
++    }
++    BackupProfile profile;
++    profile.eg_profile_id = *id;
++    profile.name = std::move(*name);
++    profile.prefs = FilterPrefs(*prefs, ProfilePrefNames());
++    for (const base::Value& pw_value : *passwords) {
++      const base::DictValue* pw_dict = pw_value.GetIfDict();
++      std::optional<BackupPassword> pw =
++          pw_dict ? ParsePassword(*pw_dict) : std::nullopt;
++      if (!pw) {
++        return std::nullopt;
++      }
++      profile.passwords.push_back(std::move(*pw));
++    }
++    doc.profiles.push_back(std::move(profile));
++  }
++  return doc;
++}
++
++}  // namespace eg::backup
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/egbak_format.h
+@@ -0,0 +1,150 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The .egbak backup file (P4-15): every profile's passwords and Xenon
++// settings in one file, encrypted with a passphrase, readable with no server.
++// Pure functions with no browser state, so the unit test runs them directly.
++//
++// File layout (all integers are single bytes):
++//   magic "XENONBAK" (8) | version (1) | kdf id (1, 1 = scrypt) |
++//   log2 N (1) | r (1) | p (1) | reserved 0 (3) | salt (16) | nonce (24) |
++//   XChaCha20-Poly1305 ciphertext of the JSON document, tag last (16)
++// The 56-byte header is the AEAD associated data, so a changed header (for
++// example weaker scrypt costs) fails to open instead of being trusted.
++// Why scrypt, not Argon2id: BoringSSL has scrypt built in and the backup must
++// work with no account service at all; the costs (64 MiB) match eg-sync's
++// Argon2id memory.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_ACCOUNT_EGBAK_FORMAT_H_
++#define CHROME_BROWSER_EG_WEBUI_ACCOUNT_EGBAK_FORMAT_H_
++
++#include <cstddef>
++#include <cstdint>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/containers/span.h"
++#include "base/time/time.h"
++#include "base/types/expected.h"
++#include "base/values.h"
++
++namespace eg::backup {
++
++inline constexpr char kFileExtension[] = "egbak";
++inline constexpr size_t kMagicBytes = 8;
++inline constexpr size_t kSaltBytes = 16;
++inline constexpr size_t kNonceBytes = 24;
++inline constexpr size_t kTagBytes = 16;
++inline constexpr size_t kHeaderBytes = kMagicBytes + 8 + kSaltBytes + kNonceBytes;
++inline constexpr uint8_t kFormatVersion = 1;
++inline constexpr uint8_t kKdfScrypt = 1;
++// scrypt N = 2^16, r = 8, p = 1: 64 MiB, a few tenths of a second.
++inline constexpr uint8_t kDefaultLogN = 16;
++// Why a range on open: a crafted file must not make the PC spend minutes or
++// gigabytes; a weaker file than 2^15 is refused as well.
++inline constexpr uint8_t kMinLogN = 15;
++inline constexpr uint8_t kMaxLogN = 17;
++// The UI asks for at least this many characters.
++inline constexpr size_t kMinPassphraseChars = 8;
++// Why a cap: the file comes from disk through the page; 64 MiB holds far more
++// than 50 profiles of passwords.
++inline constexpr size_t kMaxFileBytes = 64 * 1024 * 1024;
++
++enum class OpenError {
++  kNotEgbak,
++  kUnsupportedVersion,
++  kTooLarge,
++  // Wrong passphrase and a damaged file look the same on purpose (AEAD).
++  kWrongPassphraseOrDamaged,
++  kBadDocument,
++};
++
++// Encrypts `plaintext` with a fresh random salt and nonce. std::nullopt if
++// the passphrase is too short or BoringSSL fails. Slow (scrypt): never call
++// on the UI thread.
++std::optional<std::vector<uint8_t>> Seal(std::string_view plaintext,
++                                         std::string_view passphrase);
++
++// Same as Seal() with a fixed salt, nonce and cost, so tests are repeatable.
++std::optional<std::vector<uint8_t>> SealWithParamsForTesting(
++    std::string_view plaintext,
++    std::string_view passphrase,
++    base::span<const uint8_t> salt,
++    base::span<const uint8_t> nonce,
++    uint8_t log_n);
++
++// Decrypts a whole .egbak file. Slow (scrypt): never call on the UI thread.
++base::expected<std::string, OpenError> Open(base::span<const uint8_t> file,
++                                            std::string_view passphrase);
++
++// ---- The JSON document inside the file -------------------------------------
++
++// One saved password (a subset of password_manager::StoredCredential: the
++// fields needed to fill and to show it again).
++struct BackupPassword {
++  BackupPassword();
++  BackupPassword(BackupPassword&&);
++  BackupPassword& operator=(BackupPassword&&);
++  ~BackupPassword();
++
++  // PasswordForm::Scheme as its integer value (kHtml = 0 ... kUsernameOnly).
++  int scheme = 0;
++  std::string signon_realm;
++  std::string url;
++  std::string action;
++  std::u16string username_element;
++  std::u16string username_value;
++  std::u16string password_element;
++  std::u16string password_value;
++  std::u16string display_name;
++  bool blocked_by_user = false;
++  base::Time date_created;
++};
++
++// One profile: its id, name, Xenon profile prefs and passwords.
++struct BackupProfile {
++  BackupProfile();
++  BackupProfile(BackupProfile&&);
++  BackupProfile& operator=(BackupProfile&&);
++  ~BackupProfile();
++
++  // Lowercase uuid (EgProfileMeta.eg_profile_id); a restore matches by it.
++  std::string eg_profile_id;
++  std::u16string name;
++  // Pref name -> value, only names from kProfilePrefNames.
++  base::DictValue prefs;
++  std::vector<BackupPassword> passwords;
++};
++
++struct BackupDocument {
++  BackupDocument();
++  BackupDocument(BackupDocument&&);
++  BackupDocument& operator=(BackupDocument&&);
++  ~BackupDocument();
++
++  base::Time created_at;
++  // Pref name -> value, only names from kLocalStatePrefNames.
++  base::DictValue local_state;
++  std::vector<BackupProfile> profiles;
++};
++
++// The prefs a backup carries (architecture section 6.1). Why an allow list:
++// eg.sync.state holds DPAPI-bound secrets that mean nothing on another PC,
++// and eg.filters.lists is download state, not a setting.
++base::span<const std::string_view> LocalStatePrefNames();
++base::span<const std::string_view> ProfilePrefNames();
++
++// JSON text of `doc`. Times are strings of microseconds since the Windows
++// epoch, because JSON numbers lose precision past 2^53.
++std::string SerializeDocument(const BackupDocument& doc);
++
++// Parses and checks a document; std::nullopt if anything is malformed. Pref
++// names outside the allow lists are dropped.
++std::optional<BackupDocument> ParseDocument(std::string_view json);
++
++}  // namespace eg::backup
++
++#endif  // CHROME_BROWSER_EG_WEBUI_ACCOUNT_EGBAK_FORMAT_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/egbak_format_unittest.cc
+@@ -0,0 +1,135 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Tests for the .egbak file (P4-15): round trip, wrong passphrase, a changed
++// byte anywhere, a weakened header, and the document checks.
++
++#include "chrome/browser/eg/webui/account/egbak_format.h"
++
++#include <array>
++#include <string>
++#include <vector>
++
++#include "base/values.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace eg::backup {
++namespace {
++
++constexpr char kPassphrase[] = "correct horse battery";
++constexpr char kProfileUuid[] = "0f8fad5b-d9cb-469f-a165-70867728950e";
++
++std::vector<uint8_t> SealFixed(std::string_view text) {
++  std::array<uint8_t, kSaltBytes> salt;
++  salt.fill(7);
++  std::array<uint8_t, kNonceBytes> nonce;
++  nonce.fill(9);
++  // Why 2^15: the smallest cost Open() accepts keeps the test fast.
++  return SealWithParamsForTesting(text, kPassphrase, salt, nonce, kMinLogN)
++      .value();
++}
++
++TEST(EgbakFormatTest, RoundTrip) {
++  std::vector<uint8_t> file = SealFixed("hello backup");
++  ASSERT_EQ(file.size(), kHeaderBytes + 12 + kTagBytes);
++  auto opened = Open(file, kPassphrase);
++  ASSERT_TRUE(opened.has_value());
++  EXPECT_EQ(*opened, "hello backup");
++}
++
++TEST(EgbakFormatTest, WrongPassphraseFails) {
++  std::vector<uint8_t> file = SealFixed("secret");
++  auto opened = Open(file, "not the passphrase");
++  ASSERT_FALSE(opened.has_value());
++  EXPECT_EQ(opened.error(), OpenError::kWrongPassphraseOrDamaged);
++}
++
++TEST(EgbakFormatTest, AnyChangedByteFails) {
++  const std::vector<uint8_t> file = SealFixed("secret");
++  // Salt, nonce, ciphertext and tag (the magic and cost bytes have their own
++  // errors below).
++  for (size_t i = kMagicBytes + 8; i < file.size(); ++i) {
++    std::vector<uint8_t> bad = file;
++    bad[i] ^= 1;
++    EXPECT_FALSE(Open(bad, kPassphrase).has_value()) << "byte " << i;
++  }
++}
++
++TEST(EgbakFormatTest, HeaderChecks) {
++  std::vector<uint8_t> file = SealFixed("secret");
++  std::vector<uint8_t> bad_magic = file;
++  bad_magic[0] = 'Y';
++  EXPECT_EQ(Open(bad_magic, kPassphrase).error(), OpenError::kNotEgbak);
++
++  std::vector<uint8_t> weak = file;
++  weak[kMagicBytes + 2] = kMinLogN - 1;
++  EXPECT_EQ(Open(weak, kPassphrase).error(), OpenError::kUnsupportedVersion);
++
++  std::vector<uint8_t> version = file;
++  version[kMagicBytes] = kFormatVersion + 1;
++  EXPECT_EQ(Open(version, kPassphrase).error(),
++            OpenError::kUnsupportedVersion);
++
++  std::vector<uint8_t> tiny(kHeaderBytes, 0);
++  EXPECT_EQ(Open(tiny, kPassphrase).error(), OpenError::kNotEgbak);
++}
++
++TEST(EgbakFormatTest, ShortPassphraseRefused) {
++  std::array<uint8_t, kSaltBytes> salt{};
++  std::array<uint8_t, kNonceBytes> nonce{};
++  EXPECT_FALSE(
++      SealWithParamsForTesting("x", "short", salt, nonce, kMinLogN).has_value());
++}
++
++TEST(EgbakFormatTest, DocumentRoundTripKeepsOnlyAllowedPrefs) {
++  BackupDocument doc;
++  doc.created_at = base::Time::FromDeltaSinceWindowsEpoch(
++      base::Microseconds(13350000000123456));
++  doc.local_state.Set("eg.theme.mode", "dark");
++  doc.local_state.Set("eg.sync.state", "must not be saved");
++  BackupProfile profile;
++  profile.eg_profile_id = kProfileUuid;
++  profile.name = u"Work";
++  profile.prefs.Set("eg.shields.enabled", false);
++  profile.prefs.Set("some.other.pref", 1);
++  BackupPassword pw;
++  pw.signon_realm = "https://login.electroglobal.in/";
++  pw.url = "https://login.electroglobal.in/";
++  pw.username_value = u"owner";
++  pw.password_value = u"p\u00e4ss";
++  pw.date_created = doc.created_at;
++  profile.passwords.push_back(std::move(pw));
++  doc.profiles.push_back(std::move(profile));
++
++  std::optional<BackupDocument> back =
++      ParseDocument(SerializeDocument(doc));
++  ASSERT_TRUE(back.has_value());
++  EXPECT_EQ(back->created_at, doc.created_at);
++  EXPECT_EQ(*back->local_state.FindString("eg.theme.mode"), "dark");
++  EXPECT_FALSE(back->local_state.Find("eg.sync.state"));
++  ASSERT_EQ(back->profiles.size(), 1u);
++  EXPECT_EQ(back->profiles[0].eg_profile_id, kProfileUuid);
++  EXPECT_EQ(back->profiles[0].name, u"Work");
++  EXPECT_EQ(back->profiles[0].prefs.FindBool("eg.shields.enabled"), false);
++  EXPECT_FALSE(back->profiles[0].prefs.Find("some.other.pref"));
++  ASSERT_EQ(back->profiles[0].passwords.size(), 1u);
++  EXPECT_EQ(back->profiles[0].passwords[0].password_value, u"p\u00e4ss");
++  EXPECT_EQ(back->profiles[0].passwords[0].date_created, doc.created_at);
++}
++
++TEST(EgbakFormatTest, BadDocumentsRefused) {
++  EXPECT_FALSE(ParseDocument("not json").has_value());
++  EXPECT_FALSE(ParseDocument("{}").has_value());
++  // A profile id that is not a lowercase uuid.
++  EXPECT_FALSE(ParseDocument(R"({"format":"xenon-egbak","version":1,
++      "created_at":"0","local_state":{},"profiles":[{"eg_profile_id":"X",
++      "name":"a","prefs":{},"passwords":[]}]})")
++                   .has_value());
++  EXPECT_TRUE(ParseDocument(R"({"format":"xenon-egbak","version":1,
++      "created_at":"0","local_state":{},"profiles":[]})")
++                  .has_value());
++}
++
++}  // namespace
++}  // namespace eg::backup
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/resources/BUILD.gn
+@@ -0,0 +1,40 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++import("//ui/webui/resources/tools/build_webui.gni")
++
++# chrome://eg-account page (TypeScript + Lit). Outputs chrome/grit/
++# eg_account_resources*.h and eg_account_resources.pak; the grd has a
++# resource_ids.spec entry (webui/eg-webui-host.patch) and the pak is listed
++# in //chrome/browser/eg/webui/eg_webui_paks.gni.
++build_webui("build") {
++  grd_prefix = "eg_account"
++
++  static_files = [
++    "eg_account.css",
++    "eg_account.html",
++  ]
++
++  ts_files = [
++    "browser_proxy.ts",
++    "eg_account_app.html.ts",
++    "eg_account_app.ts",
++    "eg_account_strings.ts",
++  ]
++
++  mojo_files_deps =
++      [ "//chrome/browser/eg/webui/account:mojo_bindings_ts__generator" ]
++  mojo_files =
++      [ "$root_gen_dir/chrome/browser/eg/webui/account/eg_account.mojom-webui.ts" ]
++
++  ts_deps = [
++    "//third_party/lit/v3_0:build_ts",
++    "//ui/webui/resources/js:build_ts",
++    "//ui/webui/resources/mojo:build_ts",
++  ]
++
++  ts_composite = true
++
++  webui_context_type = "trusted"
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/resources/browser_proxy.ts
+@@ -0,0 +1,32 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The one Mojo connection of chrome://eg-account: the handler (calls) and
++// the callback router (events from the browser, rule W2).
++
++import {AccountPageCallbackRouter, AccountPageHandlerFactory, AccountPageHandlerRemote} from './eg_account.mojom-webui.js';
++
++export class AccountBrowserProxy {
++  callbackRouter: AccountPageCallbackRouter;
++  handler: AccountPageHandlerRemote;
++
++  constructor() {
++    this.callbackRouter = new AccountPageCallbackRouter();
++    this.handler = new AccountPageHandlerRemote();
++    AccountPageHandlerFactory.getRemote().createAccountPageHandler(
++        this.callbackRouter.$.bindNewPipeAndPassRemote(),
++        this.handler.$.bindNewPipeAndPassReceiver());
++  }
++
++  static getInstance(): AccountBrowserProxy {
++    return instance || (instance = new AccountBrowserProxy());
++  }
++
++  // Why: tests swap in a fake proxy.
++  static setInstance(proxy: AccountBrowserProxy) {
++    instance = proxy;
++  }
++}
++
++let instance: AccountBrowserProxy|null = null;
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/resources/eg_account.css
+@@ -0,0 +1,53 @@
++/* Copyright 2026 Electro Global. All rights reserved.
++ * Use of this source code is governed by a BSD-style license that can be
++ * found in the LICENSE file. */
++
++/* chrome://eg-account styles. The page renders into the document (no shadow
++   root), so eg-shared/global.css classes apply; this file adds only the few
++   page rules. Tokens only (rule W1): every value is a var(--eg-*). */
++
++.eg-account-section > h2 {
++  margin-block-end: var(--eg-space-2);
++}
++
++.eg-account-form {
++  display: grid;
++  gap: var(--eg-space-3);
++  max-inline-size: calc(var(--eg-size-grid-min) * 2);
++}
++
++.eg-account-actions {
++  display: flex;
++  flex-wrap: wrap;
++  gap: var(--eg-space-3);
++}
++
++.eg-account-check {
++  display: flex;
++  align-items: center;
++  gap: var(--eg-space-2);
++  min-block-size: var(--eg-touch-min);
++}
++
++.eg-account-words {
++  display: grid;
++  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--eg-space-7) * 3)), 1fr));
++  gap: var(--eg-space-2);
++  padding-inline-start: var(--eg-space-5);
++  font-family: var(--eg-font-mono);
++}
++
++.eg-account-warning {
++  color: var(--eg-warning);
++  font-weight: var(--eg-weight-strong);
++}
++
++.eg-account-ok {
++  color: var(--eg-success);
++}
++
++.eg-account-grow {
++  flex: 1;
++  min-inline-size: 0;
++  overflow-wrap: anywhere;
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/resources/eg_account.html
+@@ -0,0 +1,14 @@
++<!doctype html>
++<html lang="$i18n{language}" dir="$i18n{textdirection}">
++  <head>
++    <meta charset="utf-8">
++    <title>Account and backup</title>
++    <link rel="stylesheet" href="eg-shared/tokens.css">
++    <link rel="stylesheet" href="eg-shared/global.css">
++    <link rel="stylesheet" href="eg_account.css">
++  </head>
++  <body>
++    <eg-account-app></eg-account-app>
++    <script type="module" src="eg_account_app.js"></script>
++  </body>
++</html>
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/resources/eg_account_app.html.ts
+@@ -0,0 +1,293 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Template of <eg-account-app>. Every list has loading, empty and error
++// states and every control a label (rules W3, W4).
++
++import {html, nothing} from '//resources/lit/v3_0/lit.rollup.js';
++
++import {SyncServerState} from './eg_account.mojom-webui.js';
++import type {EgAccountAppElement} from './eg_account_app.js';
++import {MIN_BACKUP_PASSPHRASE, SYNC_TYPES} from './eg_account_strings.js';
++import type {StatusMessage} from './eg_account_strings.js';
++
++function message(m: StatusMessage|null) {
++  if (!m) {
++    return nothing;
++  }
++  // Why two roles: errors interrupt (alert), progress and success don't.
++  return m.isError ? html`<p class="eg-error" role="alert">${m.text}</p>` :
++                     html`<p class="eg-muted" role="status">${m.text}</p>`;
++}
++
++function serverSection(this: EgAccountAppElement) {
++  if (this.data_ === null) {
++    return html`<p class="eg-loading" role="status">
++      Checking the sync server…</p>`;
++  }
++  if (this.isState_(SyncServerState.kNotSetUp)) {
++    return html`
++<h3>Sync server not set up</h3>
++<p class="eg-muted">Sync needs an eg-sync server, and none is set up for
++  this browser yet. Your passwords and settings stay on this PC. To move them
++  to another PC now, use a backup file below.</p>`;
++  }
++  if (this.isState_(SyncServerState.kUnreachable)) {
++    return html`
++<h3>Sync server not reachable</h3>
++<p class="eg-muted">${this.data_.serverOrigin} did not answer. Check your
++  connection, then try again. Backups below still work.</p>
++<div class="eg-account-actions">
++  <button class="eg-btn" type="button" @click="${this.onRetry_}"
++      ?disabled="${this.busy_ !== ''}"
++      aria-busy="${this.busy_ === 'check'}">Try again</button>
++</div>`;
++  }
++  if (this.data_.signedIn) {
++    return html`
++<div class="eg-row">
++  <p class="eg-account-grow">Signed in as <strong>${this.data_.email}</strong>
++    on ${this.data_.serverOrigin}</p>
++  <button class="eg-btn" type="button" @click="${this.onLogOut_}"
++      ?disabled="${this.busy_ !== ''}"
++      aria-busy="${this.busy_ === 'logout'}">Log out</button>
++</div>`;
++  }
++  return accountForms.bind(this)();
++}
++
++function accountForms(this: EgAccountAppElement) {
++  const busy = this.busy_ !== '';
++  if (this.mode_ === 'register') {
++    return html`
++<form class="eg-account-form" @submit="${this.onRegister_}">
++  <h3>Create an account</h3>
++  <div class="eg-field">
++    <label class="eg-label" for="register-email">Email</label>
++    <input class="eg-input" id="register-email" type="email" required
++        autocomplete="email">
++  </div>
++  <div class="eg-field">
++    <label class="eg-label" for="register-invite">Invite code</label>
++    <input class="eg-input" id="register-invite" required
++        autocomplete="off">
++  </div>
++  <div class="eg-field">
++    <label class="eg-label" for="register-passphrase">Passphrase</label>
++    <input class="eg-input" id="register-passphrase" type="password" required
++        minlength="12" autocomplete="new-password">
++  </div>
++  <div class="eg-field">
++    <label class="eg-label" for="register-confirm">Passphrase again</label>
++    <input class="eg-input" id="register-confirm" type="password" required
++        minlength="12" autocomplete="new-password">
++  </div>
++  ${message(this.accountMessage_)}
++  <div class="eg-account-actions">
++    <button class="eg-btn eg-btn--primary" type="submit" ?disabled="${busy}"
++        aria-busy="${this.busy_ === 'register'}">Create account</button>
++    <button class="eg-btn" type="button" @click="${() => this.setMode_('login')}">
++      Back to log in</button>
++  </div>
++</form>`;
++  }
++  if (this.mode_ === 'recover') {
++    return html`
++<form class="eg-account-form" @submit="${this.onRecover_}">
++  <h3>Set a new passphrase with your recovery key</h3>
++  <div class="eg-field">
++    <label class="eg-label" for="recover-email">Email</label>
++    <input class="eg-input" id="recover-email" type="email" required
++        autocomplete="email">
++  </div>
++  <div class="eg-field">
++    <label class="eg-label" for="recover-key">Recovery key (24 words)</label>
++    <textarea class="eg-input" id="recover-key" required rows="3"
++        autocomplete="off" spellcheck="false"></textarea>
++  </div>
++  <div class="eg-field">
++    <label class="eg-label" for="recover-passphrase">New passphrase</label>
++    <input class="eg-input" id="recover-passphrase" type="password" required
++        minlength="12" autocomplete="new-password">
++  </div>
++  <div class="eg-field">
++    <label class="eg-label" for="recover-confirm">New passphrase again</label>
++    <input class="eg-input" id="recover-confirm" type="password" required
++        minlength="12" autocomplete="new-password">
++  </div>
++  <p class="eg-muted">Without the recovery key a lost passphrase means the
++    synced data cannot be recovered.</p>
++  ${message(this.accountMessage_)}
++  <div class="eg-account-actions">
++    <button class="eg-btn eg-btn--primary" type="submit" ?disabled="${busy}"
++        aria-busy="${this.busy_ === 'recover'}">Set new passphrase</button>
++    <button class="eg-btn" type="button" @click="${() => this.setMode_('login')}">
++      Back to log in</button>
++  </div>
++</form>`;
++  }
++  return html`
++<form class="eg-account-form" @submit="${this.onLogIn_}">
++  <div class="eg-field">
++    <label class="eg-label" for="login-email">Email</label>
++    <input class="eg-input" id="login-email" type="email" required
++        autocomplete="email">
++  </div>
++  <div class="eg-field">
++    <label class="eg-label" for="login-passphrase">Passphrase</label>
++    <input class="eg-input" id="login-passphrase" type="password" required
++        autocomplete="current-password">
++  </div>
++  ${message(this.accountMessage_)}
++  <div class="eg-account-actions">
++    <button class="eg-btn eg-btn--primary" type="submit" ?disabled="${busy}"
++        aria-busy="${this.busy_ === 'login'}">Log in</button>
++    <button class="eg-btn" type="button"
++        @click="${() => this.setMode_('register')}">Create account</button>
++    <button class="eg-btn" type="button"
++        @click="${() => this.setMode_('recover')}">Use recovery key</button>
++  </div>
++</form>`;
++}
++
++function recoveryWords(this: EgAccountAppElement) {
++  if (this.recoveryWords_.length === 0) {
++    return nothing;
++  }
++  return html`
++<section class="eg-panel eg-stack eg-account-section"
++    aria-labelledby="words-title">
++  <h2 id="words-title">Your recovery key</h2>
++  <p class="eg-account-warning">Write these 24 words down and keep them
++    safe. They are shown only once. Without them, a lost passphrase means
++    your synced data cannot be recovered.</p>
++  <ol class="eg-account-words">
++    ${this.recoveryWords_.map(w => html`<li>${w}</li>`)}
++  </ol>
++  <div class="eg-account-actions">
++    <button class="eg-btn eg-btn--primary" type="button"
++        @click="${this.onWordsSaved_}">I have written them down</button>
++  </div>
++</section>`;
++}
++
++function devicesSection(this: EgAccountAppElement) {
++  if (this.data_ === null || !this.data_.signedIn ||
++      !this.isState_(SyncServerState.kReady)) {
++    return nothing;
++  }
++  const devices = this.data_.devices;
++  return html`
++<section class="eg-panel eg-stack eg-account-section"
++    aria-labelledby="devices-title">
++  <h2 id="devices-title">Devices</h2>
++  ${devices.length === 0 ?
++      html`<p class="eg-empty">No devices to show right now.</p>` :
++      html`<ul class="eg-list">
++    ${devices.map(d => html`<li>
++      <span class="eg-account-grow">${d.name}
++        <span class="eg-muted">${d.platform} · last seen
++          ${d.lastSeen.toLocaleString()}${d.current ? ' · this PC' : ''}</span>
++      </span>
++      ${d.current ? nothing : html`<button class="eg-btn eg-btn--danger"
++          type="button" data-device-id="${d.id}" @click="${this.onRevoke_}"
++          ?disabled="${this.busy_ !== ''}"
++          aria-busy="${this.busy_ === `revoke-${d.id}`}"
++          aria-label="Sign out ${d.name}">Sign out</button>`}
++    </li>`)}
++  </ul>`}
++</section>`;
++}
++
++export function getHtml(this: EgAccountAppElement) {
++  const busy = this.busy_ !== '';
++  // clang-format off
++  return html`
++<main class="eg-page eg-stack">
++  <h1>Account and backup</h1>
++
++  ${recoveryWords.bind(this)()}
++
++  <section class="eg-panel eg-stack eg-account-section"
++      aria-labelledby="account-title" aria-busy="${this.data_ === null}">
++    <h2 id="account-title">Sync account</h2>
++    ${serverSection.bind(this)()}
++  </section>
++
++  <section class="eg-panel eg-stack eg-account-section"
++      aria-labelledby="types-title">
++    <h2 id="types-title">What syncs</h2>
++    <p class="eg-muted">Saved for this profile now; used once you are
++      signed in.</p>
++    <fieldset class="eg-stack" ?disabled="${this.data_ === null}">
++      <legend class="eg-label">Data types</legend>
++      ${SYNC_TYPES.map(t => html`
++        <label class="eg-account-check">
++          <input type="checkbox" id="type-${t.id}" value="${t.id}"
++              .checked="${this.isTypeOn_(t.id)}"
++              @change="${this.onTypeChange_}">
++          ${t.label}
++        </label>`)}
++    </fieldset>
++    ${message(this.typesMessage_)}
++  </section>
++
++  ${devicesSection.bind(this)()}
++
++  <section class="eg-panel eg-stack eg-account-section"
++      aria-labelledby="backup-title">
++    <h2 id="backup-title">Backup file</h2>
++    <p class="eg-muted">One encrypted .egbak file with every profile's saved
++      passwords and Xenon settings. It works with no account and no
++      internet. Windows asks you to confirm it's you first.</p>
++    <form class="eg-account-form" @submit="${this.onBackUp_}">
++      <div class="eg-field">
++        <label class="eg-label" for="backup-passphrase">Backup
++          passphrase</label>
++        <input class="eg-input" id="backup-passphrase" type="password"
++            required minlength="${MIN_BACKUP_PASSPHRASE}"
++            autocomplete="new-password" aria-describedby="backup-hint">
++        <span class="eg-muted" id="backup-hint">At least
++          ${MIN_BACKUP_PASSPHRASE} characters. Without it the file cannot be
++          opened.</span>
++      </div>
++      <div class="eg-field">
++        <label class="eg-label" for="backup-confirm">Passphrase again</label>
++        <input class="eg-input" id="backup-confirm" type="password" required
++            minlength="${MIN_BACKUP_PASSPHRASE}" autocomplete="new-password">
++      </div>
++      ${message(this.backupMessage_)}
++      <div class="eg-account-actions">
++        <button class="eg-btn eg-btn--primary" type="submit"
++            ?disabled="${busy}" aria-busy="${this.busy_ === 'backup'}">
++          Back up now</button>
++      </div>
++    </form>
++
++    <form class="eg-account-form" @submit="${this.onRestore_}">
++      <h3>Restore from a backup</h3>
++      <div class="eg-field">
++        <label class="eg-label" for="restore-file">Backup file</label>
++        <input class="eg-input" id="restore-file" type="file" required
++            accept=".egbak">
++      </div>
++      <div class="eg-field">
++        <label class="eg-label" for="restore-passphrase">Backup
++          passphrase</label>
++        <input class="eg-input" id="restore-passphrase" type="password"
++            required autocomplete="off">
++      </div>
++      <p class="eg-muted">Profiles are matched by their Xenon id; a profile
++        that is not on this PC is created. Saved passwords with the same site
++        and username are replaced.</p>
++      ${message(this.restoreMessage_)}
++      <div class="eg-account-actions">
++        <button class="eg-btn" type="submit" ?disabled="${busy}"
++            aria-busy="${this.busy_ === 'restore'}">Restore</button>
++      </div>
++    </form>
++  </section>
++</main>`;
++  // clang-format on
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/resources/eg_account_app.ts
+@@ -0,0 +1,277 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// <eg-account-app>: the root of chrome://eg-account (P4-14, P4-15). Makes
++// the one GetPageData() call on load, then follows OnPageDataChanged (rule
++// W2). Renders into the document, not a shadow root, so the shared classes
++// of eg-shared/global.css apply (rule B7).
++
++import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
++
++import {AccountBrowserProxy} from './browser_proxy.js';
++import {AccountResult, BackupResult, SyncServerState} from './eg_account.mojom-webui.js';
++import type {AccountPageData} from './eg_account.mojom-webui.js';
++import {getHtml} from './eg_account_app.html.js';
++import {accountResultText, backupResultText, MAX_BACKUP_BYTES, MIN_BACKUP_PASSPHRASE, SYNC_TYPES} from './eg_account_strings.js';
++import type {AccountMode, StatusMessage} from './eg_account_strings.js';
++
++export class EgAccountAppElement extends CrLitElement {
++  static get is() {
++    return 'eg-account-app';
++  }
++
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  static override get properties() {
++    return {
++      data_: {type: Object},
++      mode_: {type: String},
++      busy_: {type: String},
++      accountMessage_: {type: Object},
++      recoveryWords_: {type: Array},
++      backupMessage_: {type: Object},
++      restoreMessage_: {type: Object},
++      typesMessage_: {type: Object},
++    };
++  }
++
++  // Why null: null is the loading state (rule W3).
++  protected accessor data_: AccountPageData|null = null;
++  protected accessor mode_: AccountMode = 'login';
++  // The action running now ('login', 'backup', ...), or '' when idle.
++  protected accessor busy_: string = '';
++  protected accessor accountMessage_: StatusMessage|null = null;
++  // Shown once, right after sign-up, until the user confirms.
++  protected accessor recoveryWords_: string[] = [];
++  protected accessor backupMessage_: StatusMessage|null = null;
++  protected accessor restoreMessage_: StatusMessage|null = null;
++  protected accessor typesMessage_: StatusMessage|null = null;
++
++  private proxy_: AccountBrowserProxy = AccountBrowserProxy.getInstance();
++  private listenerId_: number|null = null;
++
++  // Why no shadow root: global.css (eg-page, eg-panel, eg-btn ...) must
++  // reach the page's elements.
++  protected override createRenderRoot() {
++    return this;
++  }
++
++  override connectedCallback() {
++    super.connectedCallback();
++    this.listenerId_ = this.proxy_.callbackRouter.onPageDataChanged.addListener(
++        (data: AccountPageData) => {
++          this.data_ = data;
++        });
++    this.proxy_.handler.getPageData().then(({data}) => {
++      this.data_ = data;
++    });
++  }
++
++  override disconnectedCallback() {
++    super.disconnectedCallback();
++    if (this.listenerId_ !== null) {
++      this.proxy_.callbackRouter.removeListener(this.listenerId_);
++      this.listenerId_ = null;
++    }
++  }
++
++  protected isState_(state: SyncServerState): boolean {
++    return this.data_ !== null && this.data_.serverState === state;
++  }
++
++  protected isTypeOn_(id: string): boolean {
++    return this.data_ !== null && this.data_.enabledTypes.includes(id);
++  }
++
++  // Reads and clears a form field (passphrases never stay in the DOM).
++  private take_(id: string, clear: boolean): string {
++    const input = this.querySelector<HTMLInputElement>(`#${id}`);
++    if (!input) {
++      return '';
++    }
++    const value = input.value;
++    if (clear) {
++      input.value = '';
++    }
++    return value;
++  }
++
++  protected setMode_(mode: AccountMode) {
++    this.mode_ = mode;
++    this.accountMessage_ = null;
++  }
++
++  protected async onRetry_() {
++    this.busy_ = 'check';
++    await this.proxy_.handler.checkServer();
++    const {data} = await this.proxy_.handler.getPageData();
++    this.data_ = data;
++    this.busy_ = '';
++  }
++
++  protected async onLogIn_(e: Event) {
++    e.preventDefault();
++    const email = this.take_('login-email', false).trim();
++    const passphrase = this.take_('login-passphrase', true);
++    this.busy_ = 'login';
++    const {result} = await this.proxy_.handler.logIn(email, passphrase);
++    this.busy_ = '';
++    this.accountMessage_ = result === AccountResult.kOk ?
++        null :
++        {text: accountResultText(result), isError: true};
++  }
++
++  protected async onRegister_(e: Event) {
++    e.preventDefault();
++    const email = this.take_('register-email', false).trim();
++    const invite = this.take_('register-invite', false).trim();
++    const passphrase = this.take_('register-passphrase', true);
++    const confirm = this.take_('register-confirm', true);
++    if (passphrase !== confirm) {
++      this.accountMessage_ = {text: 'The passphrases do not match.', isError: true};
++      return;
++    }
++    this.busy_ = 'register';
++    const {result, recoveryWords} =
++        await this.proxy_.handler.register(email, invite, passphrase);
++    this.busy_ = '';
++    if (result === AccountResult.kOk) {
++      this.recoveryWords_ = recoveryWords;
++      this.accountMessage_ = null;
++      return;
++    }
++    this.accountMessage_ = {text: accountResultText(result), isError: true};
++  }
++
++  protected onWordsSaved_() {
++    this.recoveryWords_ = [];
++  }
++
++  protected async onRecover_(e: Event) {
++    e.preventDefault();
++    const email = this.take_('recover-email', false).trim();
++    const key = this.take_('recover-key', true).trim().replace(/\s+/g, ' ');
++    const passphrase = this.take_('recover-passphrase', true);
++    const confirm = this.take_('recover-confirm', true);
++    if (passphrase !== confirm) {
++      this.accountMessage_ = {text: 'The passphrases do not match.', isError: true};
++      return;
++    }
++    this.busy_ = 'recover';
++    const {result} =
++        await this.proxy_.handler.recover(email, key, passphrase);
++    this.busy_ = '';
++    this.accountMessage_ = result === AccountResult.kOk ?
++        {text: 'Your new passphrase is set, and you are signed in.', isError: false} :
++        {text: accountResultText(result), isError: true};
++  }
++
++  protected async onLogOut_() {
++    this.busy_ = 'logout';
++    await this.proxy_.handler.logOut();
++    this.busy_ = '';
++  }
++
++  protected async onTypeChange_(e: Event) {
++    const changed = e.target as HTMLInputElement;
++    const types = SYNC_TYPES.map(t => t.id).filter(id => {
++      const box = this.querySelector<HTMLInputElement>(`#type-${id}`);
++      return id === changed.value ? changed.checked : !!box?.checked;
++    });
++    const {success} = await this.proxy_.handler.setEnabledTypes(types);
++    this.typesMessage_ =
++        success ? null : {text: 'That change was not saved.', isError: true};
++  }
++
++  protected async onRevoke_(e: Event) {
++    const id = (e.currentTarget as HTMLElement).dataset['deviceId'] || '';
++    this.busy_ = `revoke-${id}`;
++    const {result} = await this.proxy_.handler.revokeDevice(id);
++    this.busy_ = '';
++    this.accountMessage_ = result === AccountResult.kOk ?
++        null :
++        {text: accountResultText(result), isError: true};
++  }
++
++  protected async onBackUp_(e: Event) {
++    e.preventDefault();
++    const passphrase = this.take_('backup-passphrase', true);
++    const confirm = this.take_('backup-confirm', true);
++    if (passphrase !== confirm) {
++      this.backupMessage_ = {text: 'The passphrases do not match.', isError: true};
++      return;
++    }
++    if (passphrase.length < MIN_BACKUP_PASSPHRASE) {
++      this.backupMessage_ = {
++        text: backupResultText(BackupResult.kPassphraseTooShort),
++        isError: true,
++      };
++      return;
++    }
++    this.busy_ = 'backup';
++    this.backupMessage_ = {text: 'Backing up every profile…', isError: false};
++    const {result, file, fileName} =
++        await this.proxy_.handler.backUpNow(passphrase);
++    this.busy_ = '';
++    if (result !== BackupResult.kOk) {
++      this.backupMessage_ = {text: backupResultText(result), isError: true};
++      return;
++    }
++    // Why a blob download: the file is already encrypted in the browser
++    // process; the page only hands it to the download shelf.
++    const url =
++        URL.createObjectURL(new Blob([new Uint8Array(file)],
++                                     {type: 'application/octet-stream'}));
++    const link = document.createElement('a');
++    link.href = url;
++    link.download = fileName;
++    link.click();
++    setTimeout(() => URL.revokeObjectURL(url), 60000);
++    this.backupMessage_ = {
++      text: `Saved ${fileName} to your downloads. Keep the passphrase: ` +
++          'without it the file cannot be opened.',
++      isError: false,
++    };
++  }
++
++  protected async onRestore_(e: Event) {
++    e.preventDefault();
++    const input = this.querySelector<HTMLInputElement>('#restore-file');
++    const picked = input?.files?.[0];
++    const passphrase = this.take_('restore-passphrase', true);
++    if (!picked) {
++      this.restoreMessage_ = {text: 'Choose a .egbak file first.', isError: true};
++      return;
++    }
++    if (picked.size > MAX_BACKUP_BYTES) {
++      this.restoreMessage_ = {
++        text: backupResultText(BackupResult.kTooLarge),
++        isError: true,
++      };
++      return;
++    }
++    this.busy_ = 'restore';
++    this.restoreMessage_ = {text: 'Restoring…', isError: false};
++    const bytes = Array.from(new Uint8Array(await picked.arrayBuffer()));
++    const {result, profiles, passwords} =
++        await this.proxy_.handler.restoreBackup(bytes, passphrase);
++    this.busy_ = '';
++    this.restoreMessage_ = result === BackupResult.kOk ?
++        {
++          text: `Restored ${profiles} profiles and ${passwords} passwords.`,
++          isError: false,
++        } :
++        {text: backupResultText(result), isError: true};
++  }
++}
++
++declare global {
++  interface HTMLElementTagNameMap {
++    'eg-account-app': EgAccountAppElement;
++  }
++}
++
++customElements.define(EgAccountAppElement.is, EgAccountAppElement);
+--- /dev/null
++++ b/chrome/browser/eg/webui/account/resources/eg_account_strings.ts
+@@ -0,0 +1,73 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Constants and user-facing text of chrome://eg-account, shared by the
++// element and its template (kept apart so the two don't import each other).
++
++import {AccountResult, BackupResult} from './eg_account.mojom-webui.js';
++
++export type AccountMode = 'login'|'register'|'recover';
++
++export interface StatusMessage {
++  text: string;
++  isError: boolean;
++}
++
++// The sync types in page order, with their labels (architecture 6.1).
++export const SYNC_TYPES: Array<{id: string, label: string}> = [
++  {id: 'passwords', label: 'Passwords'},
++  {id: 'bookmarks', label: 'Bookmarks'},
++  {id: 'settings', label: 'Settings'},
++  {id: 'link_rules', label: 'Link rules'},
++];
++
++// Matches eg::backup::kMinPassphraseChars and kMaxFileBytes.
++export const MIN_BACKUP_PASSPHRASE = 8;
++export const MAX_BACKUP_BYTES = 64 * 1024 * 1024;
++
++export function accountResultText(result: AccountResult): string {
++  switch (result) {
++    case AccountResult.kOk:
++      return 'Done.';
++    case AccountResult.kServerNotSetUp:
++      return 'The sync server is not set up yet.';
++    case AccountResult.kUnreachable:
++      return 'The sync server could not be reached. Check your connection ' +
++          'and try again.';
++    case AccountResult.kWrongCredentials:
++      return 'That email, passphrase or recovery key is not right.';
++    case AccountResult.kRateLimited:
++      return 'Too many tries. Wait a few minutes, then try again.';
++    case AccountResult.kBadInvite:
++      return 'That invite code does not work for this email.';
++    case AccountResult.kNotAvailable:
++      return 'Sign-in is not available in this version of Xenon yet.';
++    default:
++      return 'Something went wrong. Try again.';
++  }
++}
++
++export function backupResultText(result: BackupResult): string {
++  switch (result) {
++    case BackupResult.kOk:
++      return 'Done.';
++    case BackupResult.kReauthFailed:
++      return 'Windows sign-in was cancelled, so nothing was backed up.';
++    case BackupResult.kPassphraseTooShort:
++      return `Use a passphrase of at least ${MIN_BACKUP_PASSPHRASE} ` +
++          'characters.';
++    case BackupResult.kNotEgbak:
++      return 'That file is not a Xenon backup (.egbak).';
++    case BackupResult.kUnsupportedVersion:
++      return 'That backup was made by a newer Xenon. Update Xenon first.';
++    case BackupResult.kTooLarge:
++      return 'That file is too large to be a Xenon backup.';
++    case BackupResult.kWrongPassphraseOrDamaged:
++      return 'Wrong passphrase, or the file is damaged.';
++    case BackupResult.kBusy:
++      return 'A backup or restore is already running.';
++    default:
++      return 'Something went wrong. Try again.';
++  }
++}

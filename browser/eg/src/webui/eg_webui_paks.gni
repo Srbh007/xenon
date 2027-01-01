@@ -11,6 +11,7 @@ eg_webui_paks = [
 
   # EG-PAGES pak: one line per page.
   "$root_gen_dir/chrome/eg_profiles_resources.pak",
+  "$root_gen_dir/chrome/eg_account_resources.pak",
 ]
 
 eg_webui_pak_deps = [
@@ -18,4 +19,5 @@ eg_webui_pak_deps = [
 
   # EG-PAGES pak dep: one line per page.
   "//chrome/browser/eg/webui/profiles/resources:resources",
+  "//chrome/browser/eg/webui/account/resources:resources",
 ]
