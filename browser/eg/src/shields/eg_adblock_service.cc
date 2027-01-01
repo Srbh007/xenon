@@ -127,6 +127,22 @@ void UseResourcesOnEngineSequence(EgAdblockEngine* engine,
   }
 }
 
+EgAdblockRequestResult RequestOnEngineSequence(EgAdblockEngine* engine,
+                                               const GURL& url,
+                                               const GURL& source_url,
+                                               const std::string& request_type,
+                                               bool want_csp) {
+  const EgAdblockMatch match = engine->Matches(url, source_url, request_type);
+  EgAdblockRequestResult result;
+  result.matched = match.matched;
+  result.important = match.important;
+  result.redirect = match.redirect;
+  if (want_csp) {
+    result.csp = engine->GetCspDirectives(url, source_url, request_type);
+  }
+  return result;
+}
+
 EgAdblockMatch MatchOnEngineSequence(EgAdblockEngine* engine,
                                      const GURL& url,
                                      const GURL& source_url,
@@ -135,6 +151,17 @@ EgAdblockMatch MatchOnEngineSequence(EgAdblockEngine* engine,
 }
 
 }  // namespace
+
+EgAdblockRequestResult::EgAdblockRequestResult() = default;
+EgAdblockRequestResult::EgAdblockRequestResult(const EgAdblockRequestResult&) =
+    default;
+EgAdblockRequestResult& EgAdblockRequestResult::operator=(
+    const EgAdblockRequestResult&) = default;
+EgAdblockRequestResult::EgAdblockRequestResult(EgAdblockRequestResult&&) =
+    default;
+EgAdblockRequestResult& EgAdblockRequestResult::operator=(
+    EgAdblockRequestResult&&) = default;
+EgAdblockRequestResult::~EgAdblockRequestResult() = default;
 
 // static
 void EgAdblockService::CreateForBrowserProcess(
@@ -215,6 +242,20 @@ void EgAdblockService::Match(const GURL& url,
       FROM_HERE,
       base::BindOnce(&MatchOnEngineSequence, base::Unretained(engine_.get()),
                      url, source_url, request_type),
+      std::move(callback));
+}
+
+void EgAdblockService::MatchRequest(const GURL& url,
+                                    const GURL& source_url,
+                                    const std::string& request_type,
+                                    bool want_csp,
+                                    RequestCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // Why Unretained: as in Match(), engine_ outlives every task posted here.
+  engine_task_runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(&RequestOnEngineSequence, base::Unretained(engine_.get()),
+                     url, source_url, request_type, want_csp),
       std::move(callback));
 }
 

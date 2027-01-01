@@ -10,13 +10,14 @@
 // .dat. EgFilterListUpdater keeps the files fresh. All engine work runs on
 // one background sequence, never on the UI thread.
 //
-// Phase 3 wave 1 only builds and answers queries: no request is blocked
-// until the URLLoaderFactory proxy (P3-06) calls Match().
+// The URLLoaderFactory proxy (P3-06, net/eg_shields_url_loader_factory.h)
+// asks MatchRequest() about each request and blocks, redirects or adds CSP.
 
 #ifndef CHROME_BROWSER_EG_SHIELDS_EG_ADBLOCK_SERVICE_H_
 #define CHROME_BROWSER_EG_SHIELDS_EG_ADBLOCK_SERVICE_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -43,10 +44,32 @@ namespace eg::shields {
 class EgAdblockEngine;
 struct EgAdblockMatch;
 
+// P3-06: the engine's answer for one request, in plain types so code outside
+// //chrome/browser/eg/shields (the request proxy) need not include the
+// engine header and its Rust bridge.
+struct EgAdblockRequestResult {
+  EgAdblockRequestResult();
+  EgAdblockRequestResult(const EgAdblockRequestResult&);
+  EgAdblockRequestResult& operator=(const EgAdblockRequestResult&);
+  EgAdblockRequestResult(EgAdblockRequestResult&&);
+  EgAdblockRequestResult& operator=(EgAdblockRequestResult&&);
+  ~EgAdblockRequestResult();
+
+  // A blocking rule matched (and no exception, unless it is $important).
+  bool matched = false;
+  // The matching rule has $important.
+  bool important = false;
+  // data: URL of the $redirect resource to serve instead, if any.
+  std::optional<std::string> redirect;
+  // $csp directives for a document request; empty when none or not asked.
+  std::string csp;
+};
+
 class EgAdblockService {
  public:
   using ServicesPrefsGetter = EgFilterListUpdater::ServicesPrefsGetter;
   using MatchCallback = base::OnceCallback<void(EgAdblockMatch)>;
+  using RequestCallback = base::OnceCallback<void(EgAdblockRequestResult)>;
 
   // How the last engine load went.
   enum class LoadState {
@@ -86,6 +109,15 @@ class EgAdblockService {
              const GURL& source_url,
              const std::string& request_type,
              MatchCallback callback);
+
+  // P3-06: Match() for the request proxy. `source_url` is the top-level
+  // site; with `want_csp` (documents only) the $csp directives come too.
+  // The engine runs on its own sequence; `callback` runs on this (UI) one.
+  void MatchRequest(const GURL& url,
+                    const GURL& source_url,
+                    const std::string& request_type,
+                    bool want_csp,
+                    RequestCallback callback);
 
   LoadState load_state() const;
   // The engine's sequence, for P3-06 work that must run next to it.

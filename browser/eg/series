@@ -38,3 +38,10 @@ profiles/profile-color-titlebar.patch
 # profiles. startup-set's hunks sit next to link-rules' lines, so keep this order.
 profiles/link-rules.patch
 profiles/startup-set.patch
+# Build 5 lane 8 (P3-06, P3-07). request-proxy puts a URLLoaderFactory proxy in front of the
+# network service (ChromeContentBrowserClient::WillCreateURLLoaderFactory): each http(s) request
+# is checked by EgAdblockService on its engine sequence, then blocked, answered with its $redirect
+# resource, or sent on with the $csp directives added. site-shields-mode reads the per-site mode
+# (eg.shields.sites: off, standard, strict) and eg.shields.enabled for every Shields surface.
+shields/request-proxy.patch
+shields/site-shields-mode.patch

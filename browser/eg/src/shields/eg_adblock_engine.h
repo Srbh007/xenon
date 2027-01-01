@@ -84,6 +84,14 @@ class EgAdblockEngine {
                          std::string_view request_type,
                          std::string_view method = "GET");
 
+  // P3-06: the Content-Security-Policy directives that $csp rules add to a
+  // document response ("main_frame" or "sub_frame" `request_type`), joined
+  // by ", "; empty when no rule applies. Same arguments as Matches().
+  std::string GetCspDirectives(const GURL& url,
+                               const GURL& source_url,
+                               std::string_view request_type,
+                               std::string_view method = "GET");
+
  private:
   void ApplyResources();
 
