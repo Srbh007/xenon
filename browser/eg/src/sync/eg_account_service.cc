@@ -5,6 +5,7 @@
 #include "chrome/browser/eg/sync/eg_account_service.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <iterator>
 #include <utility>
 
@@ -25,6 +26,7 @@
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/eg/prefs/eg_prefs.h"
+#include "chrome/browser/eg/sync/eg_account_backend_adapter.h"
 #include "chrome/browser/eg/sync/eg_sync_crypto.h"
 #include "components/os_crypt/async/browser/os_crypt_async.h"
 #include "components/os_crypt/async/common/encryptor.h"
@@ -300,12 +302,17 @@ std::unique_ptr<EgAccountService>& Instance() {
 }  // namespace
 
 struct EgAccountService::Pending {
-  const void* owner = nullptr;
+  // Why an integer: the owner is only a tag compared in CancelRequests(),
+  // never dereferenced (and a raw pointer field trips the raw_ptr check).
+  uintptr_t owner = 0;
   std::unique_ptr<network::SimpleURLLoader> loader;
   HttpCallback callback;
 };
 
 EgAccountService::HttpResponse::HttpResponse() = default;
+EgAccountService::HttpResponse::HttpResponse(const HttpResponse&) = default;
+EgAccountService::HttpResponse& EgAccountService::HttpResponse::operator=(
+    const HttpResponse&) = default;
 EgAccountService::HttpResponse::HttpResponse(HttpResponse&&) = default;
 EgAccountService::HttpResponse& EgAccountService::HttpResponse::operator=(
     HttpResponse&&) = default;
@@ -351,6 +358,8 @@ EgAccountService* EgAccountService::Get() {
         g_browser_process->local_state(),
         g_browser_process->shared_url_loader_factory(),
         g_browser_process->os_crypt_async());
+    // chrome://eg-account reaches the service through this adapter.
+    EgAccountBackendAdapter::CreateFor(*instance);
   }
   return instance.get();
 }
@@ -438,7 +447,30 @@ GURL EgAccountService::ServerUrl() const {
 
 GURL EgAccountService::Endpoint(const std::string& path) const {
   const GURL server = ServerUrl();
-  return server.is_valid() ? server.Resolve(path) : GURL();
+  if (!server.is_valid()) {
+    return GURL();
+  }
+  // Why not Resolve("/v1/..."): it would drop a path prefix in the server
+  // URL (https://host/sync/ -> https://host/v1/...).
+  std::string base_path(server.path());
+  while (!base_path.empty() && base_path.back() == '/') {
+    base_path.pop_back();
+  }
+  // `path` may carry a query ("...?max_bytes=N").
+  const size_t query_start = path.find('?');
+  const std::string full_path = base_path + path.substr(0, query_start);
+  const std::string query = query_start == std::string::npos
+                                ? std::string()
+                                : path.substr(query_start + 1);
+  GURL::Replacements replacements;
+  replacements.SetPathStr(full_path);
+  if (query.empty()) {
+    replacements.ClearQuery();
+  } else {
+    replacements.SetQueryStr(query);
+  }
+  replacements.ClearRef();
+  return server.ReplaceComponents(replacements);
 }
 
 EgAccountService::AccountInfo EgAccountService::GetAccountInfo() const {
@@ -1132,7 +1164,9 @@ void EgAccountService::CancelRequests(const void* owner) {
   // Dropping a loader cancels it; its callback never runs (the host answers
   // its own callers with kAborted).
   std::erase_if(pending_,
-                [owner](const Pending& pending) { return pending.owner == owner; });
+                [owner](const Pending& pending) {
+                  return pending.owner == reinterpret_cast<uintptr_t>(owner);
+                });
 }
 
 std::optional<std::vector<uint8_t>> EgAccountService::WrapVaultKey(
@@ -1211,7 +1245,7 @@ void EgAccountService::Send(const void* owner,
   }
   pending_.push_back(Pending());
   auto it = std::prev(pending_.end());
-  it->owner = owner;
+  it->owner = reinterpret_cast<uintptr_t>(owner);
   it->callback = std::move(callback);
   it->loader = std::move(loader);
   auto done = base::BindOnce(&EgAccountService::OnSent,
@@ -1276,15 +1310,16 @@ void EgAccountService::SendJson(const std::string& method,
   }
 }
 
-void EgAccountService::WithAccessToken(
-    base::OnceCallback<void(bool ok)> callback) {
+void EgAccountService::WithAccessToken(TokenCallback callback) {
   if (!access_token_.empty() &&
       base::TimeTicks::Now() < access_token_expiry_) {
-    std::move(callback).Run(true);
+    std::move(callback).Run(HttpResponse());
     return;
   }
   if (refresh_token_.empty()) {
-    std::move(callback).Run(false);
+    HttpResponse refused;
+    refused.status = 401;
+    std::move(callback).Run(std::move(refused));
     return;
   }
   waiting_for_token_.push_back(std::move(callback));
@@ -1309,7 +1344,10 @@ void EgAccountService::OnRefreshed(HttpResponse response) {
   const std::string* access = dict ? dict->FindString("access_token") : nullptr;
   const std::string* refresh =
       dict ? dict->FindString("refresh_token") : nullptr;
-  bool ok = false;
+  // What the waiting requests get: empty (status 0, net_error 0) = go on;
+  // otherwise the refresh's own failure, so a PC that is offline shows
+  // "offline" and only a refused token shows "log in again".
+  HttpResponse outcome;
   if (access && refresh) {
     ZeroString(access_token_);
     ZeroString(refresh_token_);
@@ -1321,15 +1359,24 @@ void EgAccountService::OnRefreshed(HttpResponse response) {
     if (!SaveState()) {
       LOG(ERROR) << "EG sync: could not save the new refresh token";
     }
-    ok = true;
-  } else if (response.status == 401) {
-    // Revoked (passphrase changed, device removed, token reused).
-    ClearState(Status::kNeedsLogin);
+  } else {
+    outcome.net_error = response.net_error;
+    outcome.aborted = response.aborted;
+    outcome.retry_after = response.retry_after;
+    // A 200 without tokens is a broken server answer (502, not 401).
+    outcome.status = response.status == 200 ? 502 : response.status;
+    if (outcome.status == 0 && outcome.net_error == 0) {
+      outcome.net_error = net::ERR_FAILED;
+    }
+    if (response.status == 401) {
+      // Revoked (passphrase changed, device removed, token reused).
+      ClearState(Status::kNeedsLogin);
+    }
   }
-  std::vector<base::OnceCallback<void(bool)>> waiting;
+  std::vector<TokenCallback> waiting;
   waiting.swap(waiting_for_token_);
   for (auto& callback : waiting) {
-    std::move(callback).Run(ok);
+    std::move(callback).Run(outcome);
   }
 }
 
@@ -1339,14 +1386,14 @@ void EgAccountService::SendAuthorized(const void* owner,
                                       HttpCallback callback) {
   WithAccessToken(base::BindOnce(
       [](base::WeakPtr<EgAccountService> self, const void* owner,
-         VaultRequest request, bool retried, HttpCallback callback, bool ok) {
+         VaultRequest request, bool retried, HttpCallback callback,
+         HttpResponse token_failure) {
         if (!self) {
           return;
         }
-        if (!ok) {
-          HttpResponse response;
-          response.status = 401;
-          std::move(callback).Run(std::move(response));
+        if (token_failure.status != 0 || token_failure.net_error != 0 ||
+            token_failure.aborted) {
+          std::move(callback).Run(std::move(token_failure));
           return;
         }
         VaultRequest copy = request;

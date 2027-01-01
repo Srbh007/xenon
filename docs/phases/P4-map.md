@@ -8,6 +8,7 @@ Waves: W1 Go server core → W2 vaults API + ops → W3 browser side → W4 page
 - Q1 (team or self) decides whether invites are issued to more than one email. It doesn't block W1.
 - Q3 domain for `EG_SYNC_DOMAIN` blocks P4-10 only.
 - ~~Argon2id in the browser~~ (done in build 5 lane 15): Chromium 159 has no Argon2 (checked `//third_party`, BoringSSL at the DEPS pin, `crypto/`, the Rust crates). `sync/argon2.patch` vendors the reference phc-winner-argon2 tag 20190702 (CC0/Apache-2.0, tarball sha256 `daf972a8…442c`, unchanged, built single-threaded) as `//third_party/argon2`.
+- chrome://eg-account (P4-14) reaches the account through `eg::account::EgAccountBackend`; `chrome/browser/eg/sync/eg_account_backend_adapter.cc` implements it on EgAccountService and registers it when the first profile's provider host starts the service (no `browser_process_impl.cc` hunk).
 - eg-sync's `POST /v1/auth/recover` never returns `recovery_wrapped_data_key`, so a recovery key that only wraps a random KEK can't give it back on a new PC. P4-11 therefore derives the KEK from the recovery secret (crypto step 1 and 5 below, architecture §4.2 updated). No server change is needed.
 
 ## Contract

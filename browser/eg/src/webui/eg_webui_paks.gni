@@ -1,0 +1,23 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Purpose: the resource paks of every Xenon chrome://eg-* page. chrome_paks.gni
+# adds these two lists to resources.pak (webui/eg-webui-host.patch), so a new
+# page adds one line to each list here, not to a Chromium file.
+# Why both lists: repack needs the pak path and the grit target that makes it.
+eg_webui_paks = [
+  "$root_gen_dir/chrome/eg_shared_resources.pak",
+
+  # EG-PAGES pak: one line per page.
+  "$root_gen_dir/chrome/eg_profiles_resources.pak",
+  "$root_gen_dir/chrome/eg_account_resources.pak",
+]
+
+eg_webui_pak_deps = [
+  "//chrome/browser/eg/webui/shared:resources",
+
+  # EG-PAGES pak dep: one line per page.
+  "//chrome/browser/eg/webui/profiles/resources:resources",
+  "//chrome/browser/eg/webui/account/resources:resources",
+]

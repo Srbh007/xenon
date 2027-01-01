@@ -144,6 +144,8 @@ class EgAccountService {
   // One raw HTTP answer from eg-sync, for the provider hosts.
   struct HttpResponse {
     HttpResponse();
+    HttpResponse(const HttpResponse&);
+    HttpResponse& operator=(const HttpResponse&);
     HttpResponse(HttpResponse&&);
     HttpResponse& operator=(HttpResponse&&);
     ~HttpResponse();
@@ -277,7 +279,10 @@ class EgAccountService {
                 HttpCallback callback);
 
   // Access token upkeep.
-  void WithAccessToken(base::OnceCallback<void(bool ok)> callback);
+  // Runs `callback` with an empty HttpResponse when a fresh access token is
+  // ready, or with the failed refresh's answer.
+  using TokenCallback = base::OnceCallback<void(HttpResponse)>;
+  void WithAccessToken(TokenCallback callback);
   void RefreshAccessToken();
   void OnRefreshed(HttpResponse response);
   void SendAuthorized(const void* owner,
@@ -318,7 +323,7 @@ class EgAccountService {
   std::string access_token_;
   base::TimeTicks access_token_expiry_;
   bool refreshing_ = false;
-  std::vector<base::OnceCallback<void(bool)>> waiting_for_token_;
+  std::vector<TokenCallback> waiting_for_token_;
 
   std::list<Pending> pending_;
   base::ObserverList<Observer> observers_;

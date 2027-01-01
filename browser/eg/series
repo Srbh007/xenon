@@ -38,10 +38,22 @@ profiles/profile-color-titlebar.patch
 # profiles. startup-set's hunks sit next to link-rules' lines, so keep this order.
 profiles/link-rules.patch
 profiles/startup-set.patch
+# Build 5 lane 2 (B5-D5, P2-14). eg-webui-host: the one registry of chrome://eg-* pages
+# (chrome/browser/eg/webui/eg_webui_configs.cc) called from RegisterChromeWebUIConfigs() and
+# PopulateChromeWebUIFrameBinders(), the shared tokens.css/global.css pak, the pak list
+# (eg_webui_paks.gni) and resource_ids for all five pages. eg-profiles-page: chrome://eg-profiles.
+webui/eg-webui-host.patch
+webui/eg-profiles-page.patch
+# Build 5 lane 16 (P4-14, P4-15). eg-account-page: chrome://eg-account (log in, recovery key, what
+# syncs, devices; "Sync server not set up" while eg.sync.server_url is empty or the placeholder)
+# and the offline .egbak backup of every profile's passwords and Xenon settings (scrypt +
+# XChaCha20-Poly1305). New files only; its EG-PAGES registry lines are in eg-webui-host.patch.
+webui/eg-account-page.patch
 # Build 5 lane 15 (P4-11..P4-13): log in once, every profile syncs. argon2 vendors the reference
 # Argon2id (phc-winner-argon2 20190702, unchanged) as //third_party/argon2; eg-account-service
 # adds the browser-wide EgAccountService (Argon2id + HKDF + XChaCha20-Poly1305, keys kept with
-# OSCrypt in eg.sync.state); eg-provider-host makes it Helium's private sync provider
+# OSCrypt in eg.sync.state) and its adapter to lane 16's EgAccountBackend (needs eg-account-page
+# first); eg-provider-host makes it Helium's private sync provider
 # (Kind::kEgNative, vault uuid = eg_profile_id) and auto-sets up every profile; eg-passwords-type
 # adds PASSWORDS to the custom backend's types. Keep this order (BUILD.gn names later files).
 sync/argon2.patch

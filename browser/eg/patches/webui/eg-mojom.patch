@@ -10,7 +10,7 @@
      "//chrome/browser/ui/webui/accessibility",
 --- /dev/null
 +++ b/chrome/browser/eg/webui/BUILD.gn
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,45 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -22,6 +22,39 @@
 +  sources = [ "eg_pages.mojom" ]
 +  public_deps = [ "//mojo/public/mojom/base" ]
 +  webui_module_path = "/"
++}
++
++# The registry of every chrome://eg-* page (build 5 decision B5-D5). Chromium
++# reaches it from chrome/browser/ui/webui:configs and chrome/browser:core
++# (webui/eg-webui-host.patch); each page is its own folder and target here.
++source_set("host") {
++  # Why: only the two Chromium callers and EG code may depend on it.
++  visibility = [
++    "//chrome/browser:core",
++    "//chrome/browser/eg/*",
++    "//chrome/browser/ui/webui:configs",
++  ]
++  sources = [
++    "eg_webui_configs.cc",
++    "eg_webui_configs.h",
++  ]
++  public_deps = [ "//mojo/public/cpp/bindings" ]
++  deps = [
++    ":hosts",
++    ":mojo_bindings",
++    "//content/public/browser",
++
++    # EG-PAGES dep: one line per page.
++    "//chrome/browser/eg/webui/account",
++    "//chrome/browser/eg/webui/profiles",
++  ]
++}
++
++# The host names alone, for page targets (a page can't depend on :host,
++# which depends on every page).
++source_set("hosts") {
++  visibility = [ "//chrome/browser/eg/*" ]
++  sources = [ "eg_webui_hosts.h" ]
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/eg_pages.mojom

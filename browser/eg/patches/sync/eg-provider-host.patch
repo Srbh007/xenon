@@ -77,15 +77,17 @@
    setup_->vault_name = std::move(vault_name);
    setup_->creating_vault = true;
    setup_->vault_key =
-@@ -709,6 +730,13 @@
+@@ -709,6 +730,15 @@
  
    SetError(PrivateSyncError::kNone);
    const bool creating = setup_->step == PrivateSyncSetupStep::kProtectingKey;
-+  // EG (P4-12): a fixed-uuid vault can't move to a new uuid and key, so its
-+  // key always stays with the account.
++  // EG (P4-12): a new fixed-uuid vault can't move to another uuid and key,
++  // so its key always goes to the account. (Opening an existing one with
++  // the recovery key instead stays possible.)
 +  const std::optional<PrivateSyncProviderHost::Provider> eg_provider =
 +      FindProvider(setup_->provider_id);
-+  if (!use && eg_provider && eg_provider->fixed_vault_uuid) {
++  if (!use && creating && eg_provider && eg_provider->fixed_vault_uuid) {
++    NotifyStatusChanged();
 +    return;
 +  }
    if (!use) {
@@ -153,7 +155,7 @@
    struct Vault {
 --- /dev/null
 +++ b/chrome/browser/eg/sync/eg_sync_provider_host.cc
-@@ -0,0 +1,661 @@
+@@ -0,0 +1,665 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -226,6 +228,10 @@
 +      : ProfileKeyedServiceFactory(
 +            "EgSyncProviderHost",
 +            ProfileSelections::BuildRedirectedInIncognito()) {}
++
++  // Why at profile start: the host creates EgAccountService, which
++  // registers the account page's backend; the page needs it at once.
++  bool ServiceIsCreatedWithBrowserContext() const override { return true; }
 +
 +  std::unique_ptr<KeyedService> BuildServiceInstanceForBrowserContext(
 +      content::BrowserContext* context) const override {

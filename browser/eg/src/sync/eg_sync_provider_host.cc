@@ -71,6 +71,10 @@ class HostFactory final : public ProfileKeyedServiceFactory {
             "EgSyncProviderHost",
             ProfileSelections::BuildRedirectedInIncognito()) {}
 
+  // Why at profile start: the host creates EgAccountService, which
+  // registers the account page's backend; the page needs it at once.
+  bool ServiceIsCreatedWithBrowserContext() const override { return true; }
+
   std::unique_ptr<KeyedService> BuildServiceInstanceForBrowserContext(
       content::BrowserContext* context) const override {
     return std::make_unique<EgSyncProviderHost>(
