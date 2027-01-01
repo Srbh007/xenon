@@ -38,3 +38,10 @@ profiles/profile-color-titlebar.patch
 # profiles. startup-set's hunks sit next to link-rules' lines, so keep this order.
 profiles/link-rules.patch
 profiles/startup-set.patch
+# Build 5 lane 6 (P2-12, F30): import every Chrome profile at once. eg::ImportChromeProfiles() /
+# ImportAllChromeProfiles() create one Xenon profile per Chrome profile (same name) and bring
+# bookmarks and history through Helium's Brave importer (brave/custom-importer.patch, unedited),
+# passwords from each profile's CSV export via Chromium's sandboxed CSV parser, and addresses
+# from Chrome's Web Data. Only new files plus one group in chrome/browser/importer/BUILD.gn;
+# the eg-welcome and eg-profiles pages link //chrome/browser/eg/importer.
+profiles/chrome-multi-import.patch
