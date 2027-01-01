@@ -24,6 +24,9 @@ namespace {
 
 // One hover at a time: the mouse is over one tab in one window.
 struct HoverWakeState {
+  HoverWakeState() = default;
+  ~HoverWakeState() = default;
+
   base::OneShotTimer timer;
   base::WeakPtr<content::WebContents> target;
 };

@@ -198,8 +198,8 @@ EgMemorySnapshot EgMemoryPolicy::GetSnapshot() const {
     }
     snapshot.tab_list.push_back(std::move(tab));
   }
-  for (auto& [path, profile] : by_profile) {
-    snapshot.profiles.push_back(std::move(profile));
+  for (auto& entry : by_profile) {
+    snapshot.profiles.push_back(std::move(entry.second));
   }
   return snapshot;
 }

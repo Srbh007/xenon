@@ -159,7 +159,9 @@ class EgMemoryPolicy
                       ScopedMetricsInterestToken>
       metrics_interest_;
   // Last awake memory of each page, for "saved by sleeping".
-  std::map<const performance_manager::PageNode*, uint64_t> last_awake_bytes_;
+  std::map<raw_ptr<const performance_manager::PageNode, CtnExperimental>,
+           uint64_t>
+      last_awake_bytes_;
   base::RepeatingTimer check_timer_;
   base::ObserverList<Observer> observers_;
 
