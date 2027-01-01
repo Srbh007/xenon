@@ -10,6 +10,8 @@
 #ifndef CHROME_BROWSER_EG_IMPORTER_EG_CHROME_SOURCES_H_
 #define CHROME_BROWSER_EG_IMPORTER_EG_CHROME_SOURCES_H_
 
+#include <stddef.h>
+
 #include <string>
 #include <string_view>
 #include <vector>
@@ -42,11 +44,23 @@ struct ChromeProfileSource {
 inline constexpr base::FilePath::CharType kChromeWebDataFile[] =
     FILE_PATH_LITERAL("Web Data");
 
-// True if `dir_name` is one plain folder name: not empty, no path separator,
-// not "." or "..". Why: the name comes from Chrome's Local State (another
-// program's file) and from the page, and must never walk out of the Chrome
-// user data folder.
+// Longest profile name the import gives a Xenon profile (UTF-16 units).
+inline constexpr size_t kMaxProfileNameLength = 100;
+// Longest Chrome profile folder name accepted.
+inline constexpr size_t kMaxProfileDirNameLength = 64;
+
+// True if `dir_name` is one plain folder name: not empty, at most
+// kMaxProfileDirNameLength, no path separator or character Windows refuses,
+// no control character, no trailing dot or space, not a Windows device name
+// (CON, NUL, COM1...). Why: the name comes from Chrome's Local State
+// (another program's file) and from the page, and must never walk out of the
+// Chrome user data folder or open a device.
 bool IsSafeProfileDirName(std::string_view dir_name);
+
+// The name a Xenon profile gets for a Chrome profile: `name` trimmed and cut
+// to kMaxProfileNameLength, or `fallback` (the folder name) when empty.
+std::string NormalizeProfileName(std::string_view name,
+                                 std::string_view fallback);
 
 // Lists the Chrome profiles under `user_data_dir` (the folder holding Chrome's
 // "Local State"), in Local State order, keeping only those with something to

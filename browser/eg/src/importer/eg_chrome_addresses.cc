@@ -43,7 +43,7 @@ std::vector<TypeToken> ReadTypeTokens(sql::Database& db,
   std::vector<TypeToken> tokens;
   sql::Statement s(db.GetUniqueStatement(
       "SELECT type, value, verification_status FROM address_type_tokens "
-      "WHERE guid = ?"));
+      "WHERE guid = ? LIMIT 100"));
   s.BindString(0, guid);
   while (s.Step()) {
     std::optional<autofill::FieldType> type =
@@ -51,10 +51,15 @@ std::vector<TypeToken> ReadTypeTokens(sql::Database& db,
     if (!type || !AutofillProfile::kDatabaseStoredTypes.contains(*type)) {
       continue;
     }
+    std::u16string value = s.ColumnString16(1);
+    if (value.size() > kMaxAddressValueLength) {
+      continue;
+    }
     std::optional<autofill::VerificationStatus> status =
         autofill::ToSafeVerificationStatus(s.ColumnInt(2));
-    tokens.push_back({*type, s.ColumnString16(1),
-                      status.value_or(autofill::VerificationStatus::kNoStatus)});
+    tokens.push_back(
+        {*type, std::move(value),
+         status.value_or(autofill::VerificationStatus::kNoStatus)});
   }
   return tokens;
 }
@@ -87,7 +92,10 @@ std::vector<AutofillProfile> ReadChromeAddresses(
     LOG(WARNING) << "EG Chrome import: could not copy Web Data";
     return addresses;
   }
-  sql::Database db(sql::Database::Tag("Web"));
+  // Why read-only: nothing is written to the copy, and SQLite then never
+  // makes a -journal file next to it (ScopedCopyFile deletes only the copy).
+  sql::Database db(sql::DatabaseOptions().set_read_only(true),
+                   sql::Database::Tag("Web"));
   // Why: a damaged or foreign file is an expected case here (another
   // program's file), not a bug; reads then fail and nothing is imported.
   db.set_error_callback(
@@ -105,8 +113,8 @@ std::vector<AutofillProfile> ReadChromeAddresses(
     return addresses;
   }
 
-  sql::Statement s(
-      db.GetUniqueStatement("SELECT guid, record_type FROM addresses"));
+  sql::Statement s(db.GetUniqueStatement(
+      "SELECT guid, record_type FROM addresses LIMIT 5000"));
   while (s.Step() && addresses.size() < kMaxImportedAddresses) {
     if (!IsImportableRecordType(s.ColumnInt(1))) {
       continue;
