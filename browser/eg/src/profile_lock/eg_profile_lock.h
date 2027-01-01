@@ -48,6 +48,13 @@ bool HasOpenWindow(Profile* profile);
 // to the first window agrees. UI thread only.
 bool ShouldAskToUnlock(Profile* profile);
 
+// For GetBrowserWindowCreationStatusForProfile(): true when no window may be
+// created for `profile` (or the original profile of an incognito one) now,
+// because it is locked, has no window and was not just unlocked. Callers that
+// get the error status fail gently; openers that should ask use
+// profiles::OpenBrowserWindowForProfile(), which shows the prompt.
+bool BlocksWindowCreation(Profile* profile);
+
 // The UI that asks the user: shows a prompt for `profile` and runs the
 // callback with true when the user passed it. Set once by the UI layer at
 // startup (eg::profile_lock::InstallUnlockPrompt()).
@@ -57,7 +64,8 @@ void SetUnlockPrompt(UnlockPrompt prompt);
 
 // Asks to unlock `profile` through the installed prompt. Runs `done`
 // asynchronously with `profile` after the user passed (the unlock is granted
-// for kUnlockGrantLifetime), or with nullptr when they cancelled or failed,
+// until the profile's first window is created, at most kUnlockGrantLifetime),
+// or with nullptr when they cancelled or failed,
 // when a prompt for this profile is already showing, or when no prompt is
 // installed (fails closed). Keeps the profile loaded only while the prompt
 // shows: after a cancel the profile may unload. UI thread only.

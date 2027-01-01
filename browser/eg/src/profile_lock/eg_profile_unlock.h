@@ -13,6 +13,8 @@
 #ifndef CHROME_BROWSER_EG_PROFILE_LOCK_EG_PROFILE_UNLOCK_H_
 #define CHROME_BROWSER_EG_PROFILE_LOCK_EG_PROFILE_UNLOCK_H_
 
+#include "build/build_config.h"
+
 namespace eg::profile_lock {
 
 // Installs the Windows prompt. Called once from
@@ -22,7 +24,15 @@ void InstallUnlockPrompt();
 // True when this PC has a Windows sign-in (password, PIN or Windows Hello)
 // that a prompt can check. Without one Chromium's prompt lets everyone in, so
 // the eg-profiles page warns before it turns the lock on.
+#if BUILDFLAG(IS_WIN)
 bool CanLock();
+#else
+// Why false: only the Windows prompt exists, so elsewhere a lock could never
+// be passed.
+inline bool CanLock() {
+  return false;
+}
+#endif  // BUILDFLAG(IS_WIN)
 
 }  // namespace eg::profile_lock
 

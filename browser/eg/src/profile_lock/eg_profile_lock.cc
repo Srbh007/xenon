@@ -14,6 +14,7 @@
 #include "base/location.h"
 #include "base/logging.h"
 #include "base/no_destructor.h"
+#include "base/scoped_observation.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/browser_process.h"
@@ -25,6 +26,9 @@
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
@@ -39,9 +43,57 @@ std::map<base::FilePath, base::TimeTicks>& UnlockGrants() {
   return *grants;
 }
 
+// Uses up a grant as soon as the first window of its profile exists, so a
+// window closed right away does not leave the profile open for the rest of
+// kUnlockGrantLifetime. Observes only while a grant exists.
+class GrantWatcher : public BrowserCollectionObserver {
+ public:
+  static GrantWatcher& Get() {
+    static base::NoDestructor<GrantWatcher> watcher;
+    return *watcher;
+  }
+
+  void StartIfNeeded() {
+    if (!observation_.IsObserving()) {
+      observation_.Observe(GlobalBrowserCollection::GetInstance());
+    }
+  }
+
+  // BrowserCollectionObserver:
+  void OnBrowserCreated(BrowserWindowInterface* browser) override {
+    Profile* const profile = browser ? browser->GetProfile() : nullptr;
+    if (!profile) {
+      return;
+    }
+    // Why post: other observers of this creation (the profile's own browser
+    // collection among them) run after us; the grant must hold until the
+    // window counts as open.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&GrantWatcher::EndGrant, base::Unretained(this),
+                       profile->GetOriginalProfile()->GetPath()));
+  }
+
+ private:
+  friend class base::NoDestructor<GrantWatcher>;
+  GrantWatcher() = default;
+
+  void EndGrant(const base::FilePath& profile_path);
+
+  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
+      observation_{this};
+};
+
 UnlockPrompt& Prompt() {
   static base::NoDestructor<UnlockPrompt> prompt;
   return *prompt;
+}
+
+void GrantWatcher::EndGrant(const base::FilePath& profile_path) {
+  UnlockGrants().erase(profile_path);
+  if (UnlockGrants().empty()) {
+    observation_.Reset();
+  }
 }
 
 // One prompt on screen, keyed by profile folder in Pending().
@@ -98,6 +150,7 @@ void Finish(const base::FilePath& profile_path, bool passed) {
     return;
   }
   UnlockGrants()[profile_path] = base::TimeTicks::Now();
+  GrantWatcher::Get().StartIfNeeded();
   std::move(pending.done).Run(profile);
 }
 
@@ -159,6 +212,10 @@ bool ShouldAskToUnlock(Profile* profile) {
     }
   }
   return MustAskToUnlock(/*locked=*/true, has_window, recently_unlocked);
+}
+
+bool BlocksWindowCreation(Profile* profile) {
+  return profile && ShouldAskToUnlock(profile->GetOriginalProfile());
 }
 
 void SetUnlockPrompt(UnlockPrompt prompt) {
