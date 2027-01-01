@@ -2,9 +2,10 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Xenon (EG) preferences: profiles, link rules, theme, toolbar (Phase 2) and
-// Shields and filter lists (Phase 3). Names and defaults come from
-// docs/architecture.md section 6.1 only; a new pref is added there first.
+// Xenon (EG) preferences: profiles, link rules, theme, toolbar (Phase 2),
+// memory, Shields and filter lists (Phase 3), sync (Phase 4) and the update
+// channel (Phase 5). Names and defaults come from docs/architecture.md
+// section 6.1 only; a new pref is added there first.
 
 #ifndef CHROME_BROWSER_EG_PREFS_EG_PREFS_H_
 #define CHROME_BROWSER_EG_PREFS_EG_PREFS_H_
@@ -40,6 +41,31 @@ inline constexpr char kThemeFontScale[] = "eg.theme.font_scale";
 inline constexpr char kFilterLists[] = "eg.filters.lists";
 // Hours between filter list updates (a +/- 1 h jitter is added).
 inline constexpr char kFilterUpdateHours[] = "eg.filters.update_hours";
+// RAM budget in MB for all browser processes together (F44).
+inline constexpr char kMemoryBudgetMb[] = "eg.memory.budget_mb";
+// Master switch for the RAM budget (tabs sleep when it is passed).
+inline constexpr char kMemoryBudgetEnabled[] = "eg.memory.budget_enabled";
+// Minutes before an idle background tab sleeps.
+inline constexpr char kMemoryIdleSleepMin[] = "eg.memory.idle_sleep_min";
+// Minutes before an idle background tab sleeps on battery (DM11).
+inline constexpr char kMemoryBatterySleepMin[] = "eg.memory.battery_sleep_min";
+// Milliseconds of hover on a sleeping tab before it starts to wake (DM1).
+inline constexpr char kMemoryHoverWakeMs[] = "eg.memory.hover_wake_ms";
+// Pinned tabs never sleep.
+inline constexpr char kMemoryNeverSleepPinned[] =
+    "eg.memory.never_sleep_pinned";
+// Disk cache cap per profile, in MB (F50).
+inline constexpr char kMemoryProfileCacheMb[] = "eg.memory.profile_cache_mb";
+// One shared disk cache cap for all profiles together, in MB (F50).
+inline constexpr char kMemoryTotalCacheMb[] = "eg.memory.total_cache_mb";
+// eg-sync server origin, https only.
+inline constexpr char kSyncServerUrl[] = "eg.sync.server_url";
+// SyncState dict (architecture section 4.1): account_id, device_id,
+// wrapped_kek and refresh_token. The last two are OSCrypt-encrypted, never
+// plain text. Owned by EgAccountService.
+inline constexpr char kSyncState[] = "eg.sync.state";
+// "stable" or "beta".
+inline constexpr char kUpdateChannel[] = "eg.update.channel";
 
 // Profile prefs.
 // Accent colour as "#RRGGBB".
@@ -53,6 +79,8 @@ inline constexpr char kShieldsEnabled[] = "eg.shields.enabled";
 inline constexpr char kShieldsSites[] = "eg.shields.sites";
 // Strip tracking parameters when a link is copied (DM8).
 inline constexpr char kShieldsCleanLinks[] = "eg.shields.clean_links";
+// Data types this profile syncs through eg-sync, as strings (kSyncType*).
+inline constexpr char kSyncEnabledTypes[] = "eg.sync.enabled_types";
 
 // Enum values, stored as strings so the EG pages and Local State stay
 // readable and a future value never shifts an old one.
@@ -68,6 +96,20 @@ inline constexpr char kThemeRadiusRound[] = "round";
 inline constexpr char kShieldsModeStandard[] = "standard";
 inline constexpr char kShieldsModeStrict[] = "strict";
 inline constexpr char kShieldsModeOff[] = "off";
+
+inline constexpr char kUpdateChannelStable[] = "stable";
+inline constexpr char kUpdateChannelBeta[] = "beta";
+
+inline constexpr char kSyncTypePasswords[] = "passwords";
+inline constexpr char kSyncTypeBookmarks[] = "bookmarks";
+inline constexpr char kSyncTypeSettings[] = "settings";
+inline constexpr char kSyncTypeLinkRules[] = "link_rules";
+
+// SyncState dict keys (architecture section 4.1).
+inline constexpr char kSyncStateAccountId[] = "account_id";
+inline constexpr char kSyncStateDeviceId[] = "device_id";
+inline constexpr char kSyncStateWrappedKek[] = "wrapped_kek";
+inline constexpr char kSyncStateRefreshToken[] = "refresh_token";
 
 // FilterList dict keys (architecture section 4.1).
 inline constexpr char kFilterListId[] = "id";
@@ -96,6 +138,17 @@ inline constexpr DefaultFilterList kDefaultFilterLists[] = {
 inline constexpr int kFilterUpdateHoursDefault = 24;
 inline constexpr int kFilterUpdateHoursMin = 1;
 inline constexpr int kFilterUpdateHoursMax = 168;
+
+inline constexpr int kMemoryBudgetMbDefault = 1024;
+inline constexpr int kMemoryIdleSleepMinDefault = 15;
+inline constexpr int kMemoryBatterySleepMinDefault = 5;
+inline constexpr int kMemoryHoverWakeMsDefault = 300;
+inline constexpr int kMemoryProfileCacheMbDefault = 40;
+inline constexpr int kMemoryTotalCacheMbDefault = 2048;
+
+// Empty until the eg-sync domain is chosen (Q3). An empty URL means "Sync
+// server not set up": the account page says so and nothing is sent.
+inline constexpr char kSyncServerUrlDefault[] = "";
 
 inline constexpr int kThemeFontScaleMin = 90;
 inline constexpr int kThemeFontScaleMax = 130;
