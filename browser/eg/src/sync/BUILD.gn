@@ -1,0 +1,75 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon EG account and sync (P4-11..P4-13). "crypto" is pure (Argon2id, HKDF,
+# XChaCha20-Poly1305, recovery words) so its unit test needs no browser;
+# "sync" is the browser-wide account service, the per-profile provider host
+# and profile restore. //chrome/browser/sync depends on "sync" (the private
+# sync coordinator takes this host), so nothing here may depend on it.
+source_set("crypto") {
+  visibility = [ ":*" ]
+  sources = [
+    "eg_sync_crypto.cc",
+    "eg_sync_crypto.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//crypto",
+    "//third_party/argon2",
+    "//third_party/boringssl",
+  ]
+}
+
+source_set("sync") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_account_service.cc",
+    "eg_account_service.h",
+    "eg_sync_provider_host.cc",
+    "eg_sync_provider_host.h",
+    "eg_sync_restore.cc",
+    "eg_sync_restore.h",
+  ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/sync/private_sync:mojo_bindings",
+    "//chrome/browser/sync/private_sync:provider_host",
+    "//components/keyed_service/core",
+    "//mojo/public/cpp/bindings",
+    "//url",
+  ]
+  deps = [
+    ":crypto",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_util",
+    "//chrome/common:constants",
+    "//components/os_crypt/async/browser",
+    "//components/os_crypt/async/common",
+    "//components/prefs",
+    "//crypto",
+    "//net",
+    "//services/network/public/cpp",
+  ]
+}
+
+# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
+# comes later (P4-16); the target is ready for that one-line dep.
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "eg_sync_crypto_unittest.cc",
+    "eg_sync_types_unittest.cc",
+  ]
+  deps = [
+    ":crypto",
+    "//base",
+    "//components/sync/base",
+    "//testing/gtest",
+    "//third_party/argon2",
+  ]
+}

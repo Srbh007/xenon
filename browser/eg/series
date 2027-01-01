@@ -38,3 +38,13 @@ profiles/profile-color-titlebar.patch
 # profiles. startup-set's hunks sit next to link-rules' lines, so keep this order.
 profiles/link-rules.patch
 profiles/startup-set.patch
+# Build 5 lane 15 (P4-11..P4-13): log in once, every profile syncs. argon2 vendors the reference
+# Argon2id (phc-winner-argon2 20190702, unchanged) as //third_party/argon2; eg-account-service
+# adds the browser-wide EgAccountService (Argon2id + HKDF + XChaCha20-Poly1305, keys kept with
+# OSCrypt in eg.sync.state); eg-provider-host makes it Helium's private sync provider
+# (Kind::kEgNative, vault uuid = eg_profile_id) and auto-sets up every profile; eg-passwords-type
+# adds PASSWORDS to the custom backend's types. Keep this order (BUILD.gn names later files).
+sync/argon2.patch
+sync/eg-account-service.patch
+sync/eg-provider-host.patch
+sync/eg-passwords-type.patch

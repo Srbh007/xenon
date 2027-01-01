@@ -115,7 +115,7 @@ Helium features we keep and have confirmed in its series: MRU tab cycling (`heli
 | **TabSleepState** (memory only) | `tab_id`, `eg_profile_id`, `last_active`, `pinned`, `audible`, `in_call`, `has_form_input`, `keep_awake`, `est_mb` | RAM only | Never sleeps if any of the flags is true |
 | **ShieldsSiteSetting** | `origin`, `mode` (standard, strict, off), `updated_at` | Profile prefs → `eg.shields.sites` | Default: standard |
 | **FilterList** | `id`, `url` (https, eg-services only), `enabled`, `sha256`, `last_updated`, `size_kb` | Local State → `eg.filters.lists` | A wrong sha256 keeps the old list |
-| **SyncState** (local) | `account_id`, `device_id`, `wrapped_kek` (OSCrypt/DPAPI-encrypted), `refresh_token` (OSCrypt) | Local State → `eg.sync.state` | Never stored in plain text. Rollback/fork detection uses Helium's per-profile checkpoint pref (`helium.private_sync.checkpoint`) |
+| **SyncState** (local) | `account_id`, `device_id`, `email` (shown on the account page), `wrapped_kek` (OSCrypt/DPAPI-encrypted), `refresh_token` (OSCrypt) | Local State → `eg.sync.state` | Never stored in plain text. Rollback/fork detection uses Helium's per-profile checkpoint pref (`helium.private_sync.checkpoint`) |
 | PasswordForm | Chromium's own | Login Data (Windows-encrypted) | Unchanged except defaults (§3) |
 | **ThemeSettings** | `mode` (system, light, dark), `density` (comfortable, compact), `radius` (normal, ...), `font_scale` (int %, 100), `accent` (hex) | Local State → `eg.theme.*` (mode, density, radius, font_scale); profile prefs → `eg.theme.accent`, `eg.toolbar.buttons` | Enum values stored as strings. Colours come from design/tokens.json through `eg::AddEgColorMixer` (`kColorEg*` ids); the runtime accent reaches the mixer in P2-16 |
 
@@ -137,11 +137,11 @@ Helium features we keep and have confirmed in its series: MRU tab cycling (`heli
 **Objects, not blobs.** Helium's vault is an encrypted journal of immutable, content-addressed commits plus one head object that is replaced by a conditional write. It encrypts every object itself and catches rollback and fork against a local checkpoint. So the server stores opaque objects with revisions; it never chunks, merges or reads data.
 
 **Crypto (end to end):**
-1. On sign-up the PC makes a random 256-bit `kek` (key-encryption key).
+1. On sign-up the PC makes a random 176-bit recovery secret (the 24-word recovery key, step 5); `kek` (key-encryption key, 256-bit) = HKDF-SHA256 of it. Why derived: `recover` never returns `recovery_wrapped_data_key`, so on a new PC the words alone must give the `kek` back.
 2. Passphrase → Argon2id (64 MB, 3 passes, salt) → master key → HKDF splits it into `login_key` (sent and hashed again on the server) and `passphrase_key`.
 3. `wrapped_data_key` = XChaCha20-Poly1305(`passphrase_key`, `kek`) is stored on the server (the column keeps its name) and locally (also protected by OSCrypt/DPAPI). The `kek` answers Helium's WrapKey/UnwrapKey calls for each profile's 32-byte vault key.
 4. Changing the passphrase re-wraps only the key; no data is re-encrypted.
-5. A **recovery key** (24 words) is shown once at sign-up for the owner to print. HKDF of it gives `recovery_login_key` (hashed on the server) and `recovery_kek`, which wraps the `kek` into `recovery_wrapped_data_key`. With it, `POST /v1/auth/recover` sets a new passphrase. A lost passphrase without the recovery key means the data can't be recovered, and the UI says so.
+5. A **recovery key** (24 words from a 256-word list: the 22-byte secret plus a 2-byte SHA-256 checksum) is shown once at sign-up for the owner to print. HKDF of it gives the `kek`, `recovery_login_key` (hashed on the server) and `recovery_kek`, which wraps the `kek` into `recovery_wrapped_data_key` (kept for the register contract). With it, `POST /v1/auth/recover` sets a new passphrase. A lost passphrase without the recovery key means the data can't be recovered, and the UI says so.
 6. Object data is encrypted by Helium's vault cryptographer with the vault key; the server only ever holds ciphertext, wrapped keys and hashes.
 
 ## 5. Routes

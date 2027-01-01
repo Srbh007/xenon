@@ -82,6 +82,11 @@ class EgAccountService {
   };
 
   struct AccountInfo {
+    AccountInfo();
+    AccountInfo(const AccountInfo&);
+    AccountInfo& operator=(const AccountInfo&);
+    ~AccountInfo();
+
     Status status = Status::kLoading;
     std::string email;
     std::string account_id;
@@ -90,6 +95,11 @@ class EgAccountService {
   };
 
   struct Device {
+    Device();
+    Device(const Device&);
+    Device& operator=(const Device&);
+    ~Device();
+
     std::string id;
     std::string name;
     std::string platform;
@@ -98,6 +108,11 @@ class EgAccountService {
   };
 
   struct Vault {
+    Vault();
+    Vault(const Vault&);
+    Vault& operator=(const Vault&);
+    ~Vault();
+
     std::string uuid;  // = the eg_profile_id of the profile it belongs to
     std::string name;
     base::Time created_at;
@@ -145,6 +160,8 @@ class EgAccountService {
 
   struct VaultRequest {
     VaultRequest();
+    VaultRequest(const VaultRequest&);
+    VaultRequest& operator=(const VaultRequest&);
     VaultRequest(VaultRequest&&);
     VaultRequest& operator=(VaultRequest&&);
     ~VaultRequest();
@@ -222,20 +239,27 @@ class EgAccountService {
       const std::string& vault_uuid,
       const std::vector<uint8_t>& envelope) const;
 
+  // Set by RestoreMissingProfiles() while it creates profiles and gives
+  // them their vault's eg_profile_id; provider hosts wait meanwhile so no
+  // new profile makes a vault under its temporary id.
+  bool IsRestoring() const { return restoring_; }
+  void SetRestoring(bool restoring);
+
   void AddObserver(Observer* observer);
   void RemoveObserver(Observer* observer);
 
  private:
   struct Pending;
-  struct SavedState;
 
   void OnEncryptorReady(scoped_refptr<os_crypt_async::Encryptor> encryptor);
   GURL ServerUrl() const;
   GURL Endpoint(const std::string& path) const;
   void SetStatus(Status status);
   void NotifyChanged();
-  // Starts one auth call; false (and `callback` is not run) if one is running.
+  // Starts one auth call; false if one is running or none can start.
   bool BeginAuthCall();
+  // Why an auth call could not start.
+  Result RefusedResult() const;
   void EndAuthCall();
 
   // Raw HTTP. `access_token` empty = no Authorization header.
@@ -244,6 +268,7 @@ class EgAccountService {
             const std::string& access_token,
             HttpCallback callback);
   void OnSent(std::list<Pending>::iterator it,
+              size_t max_response_bytes,
               std::optional<std::string> body);
   void SendJson(const std::string& method,
                 const std::string& path,
@@ -283,6 +308,7 @@ class EgAccountService {
 
   Status status_ = Status::kLoading;
   bool auth_call_running_ = false;
+  bool restoring_ = false;
   std::string email_;
   std::string account_id_;
   std::string device_id_;
