@@ -2,6 +2,8 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//chrome/common/features.gni")
+
 # Xenon profile lock with Windows Hello (P5-05, F20). "meta" is pure logic
 # (no browser deps) so its unit test runs without a browser. "profile_lock"
 # is the low layer the profile manager and startup check; it has no UI deps.
@@ -29,13 +31,18 @@ source_set("profile_lock") {
     ":meta",
     "//chrome/browser:browser_process",
     "//chrome/browser/eg/prefs",
+    "//chrome/browser/lifetime:termination_notification",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/profiles:profile_util",
     "//chrome/browser/profiles/keep_alive",
     "//chrome/browser/ui/browser_window",
+    "//chrome/common:buildflags",
     "//components/prefs",
   ]
+  if (enable_session_service) {
+    deps += [ "//chrome/browser/sessions" ]
+  }
 }
 
 source_set("unlock") {

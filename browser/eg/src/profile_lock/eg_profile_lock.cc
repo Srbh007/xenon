@@ -6,9 +6,11 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 
+#include "base/callback_list.h"
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
@@ -20,6 +22,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/eg/prefs/eg_prefs.h"
 #include "chrome/browser/eg/profile_lock/eg_profile_lock_meta.h"
+#include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
@@ -30,8 +33,13 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+#include "chrome/common/buildflags.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
+
+#if BUILDFLAG(ENABLE_SESSION_SERVICE)
+#include "chrome/browser/sessions/session_restore.h"
+#endif
 
 namespace eg::profile_lock {
 
@@ -41,6 +49,14 @@ namespace {
 std::map<base::FilePath, base::TimeTicks>& UnlockGrants() {
   static base::NoDestructor<std::map<base::FilePath, base::TimeTicks>> grants;
   return *grants;
+}
+
+// Profiles the user unlocked in this run of the browser, by folder. Lets a
+// session restore started right after an unlock finish its windows even when
+// it outlasts the grant. UI thread only.
+std::set<base::FilePath>& UnlockedThisRun() {
+  static base::NoDestructor<std::set<base::FilePath>> unlocked;
+  return *unlocked;
 }
 
 // Uses up a grant as soon as the first window of its profile exists, so a
@@ -54,8 +70,25 @@ class GrantWatcher : public BrowserCollectionObserver {
   }
 
   void StartIfNeeded() {
-    if (!observation_.IsObserving()) {
-      observation_.Observe(GlobalBrowserCollection::GetInstance());
+    if (app_terminating_) {
+      return;
+    }
+    if (!terminating_subscription_) {
+      terminating_subscription_ = browser_shutdown::AddAppTerminatingCallback(
+          base::BindOnce(&GrantWatcher::OnAppTerminating,
+                         base::Unretained(this)));
+    }
+    GlobalBrowserCollection* const collection =
+        GlobalBrowserCollection::GetInstance();
+    if (collection && !observation_.IsObserving()) {
+      observation_.Observe(collection);
+    }
+  }
+
+  // Stops observing once no grant is left (used up or gone stale).
+  void StopIfIdle() {
+    if (UnlockGrants().empty()) {
+      observation_.Reset();
     }
   }
 
@@ -80,6 +113,16 @@ class GrantWatcher : public BrowserCollectionObserver {
 
   void EndGrant(const base::FilePath& profile_path);
 
+  // Why: the browser collection goes away during shutdown, before this
+  // never-destroyed watcher; stop observing it first, and grant nothing more.
+  void OnAppTerminating() {
+    app_terminating_ = true;
+    observation_.Reset();
+    UnlockGrants().clear();
+  }
+
+  bool app_terminating_ = false;
+  base::CallbackListSubscription terminating_subscription_;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
       observation_{this};
 };
@@ -91,9 +134,7 @@ UnlockPrompt& Prompt() {
 
 void GrantWatcher::EndGrant(const base::FilePath& profile_path) {
   UnlockGrants().erase(profile_path);
-  if (UnlockGrants().empty()) {
-    observation_.Reset();
-  }
+  StopIfIdle();
 }
 
 // One prompt on screen, keyed by profile folder in Pending().
@@ -150,6 +191,7 @@ void Finish(const base::FilePath& profile_path, bool passed) {
     return;
   }
   UnlockGrants()[profile_path] = base::TimeTicks::Now();
+  UnlockedThisRun().insert(profile_path);
   GrantWatcher::Get().StartIfNeeded();
   std::move(pending.done).Run(profile);
 }
@@ -209,13 +251,30 @@ bool ShouldAskToUnlock(Profile* profile) {
     // that first window only; closing the window and opening again asks.
     if (has_window || !recently_unlocked) {
       UnlockGrants().erase(grant);
+      GrantWatcher::Get().StopIfIdle();
     }
   }
   return MustAskToUnlock(/*locked=*/true, has_window, recently_unlocked);
 }
 
 bool BlocksWindowCreation(Profile* profile) {
-  return profile && ShouldAskToUnlock(profile->GetOriginalProfile());
+  if (!profile) {
+    return false;
+  }
+  Profile* const original = profile->GetOriginalProfile();
+  if (!ShouldAskToUnlock(original)) {
+    return false;
+  }
+#if BUILDFLAG(ENABLE_SESSION_SERVICE)
+  // Why: a session restore started after the user passed the prompt can
+  // create its first window after the grant lapsed; refusing it would hit
+  // the CHECK in Chromium's restore code.
+  if (UnlockedThisRun().contains(original->GetPath()) &&
+      SessionRestore::IsRestoring(original)) {
+    return false;
+  }
+#endif
+  return true;
 }
 
 void SetUnlockPrompt(UnlockPrompt prompt) {

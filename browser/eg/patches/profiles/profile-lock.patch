@@ -127,11 +127,11 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
  #endif
 --- a/chrome/browser/profiles/BUILD.gn
 +++ b/chrome/browser/profiles/BUILD.gn
-@@ -560,7 +560,6 @@
+@@ -559,6 +559,7 @@
+       "profile_window.cc",
      ]
      deps += [
-       "//chrome/browser/eg/profile_lock",
--      "//chrome/browser/eg/temp_profile",
++      "//chrome/browser/eg/profile_lock",
        "//chrome/browser/ui:browser_window_header",
        "//chrome/browser/ui/browser_window",
        "//chrome/browser/ui/dialogs:browser_dialogs",
@@ -472,10 +472,12 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
  }
 --- /dev/null
 +++ b/chrome/browser/eg/profile_lock/BUILD.gn
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,85 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
++
++import("//chrome/common/features.gni")
 +
 +# Xenon profile lock with Windows Hello (P5-05, F20). "meta" is pure logic
 +# (no browser deps) so its unit test runs without a browser. "profile_lock"
@@ -504,13 +506,18 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +    ":meta",
 +    "//chrome/browser:browser_process",
 +    "//chrome/browser/eg/prefs",
++    "//chrome/browser/lifetime:termination_notification",
 +    "//chrome/browser/profiles:profile",
 +    "//chrome/browser/profiles:profile_manager",
 +    "//chrome/browser/profiles:profile_util",
 +    "//chrome/browser/profiles/keep_alive",
 +    "//chrome/browser/ui/browser_window",
++    "//chrome/common:buildflags",
 +    "//components/prefs",
 +  ]
++  if (enable_session_service) {
++    deps += [ "//chrome/browser/sessions" ]
++  }
 +}
 +
 +source_set("unlock") {
@@ -553,7 +560,7 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/profile_lock/eg_profile_lock.cc
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,309 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -562,9 +569,11 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +
 +#include <map>
 +#include <memory>
++#include <set>
 +#include <string>
 +#include <utility>
 +
++#include "base/callback_list.h"
 +#include "base/check.h"
 +#include "base/functional/bind.h"
 +#include "base/location.h"
@@ -576,6 +585,7 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/eg/prefs/eg_prefs.h"
 +#include "chrome/browser/eg/profile_lock/eg_profile_lock_meta.h"
++#include "chrome/browser/lifetime/termination_notification.h"
 +#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 +#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 +#include "chrome/browser/profiles/profile.h"
@@ -586,8 +596,13 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 +#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
++#include "chrome/common/buildflags.h"
 +#include "components/prefs/pref_service.h"
 +#include "components/prefs/scoped_user_pref_update.h"
++
++#if BUILDFLAG(ENABLE_SESSION_SERVICE)
++#include "chrome/browser/sessions/session_restore.h"
++#endif
 +
 +namespace eg::profile_lock {
 +
@@ -597,6 +612,14 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +std::map<base::FilePath, base::TimeTicks>& UnlockGrants() {
 +  static base::NoDestructor<std::map<base::FilePath, base::TimeTicks>> grants;
 +  return *grants;
++}
++
++// Profiles the user unlocked in this run of the browser, by folder. Lets a
++// session restore started right after an unlock finish its windows even when
++// it outlasts the grant. UI thread only.
++std::set<base::FilePath>& UnlockedThisRun() {
++  static base::NoDestructor<std::set<base::FilePath>> unlocked;
++  return *unlocked;
 +}
 +
 +// Uses up a grant as soon as the first window of its profile exists, so a
@@ -610,8 +633,25 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +  }
 +
 +  void StartIfNeeded() {
-+    if (!observation_.IsObserving()) {
-+      observation_.Observe(GlobalBrowserCollection::GetInstance());
++    if (app_terminating_) {
++      return;
++    }
++    if (!terminating_subscription_) {
++      terminating_subscription_ = browser_shutdown::AddAppTerminatingCallback(
++          base::BindOnce(&GrantWatcher::OnAppTerminating,
++                         base::Unretained(this)));
++    }
++    GlobalBrowserCollection* const collection =
++        GlobalBrowserCollection::GetInstance();
++    if (collection && !observation_.IsObserving()) {
++      observation_.Observe(collection);
++    }
++  }
++
++  // Stops observing once no grant is left (used up or gone stale).
++  void StopIfIdle() {
++    if (UnlockGrants().empty()) {
++      observation_.Reset();
 +    }
 +  }
 +
@@ -636,6 +676,16 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +
 +  void EndGrant(const base::FilePath& profile_path);
 +
++  // Why: the browser collection goes away during shutdown, before this
++  // never-destroyed watcher; stop observing it first, and grant nothing more.
++  void OnAppTerminating() {
++    app_terminating_ = true;
++    observation_.Reset();
++    UnlockGrants().clear();
++  }
++
++  bool app_terminating_ = false;
++  base::CallbackListSubscription terminating_subscription_;
 +  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
 +      observation_{this};
 +};
@@ -647,9 +697,7 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +
 +void GrantWatcher::EndGrant(const base::FilePath& profile_path) {
 +  UnlockGrants().erase(profile_path);
-+  if (UnlockGrants().empty()) {
-+    observation_.Reset();
-+  }
++  StopIfIdle();
 +}
 +
 +// One prompt on screen, keyed by profile folder in Pending().
@@ -706,6 +754,7 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +    return;
 +  }
 +  UnlockGrants()[profile_path] = base::TimeTicks::Now();
++  UnlockedThisRun().insert(profile_path);
 +  GrantWatcher::Get().StartIfNeeded();
 +  std::move(pending.done).Run(profile);
 +}
@@ -765,13 +814,30 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +    // that first window only; closing the window and opening again asks.
 +    if (has_window || !recently_unlocked) {
 +      UnlockGrants().erase(grant);
++      GrantWatcher::Get().StopIfIdle();
 +    }
 +  }
 +  return MustAskToUnlock(/*locked=*/true, has_window, recently_unlocked);
 +}
 +
 +bool BlocksWindowCreation(Profile* profile) {
-+  return profile && ShouldAskToUnlock(profile->GetOriginalProfile());
++  if (!profile) {
++    return false;
++  }
++  Profile* const original = profile->GetOriginalProfile();
++  if (!ShouldAskToUnlock(original)) {
++    return false;
++  }
++#if BUILDFLAG(ENABLE_SESSION_SERVICE)
++  // Why: a session restore started after the user passed the prompt can
++  // create its first window after the grant lapsed; refusing it would hit
++  // the CHECK in Chromium's restore code.
++  if (UnlockedThisRun().contains(original->GetPath()) &&
++      SessionRestore::IsRestoring(original)) {
++    return false;
++  }
++#endif
++  return true;
 +}
 +
 +void SetUnlockPrompt(UnlockPrompt prompt) {
