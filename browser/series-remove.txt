@@ -16,9 +16,17 @@ helium/core/disable-password-manager.patch # We want the built-in password manag
 # Phase 3: uBlock -> native blocker. Known dependents to rebase in eg/: helium/ui/ublock-show-in-settings.patch,
 #   helium/core/fixups-component-setup.patch, helium/core/web-push-service.patch, helium/core/connectivity-check.patch,
 #   helium/settings/web-push-settings.patch (found by symbol search; the apply run is the final word)
-# helium/core/ublock-setup-sources.patch # Replaced by the native blocker, which saves about 50-80 MB per profile (D5)
-# helium/core/ublock-install-as-component.patch # Replaced by the native blocker, which saves about 50-80 MB per profile (D5)
-# helium/core/ublock-reconfigure-defaults.patch # Replaced by the native blocker, which saves about 50-80 MB per profile (D5)
-# helium/core/ublock-helium-services.patch # Replaced by the native blocker, which saves about 50-80 MB per profile (D5)
-# helium/core/ublock-dns-uncloaking.patch # Replaced by the native blocker, which saves about 50-80 MB per profile (D5)
-# helium/core/ublock-selector-tokens.patch # Replaced by the native blocker, which saves about 50-80 MB per profile (D5)
+helium/core/ublock-setup-sources.patch # Replaced by the native blocker, which saves about 50-80 MB per profile (D5)
+helium/core/ublock-install-as-component.patch # Replaced by the native blocker, which saves about 50-80 MB per profile (D5)
+helium/core/ublock-reconfigure-defaults.patch # Replaced by the native blocker, which saves about 50-80 MB per profile (D5)
+helium/core/ublock-helium-services.patch # Replaced by the native blocker, which saves about 50-80 MB per profile (D5)
+helium/core/ublock-dns-uncloaking.patch # Replaced by the native blocker, which saves about 50-80 MB per profile (D5)
+helium/core/ublock-selector-tokens.patch # Replaced by the native blocker, which saves about 50-80 MB per profile (D5)
+# P3-09: Helium patches that build on the uBlock patches. Each is replaced by browser/eg/patches/shields/rebase-*.patch
+#   (same change without the uBlock parts, applied after Helium's series), except ublock-show-in-settings, which only
+#   exists to show uBlock in chrome://extensions and goes with it.
+helium/ui/ublock-show-in-settings.patch # Only shows the bundled uBlock in chrome://extensions; uBlock is removed (D5)
+helium/core/fixups-component-setup.patch # Rebased without uBlock: eg/shields/rebase-fixups-component-setup.patch
+helium/core/web-push-service.patch # Rebased without uBlock context: eg/shields/rebase-web-push-service.patch
+helium/core/connectivity-check.patch # Rebased without uBlock context: eg/shields/rebase-connectivity-check.patch
+helium/settings/web-push-settings.patch # Rebased without uBlock context: eg/shields/rebase-web-push-settings.patch

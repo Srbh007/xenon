@@ -1,0 +1,53 @@
+P3-09 (D5). Purpose: keep the helium.services.ublock_assets pref, its settings allowlist entry and
+its two strings from helium/core/ublock-helium-services.patch (removed with uBlock), because Helium's
+services page (chrome://settings) still shows that toggle and later Helium patches use these lines as
+context. Strings reworded for the built-in blocker. The uBlock reload and storage injection parts are dropped. Rebased on the post-Helium tree.
+--- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
++++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
+@@ -502,6 +502,8 @@
+       settings_api::PrefType::kBoolean;
+   (*s_allowlist)[::prefs::kHeliumUpdateFetchingEnabled] =
+       settings_api::PrefType::kBoolean;
++  (*s_allowlist)[::prefs::kHeliumUBlockAssetsEnabled] =
++      settings_api::PrefType::kBoolean;
+   (*s_allowlist)[::prefs::kHeliumServicesOrigin] =
+       settings_api::PrefType::kString;
+   (*s_allowlist)[::prefs::kHeliumServicesConsented] =
+--- a/chrome/browser/ui/browser_ui_prefs.cc
++++ b/chrome/browser/ui/browser_ui_prefs.cc
+@@ -278,6 +278,7 @@
+     registry->RegisterBooleanPref(prefs::kHeliumDidOnboarding, false);
+     registry->RegisterBooleanPref(prefs::kHeliumServicesConsented, false);
+     registry->RegisterBooleanPref(prefs::kHeliumUpdateFetchingEnabled, true);
++    registry->RegisterBooleanPref(prefs::kHeliumUBlockAssetsEnabled, true);
+   }
+ 
+   registry->RegisterBooleanPref(
+--- a/chrome/app/settings_strings.grdp
++++ b/chrome/app/settings_strings.grdp
+@@ -1830,6 +1830,12 @@
+         Helium will automatically check for component updates and install them. We recommend keeping this setting enabled. On Linux, browser updates are handled by your distro's package manager. Please check for Helium package updates at least every week.
+       </message>
+     </if>
++    <message name="IDS_SETTINGS_HELIUM_SERVICES_UBO" desc="Toggle for downloading the built-in ad blocker's filter lists">
++      Download ad-block filter lists
++    </message>
++    <message name="IDS_SETTINGS_HELIUM_SERVICES_UBO_DESCRIPTION" desc="Description of the toggle for downloading the built-in ad blocker's filter lists">
++      Xenon's built-in blocker updates its lists from Xenon's server
++    </message>
+     <message name="IDS_SETTINGS_HELIUM_SERVICES_OVERRIDE" desc="Text input for overriding the Helium services server">
+       Use your own instance of Helium services
+     </message>
+--- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+@@ -2834,6 +2834,10 @@
+       {"heliumUpdatesToggle", IDS_SETTINGS_HELIUM_SERVICES_UPDATE},
+       {"heliumUpdatesToggleDescription",
+         IDS_SETTINGS_HELIUM_SERVICES_UPDATE_DESCRIPTION},
++      {"heliumUboToggle",
++        IDS_SETTINGS_HELIUM_SERVICES_UBO},
++      {"heliumUboToggleDescription",
++        IDS_SETTINGS_HELIUM_SERVICES_UBO_DESCRIPTION},
+       {"heliumOriginOverride", IDS_SETTINGS_HELIUM_SERVICES_OVERRIDE},
+       {"heliumOriginOverrideDescription",
+         IDS_SETTINGS_HELIUM_SERVICES_OVERRIDE_DESCRIPTION},

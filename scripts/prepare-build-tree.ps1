@@ -4,6 +4,8 @@
 .DESCRIPTION
   1. Runs scripts/compose-series.ps1 (Helium's series - series-remove.txt + browser/eg/series -> browser/out/series).
   2. Empties windows/helium-chromium and copies browser/helium/* into it.
+  2b. P3-09: when the composed series no longer has helium/core/ublock-setup-sources.patch, drops the
+     [ublock_origin] section from the copy's deps.ini, so the uBlock zip is not downloaded.
   3. Rebrands the generated copy's name substitution and translations from Helium to Xenon (W2-D5).
   4. Replaces windows/helium-chromium/patches/series with browser/out/series.
   5. Copies browser/eg/patches/* into windows/helium-chromium/patches/eg/ (the composed series already says eg/<path>).
@@ -87,6 +89,22 @@ function Set-XenonBrand {
     Write-Host "rebrand: name substitution now yields Xenon; $total words replaced in $($files.Count) i18n files"
 }
 
+# Why (P3-09): browser/helium/deps.ini is vendored, so the uBlock download is dropped from the
+# generated copy only. Returns $true when the section was found and removed.
+function Remove-IniSection {
+    param([string]$Path, [string]$Section)
+    $lines = [IO.File]::ReadAllLines($Path)
+    $kept = New-Object System.Collections.Generic.List[string]
+    $inside = $false
+    $found = $false
+    foreach ($line in $lines) {
+        if ($line -match '^\s*\[(.+?)\]\s*$') { $inside = ($Matches[1] -ceq $Section); if ($inside) { $found = $true } }
+        if (-not $inside) { $kept.Add($line) }
+    }
+    if ($found) { [IO.File]::WriteAllText($Path, (($kept -join "`n").TrimEnd("`n") + "`n")) }
+    return $found
+}
+
 try {
     # Step 1. Why a child process: compose-series.ps1 calls `exit`, which would end this script too.
     $compose = Join-Path $PSScriptRoot 'compose-series.ps1'
@@ -104,6 +122,17 @@ try {
     New-Item -ItemType Directory -Path $Target -Force | Out-Null
     Get-ChildItem -LiteralPath $Target -Force | Remove-Item -Recurse -Force
     Get-ChildItem -LiteralPath $heliumSrc -Force | Copy-Item -Destination $Target -Recurse -Force
+
+    # Step 2b (P3-09). Why tied to the series: the uBlock sources are needed exactly while
+    # ublock-setup-sources.patch is applied, so the switch in series-remove.txt drives both.
+    $composed = @(foreach ($line in [IO.File]::ReadAllLines($series)) { ($line -replace '(^|\s)#.*$', '').Trim() })
+    if ($composed -cnotcontains 'helium/core/ublock-setup-sources.patch') {
+        if (Remove-IniSection (Join-Path $Target 'deps.ini') 'ublock_origin') {
+            Write-Host "deps.ini: uBlock removed from the series, [ublock_origin] download dropped"
+        } else {
+            Write-Host "deps.ini: no [ublock_origin] section, nothing dropped"
+        }
+    }
 
     # Step 3 (W2-D5).
     Set-XenonBrand $Target

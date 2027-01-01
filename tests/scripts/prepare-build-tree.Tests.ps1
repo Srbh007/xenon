@@ -84,3 +84,32 @@ Describe 'build-stage installer rebrand step' {
     It 'fails when the expected strings are gone' { (Invoke-Script $script).Code | Should Be 1 }
     Remove-TempRoot $temp
 }
+
+Describe 'prepare-build-tree drops the uBlock download with P3-09' {
+    # Why: with the uBlock patches removed from the series, fetching the uBlock zip is wasted time.
+    $temp = New-BuildRoot
+    $tree = Join-Path $temp 'windows\helium-chromium'
+    $remove = Join-Path $temp 'browser\series-remove.txt'
+    $deps = Join-Path $temp 'browser\helium\deps.ini'
+    $before = Read-Text $deps
+
+    It 'drops [ublock_origin] from the copy when ublock-setup-sources.patch is removed' {
+        (Read-Text $remove) | Should Match '(?m)^helium/core/ublock-setup-sources\.patch'
+        $run = Invoke-Script (Join-Path $temp 'scripts\prepare-build-tree.ps1')
+        $run.Code | Should Be 0
+        $text = Read-Text (Join-Path $tree 'deps.ini')
+        $text.Contains('[ublock_origin]') | Should Be $false
+        $text.Contains('uBlock0') | Should Be $false
+        $text.Contains('[onboarding]') | Should Be $true
+        $text.Contains('[search_engines_data]') | Should Be $true
+    }
+    It 'leaves the vendored deps.ini unchanged' { (Read-Text $deps) -ceq $before | Should Be $true }
+    It 'keeps [ublock_origin] while the uBlock patches are still in the series' {
+        $text = (Read-Text $remove) -replace '(?m)^(helium/core/ublock-setup-sources\.patch)', '# $1'
+        [IO.File]::WriteAllText($remove, $text)
+        $run = Invoke-Script (Join-Path $temp 'scripts\prepare-build-tree.ps1')
+        $run.Code | Should Be 0
+        (Read-Text (Join-Path $tree 'deps.ini')).Contains('[ublock_origin]') | Should Be $true
+    }
+    Remove-TempRoot $temp
+}
