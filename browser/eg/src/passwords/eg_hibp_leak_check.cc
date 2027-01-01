@@ -20,11 +20,13 @@
 #include "net/http/http_response_headers.h"
 #include "net/http/http_status_code.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
+#include "net/url_request/redirect_info.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
 #include "services/network/public/mojom/fetch_api.mojom-shared.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
+#include "url/gurl.h"
 
 namespace eg::passwords {
 
@@ -71,8 +73,8 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
         policy {
           cookies_allowed: NO
           setting:
-            "Off when 'warn about leaked passwords' "
-            "(the kPasswordLeakDetectionEnabled pref) is off."
+            "Settings > Xenon > Passwords > 'Warn about leaked passwords' "
+            "(the kPasswordLeakDetectionEnabled pref, on by default)."
           policy_exception_justification: "Not implemented."
         })");
 
@@ -90,10 +92,11 @@ void EgHibpLeakCheck::Start(password_manager::LeakDetectionInitiator initiator,
   DCHECK(!loader_);
   callback_ = std::move(callback);
 
-  std::string utf8_password =
-      base::UTF16ToUTF8(credentials.password_value.value());
+  std::u16string utf16_password = credentials.password_value.value();
+  std::string utf8_password = base::UTF16ToUTF8(utf16_password);
   HibpHash hash = HashPasswordForHibp(utf8_password);
-  // Why: the plaintext copy is not needed once hashed.
+  // Why: the plaintext copies are not needed once hashed.
+  std::ranges::fill(utf16_password, u'\0');
   std::ranges::fill(utf8_password, '\0');
 
   auto request = std::make_unique<network::ResourceRequest>();
@@ -109,6 +112,8 @@ void EgHibpLeakCheck::Start(password_manager::LeakDetectionInitiator initiator,
   loader_ = network::SimpleURLLoader::Create(std::move(request),
                                              kTrafficAnnotation);
   loader_->SetTimeoutDuration(kTimeout);
+  loader_->SetOnRedirectCallback(base::BindRepeating(
+      &EgHibpLeakCheck::OnRedirect, weak_ptr_factory_.GetWeakPtr()));
   loader_->DownloadToString(
       url_loader_factory_.get(),
       base::BindOnce(&EgHibpLeakCheck::OnRangeResponse,
@@ -141,6 +146,19 @@ void EgHibpLeakCheck::OnRangeResponse(std::string suffix,
   }
 
   std::move(callback_).Run(IsLeaked(HibpRangeContains(*body, suffix)));
+}
+
+void EgHibpLeakCheck::OnRedirect(
+    const GURL& url_before_redirect,
+    const net::RedirectInfo& redirect_info,
+    const network::mojom::URLResponseHead& response_head,
+    std::vector<std::string>* removed_headers) {
+  LOG(WARNING) << "EG leak check: HIBP range lookup redirected, not followed";
+  // Why reset first: deleting the loader inside this callback is allowed and
+  // stops the request; the owner may delete this check from the callback.
+  loader_.reset();
+  std::move(callback_).Run(
+      base::unexpected(LeakDetectionError::kInvalidServerResponse));
 }
 
 }  // namespace eg::passwords

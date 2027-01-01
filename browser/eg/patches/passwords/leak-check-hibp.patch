@@ -10,7 +10,7 @@
      "//components/password_manager/core/browser/features:password_features",
 --- a/components/password_manager/core/browser/leak_detection/leak_detection_check_factory_impl.cc
 +++ b/components/password_manager/core/browser/leak_detection/leak_detection_check_factory_impl.cc
-@@ -7,6 +7,7 @@
+@@ -7,10 +7,10 @@
  #include <utility>
  
  #include "build/build_config.h"
@@ -18,7 +18,11 @@
  #include "components/password_manager/core/browser/leak_detection/leak_detection_check_impl.h"
  #include "components/password_manager/core/common/password_manager_features.h"
  #include "components/version_info/channel.h"
-@@ -18,20 +19,6 @@
+-#include "google_apis/google_api_keys.h"
+ #include "services/network/public/cpp/shared_url_loader_factory.h"
+ 
+ #if !BUILDFLAG(IS_ANDROID)
+@@ -18,20 +18,6 @@
  #endif  // !BUILDFLAG(IS_ANDROID)
  
  namespace password_manager {
@@ -39,7 +43,7 @@
  
  LeakDetectionCheckFactoryImpl::LeakDetectionCheckFactoryImpl() = default;
  LeakDetectionCheckFactoryImpl::~LeakDetectionCheckFactoryImpl() = default;
-@@ -43,10 +30,11 @@ LeakDetectionCheckFactoryImpl::TryCreateLeakCheck(
+@@ -43,10 +29,11 @@ LeakDetectionCheckFactoryImpl::TryCreateLeakCheck(
      version_info::Channel channel) const {
    CHECK(identity_manager);
  
@@ -133,7 +137,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/passwords/eg_hibp_leak_check.cc
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,164 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -156,11 +160,13 @@
 +#include "net/http/http_response_headers.h"
 +#include "net/http/http_status_code.h"
 +#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "net/url_request/redirect_info.h"
 +#include "services/network/public/cpp/resource_request.h"
 +#include "services/network/public/cpp/shared_url_loader_factory.h"
 +#include "services/network/public/cpp/simple_url_loader.h"
 +#include "services/network/public/mojom/fetch_api.mojom-shared.h"
 +#include "services/network/public/mojom/url_response_head.mojom.h"
++#include "url/gurl.h"
 +
 +namespace eg::passwords {
 +
@@ -207,8 +213,8 @@
 +        policy {
 +          cookies_allowed: NO
 +          setting:
-+            "Off when 'warn about leaked passwords' "
-+            "(the kPasswordLeakDetectionEnabled pref) is off."
++            "Settings > Xenon > Passwords > 'Warn about leaked passwords' "
++            "(the kPasswordLeakDetectionEnabled pref, on by default)."
 +          policy_exception_justification: "Not implemented."
 +        })");
 +
@@ -226,10 +232,11 @@
 +  DCHECK(!loader_);
 +  callback_ = std::move(callback);
 +
-+  std::string utf8_password =
-+      base::UTF16ToUTF8(credentials.password_value.value());
++  std::u16string utf16_password = credentials.password_value.value();
++  std::string utf8_password = base::UTF16ToUTF8(utf16_password);
 +  HibpHash hash = HashPasswordForHibp(utf8_password);
-+  // Why: the plaintext copy is not needed once hashed.
++  // Why: the plaintext copies are not needed once hashed.
++  std::ranges::fill(utf16_password, u'\0');
 +  std::ranges::fill(utf8_password, '\0');
 +
 +  auto request = std::make_unique<network::ResourceRequest>();
@@ -245,6 +252,8 @@
 +  loader_ = network::SimpleURLLoader::Create(std::move(request),
 +                                             kTrafficAnnotation);
 +  loader_->SetTimeoutDuration(kTimeout);
++  loader_->SetOnRedirectCallback(base::BindRepeating(
++      &EgHibpLeakCheck::OnRedirect, weak_ptr_factory_.GetWeakPtr()));
 +  loader_->DownloadToString(
 +      url_loader_factory_.get(),
 +      base::BindOnce(&EgHibpLeakCheck::OnRangeResponse,
@@ -279,10 +288,23 @@
 +  std::move(callback_).Run(IsLeaked(HibpRangeContains(*body, suffix)));
 +}
 +
++void EgHibpLeakCheck::OnRedirect(
++    const GURL& url_before_redirect,
++    const net::RedirectInfo& redirect_info,
++    const network::mojom::URLResponseHead& response_head,
++    std::vector<std::string>* removed_headers) {
++  LOG(WARNING) << "EG leak check: HIBP range lookup redirected, not followed";
++  // Why reset first: deleting the loader inside this callback is allowed and
++  // stops the request; the owner may delete this check from the callback.
++  loader_.reset();
++  std::move(callback_).Run(
++      base::unexpected(LeakDetectionError::kInvalidServerResponse));
++}
++
 +}  // namespace eg::passwords
 --- /dev/null
 +++ b/chrome/browser/eg/passwords/eg_hibp_leak_check.h
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,72 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -301,14 +323,24 @@
 +#include <memory>
 +#include <optional>
 +#include <string>
++#include <vector>
 +
 +#include "base/memory/scoped_refptr.h"
 +#include "base/memory/weak_ptr.h"
 +#include "components/password_manager/core/browser/leak_detection/leak_detection_check.h"
 +
++class GURL;
++
++namespace net {
++struct RedirectInfo;
++}  // namespace net
++
 +namespace network {
 +class SharedURLLoaderFactory;
 +class SimpleURLLoader;
++namespace mojom {
++class URLResponseHead;
++}  // namespace mojom
 +}  // namespace network
 +
 +namespace eg::passwords {
@@ -328,6 +360,13 @@
 +  // Why the suffix is bound here: it never leaves the PC and the password
 +  // itself is not kept after Start().
 +  void OnRangeResponse(std::string suffix, std::optional<std::string> body);
++
++  // Why: a redirect could send the request to another host, so any redirect
++  // ends the check with an error instead of being followed.
++  void OnRedirect(const GURL& url_before_redirect,
++                  const net::RedirectInfo& redirect_info,
++                  const network::mojom::URLResponseHead& response_head,
++                  std::vector<std::string>* removed_headers);
 +
 +  scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory_;
 +  std::unique_ptr<network::SimpleURLLoader> loader_;

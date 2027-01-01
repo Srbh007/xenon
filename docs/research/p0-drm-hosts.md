@@ -65,7 +65,7 @@ Checked 2026-12-30. Read-only research. Local Helium clone at `c52cabb` (Chromiu
 | `<eg update CDN domain>` (`/stable/appcast.xml`, `/beta/appcast.xml`, `/releases/…`) | WinSparkle appcast and installer | Every `winsparkle_check_interval` (3600 s default) |
 | `<eg-sync domain>` | Sync (our service) | When signed in |
 | `dns.quad9.net` | Secure DNS (D9) | Always |
-| `api.pwnedpasswords.com` | k-anonymity leaked-password check (F28) | Only when the user runs a check |
+| `api.pwnedpasswords.com` | k-anonymity leaked-password check (F28) | After each successful sign-in or password save while the leaked-password setting is on (default on); GET /range/<5 hex chars> only |
 | `edgedl.me.gvt1.com` | Widevine CRX download (Google CDN, codec-licence requirement) | Only if D14 keeps DRM **and** the user consents |
 | `dl.google.com` | Widevine CRX fallback URL | Same |
 | `www.google.com` (path `/dl/release2/chrome_component/` only) | Widevine CRX fallback URL | Same. The test should match on the path, not the whole host |

@@ -7,7 +7,7 @@
     { "host": "objects.githubusercontent.com", "why": "update feed and installer downloads", "when": "update check (daily) and update" },
     { "host": "release-assets.githubusercontent.com", "why": "update feed and installer downloads", "when": "update check (daily) and update" },
     { "host": "dns.quad9.net", "why": "secure DNS resolver, Quad9 (D9)", "when": "always" },
-    { "host": "api.pwnedpasswords.com", "why": "leaked-password check, only the first 5 characters of a hash (F28)", "when": "when the user runs a check" },
+    { "host": "api.pwnedpasswords.com", "why": "leaked-password check, only the first 5 characters of a hash (F28)", "when": "after each successful sign-in or password save, while the leaked-password setting is on (default on); only https://api.pwnedpasswords.com/range/<5 hex chars>" },
     { "host": "edgedl.me.gvt1.com", "why": "Widevine download URLs that our component server hands out (D14)", "when": "only after the user agrees to DRM" },
     { "host": "dl.google.com", "why": "Widevine download URLs that our component server hands out (D14)", "when": "only after the user agrees to DRM" },
     { "host": "www.google.com/dl/release2/chrome_component/", "why": "Widevine download URLs that our component server hands out (D14), this path only", "when": "only after the user agrees to DRM" },
