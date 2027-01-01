@@ -107,18 +107,25 @@ Describe 'ram-harness scripted mode (P3-18)' {
         (Get-FakeProcess $fake).Count | Should Be 0
     }
     It 'refuses -Url values that are not http, https, file or about (no switch injection)' {
-        foreach ($bad in @('javascript:alert(1)', 'https://a.test/x\', 'https://a.test/ --user-data-dir=x', '--user-data-dir=x')) {
+        foreach ($bad in @('javascript:alert(1)', 'https://a.test/x\', 'https://a.test/ --user-data-dir=x', '--user-data-dir=x', 'file:///C:/Windows/win.ini')) {
             $r = Invoke-Script $script ($base + @('-Exe', $fake, '-UserDataDir', (Join-Path $t 'u-url'), '-Url', $bad))
             $r.Code | Should Be 2
-            $r.Text | Should Match 'is not an http, https, file or about address'
+            $r.Text | Should Match 'is not an http, https or about address'
         }
         Test-Path (Join-Path $t 'u-url') | Should Be $false
         # A quote cannot survive the powershell -File hop above, so check it directly.
         $ast = [Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$null)
-        $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-SafeUrl' }, $true)
-        . ([scriptblock]::Create($fn.Extent.Text))
-        Test-SafeUrl 'about:blank"x' | Should Be $false
-        Test-SafeUrl 'file:///C:/pages/a.html' | Should Be $true
+        foreach ($name in 'Test-SafeUrl', 'Get-LongPath') {
+            $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+            . ([scriptblock]::Create($fn.Extent.Text))
+        }
+        $roots = @($t)
+        Test-SafeUrl 'about:blank"x' $roots | Should Be $false
+        Test-SafeUrl ([Uri](Join-Path $t 'pages\a.html')).AbsoluteUri $roots | Should Be $true
+        # Outside the allowed roots, directly or through '..'.
+        Test-SafeUrl 'file:///C:/Windows/win.ini' $roots | Should Be $false
+        Test-SafeUrl (([Uri](Join-Path $t 'pages')).AbsoluteUri + '/../../../Windows/win.ini') $roots | Should Be $false
+        Test-SafeUrl 'file://server/share/a.html' $roots | Should Be $false
     }
     It 'refuses a reused harness folder that contains a link, and leaves the link target alone' {
         $d = Join-Path $t 'u-link'

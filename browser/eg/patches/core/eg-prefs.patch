@@ -315,7 +315,7 @@
 +inline constexpr int kThemeFontScaleDefault = 100;
 +
 +// design/tokens.json color.light.accent; eg_color_tokens.h kLightAccent.
-+inline constexpr char kThemeAccentDefault[] = "#0E7C66";
++inline constexpr char kThemeAccentDefault[] = "#7C3AED";
 +
 +// Called from RegisterLocalState() in chrome/browser/prefs/browser_prefs.cc.
 +void RegisterLocalStatePrefs(PrefRegistrySimple* registry);

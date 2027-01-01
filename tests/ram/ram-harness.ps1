@@ -116,9 +116,23 @@ function Test-LinkInside([string]$Dir) {
 
 # Only http, https, file and about addresses; nothing that could be read as a
 # switch or break the quoting (no leading '-', no quote, space or trailing '\').
-function Test-SafeUrl([string]$Value) {
+# A file address must point inside one of $FileRoots (after '..' and 8.3 names
+# are resolved), so a tab can never open a real profile's files.
+function Test-SafeUrl([string]$Value, [string[]]$FileRoots) {
     if ($Value -notmatch '^(?:(?:https?|file)://[^\s"]+|about:[a-z-]+)$') { return $false }
-    return -not $Value.EndsWith('\')
+    if ($Value.EndsWith('\')) { return $false }
+    if ($Value -notmatch '^file://') { return $true }
+    try {
+        $uri = [Uri]$Value
+        if (-not $uri.IsFile -or $uri.IsUnc) { return $false }
+        $local = Get-LongPath ([Uri]::UnescapeDataString($uri.LocalPath))
+    }
+    catch { return $false }
+    foreach ($root in $FileRoots) {
+        $r = (Get-LongPath $root) + '\'
+        if ($local.StartsWith($r, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
 }
 
 # True when $Path or a folder above it (up to $Stop) is a junction or symlink.
@@ -140,7 +154,12 @@ function Assert-ScriptedInput {
     if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { Stop-Refused "-Exe not found: $Exe" }
     $product = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe).ProductName
     if ($product -ne 'Xenon') { Stop-Refused "-Exe is not a Xenon build (ProductName '$product')" }
-    foreach ($u in $Url) { if (-not (Test-SafeUrl $u)) { Stop-Refused "-Url '$u' is not an http, https, file or about address" } }
+    $fileRoots = @([IO.Path]::GetTempPath(), (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)))
+    foreach ($u in $Url) {
+        if (-not (Test-SafeUrl $u $fileRoots)) {
+            Stop-Refused "-Url '$u' is not an http, https or about address, or a file address inside the temp folder or the repo"
+        }
+    }
 
     if (-not $UserDataDir -or -not [IO.Path]::IsPathRooted($UserDataDir)) { Stop-Refused '-UserDataDir must be a full path' }
     $temp = (Get-LongPath ([IO.Path]::GetTempPath())) + '\'
@@ -148,14 +167,22 @@ function Assert-ScriptedInput {
     if (-not $dir.StartsWith($temp, [StringComparison]::OrdinalIgnoreCase) -or $dir.Length -le $temp.Length) {
         Stop-Refused "-UserDataDir must be a folder inside the temp folder ($temp)"
     }
-    if (Test-LinkOnPath $dir $temp.TrimEnd('\')) { Stop-Refused '-UserDataDir or a folder above it is a link' }
-    if (Test-Path -LiteralPath $dir) {
-        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { Stop-Refused '-UserDataDir is a file' }
-        $items = @(Get-ChildItem -LiteralPath $dir -Force)
-        $marked = Test-Path -LiteralPath (Join-Path $dir $markerName) -PathType Leaf
-        if ($items.Count -gt 0 -and -not $marked) { Stop-Refused '-UserDataDir is not empty and was not made by this harness' }
-        if (Test-LinkInside $dir) { Stop-Refused '-UserDataDir contains a link' }
+    # Any error while looking (access denied, a file vanishing) refuses the run.
+    $problem = $null
+    try {
+        if (Test-LinkOnPath $dir $temp.TrimEnd('\')) { $problem = '-UserDataDir or a folder above it is a link' }
+        elseif (Test-Path -LiteralPath $dir) {
+            if (-not (Test-Path -LiteralPath $dir -PathType Container)) { $problem = '-UserDataDir is a file' }
+            else {
+                $items = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop)
+                $marked = Test-Path -LiteralPath (Join-Path $dir $markerName) -PathType Leaf
+                if ($items.Count -gt 0 -and -not $marked) { $problem = '-UserDataDir is not empty and was not made by this harness' }
+                elseif (Test-LinkInside $dir) { $problem = '-UserDataDir contains a link' }
+            }
+        }
     }
+    catch { $problem = "-UserDataDir could not be checked ($($_.Exception.Message))" }
+    if ($problem) { Stop-Refused $problem }
     return $dir
 }
 
