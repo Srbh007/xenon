@@ -1,0 +1,83 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon Chrome import (P2-12, F30). "readers" holds the blocking file readers
+# and row converters (no browser services) so its unit test runs without a
+# browser; "importer" is the job the welcome and profiles pages start.
+source_set("readers") {
+  visibility = [ ":*" ]
+  sources = [
+    "eg_chrome_addresses.cc",
+    "eg_chrome_addresses.h",
+    "eg_chrome_passwords.cc",
+    "eg_chrome_passwords.h",
+    "eg_chrome_sources.cc",
+    "eg_chrome_sources.h",
+  ]
+  public_deps = [
+    "//base",
+    "//components/autofill/core/browser",
+    "//components/password_manager/core/browser:password_form",
+  ]
+  deps = [
+    "//chrome/common/importer",
+    "//components/password_manager/core/browser:password_string",
+    "//components/password_manager/core/browser/import:csv",
+    "//components/password_manager/core/common",
+    "//components/user_data_importer/common",
+    "//extensions/buildflags",
+    "//sql",
+    "//url",
+  ]
+}
+
+source_set("importer") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_chrome_import.cc",
+    "eg_chrome_import.h",
+  ]
+  public_deps = [
+    ":readers",
+    "//base",
+  ]
+  deps = [
+    "//chrome/browser:browser_process",
+    "//chrome/browser/autofill",
+    "//chrome/browser/importer",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_util",
+    "//chrome/browser/profiles/keep_alive",
+    "//chrome/common/importer",
+    "//components/autofill/core/browser",
+    "//components/password_manager/core/browser:password_form",
+    "//components/password_manager/core/browser/import:csv",
+    "//components/password_manager/core/common",
+    "//components/password_manager/services/csv_password:service",
+    "//components/prefs",
+    "//components/user_data_importer/common",
+    "//content/public/browser",
+    "//extensions/buildflags",
+    "//mojo/public/cpp/bindings",
+  ]
+}
+
+# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
+# comes later; the target is ready for that one-line dep.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_chrome_import_unittest.cc" ]
+  deps = [
+    ":readers",
+    "//base",
+    "//components/autofill/core/browser",
+    "//components/password_manager/core/browser:password_form",
+    "//components/password_manager/core/browser/import:csv",
+    "//sql",
+    "//testing/gtest",
+    "//url",
+  ]
+}
