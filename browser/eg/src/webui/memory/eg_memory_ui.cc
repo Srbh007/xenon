@@ -25,6 +25,11 @@ namespace eg {
 EgMemoryUIConfig::EgMemoryUIConfig()
     : DefaultWebUIConfig(content::kChromeUIScheme, webui::kMemoryHost) {}
 
+bool EgMemoryUIConfig::IsWebUIEnabled(
+    content::BrowserContext* browser_context) {
+  return true;
+}
+
 EgMemoryUI::EgMemoryUI(content::WebUI* web_ui)
     : ui::MojoWebUIController(web_ui) {
   // Why SetupWebUIDataSource: Chromium's default CSP (trusted types, no

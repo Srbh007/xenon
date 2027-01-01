@@ -292,7 +292,7 @@ int ShieldsRank(const base::Value& setting) {
 
 bool IsHexColor(std::string_view text) {
   return text.size() == 7 && text[0] == '#' &&
-         std::all_of(text.begin() + 1, text.end(), base::IsHexDigit<char>);
+         std::ranges::all_of(text.substr(1), base::IsHexDigit<char>);
 }
 
 std::u16string CapProfileName(std::u16string name) {

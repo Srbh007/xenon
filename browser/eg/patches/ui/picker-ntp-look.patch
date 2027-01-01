@@ -43,86 +43,176 @@
      <script type="module" src="profile_picker.js"></script>
 --- a/chrome/browser/resources/signin/profile_picker/profile_picker_shared.css
 +++ b/chrome/browser/resources/signin/profile_picker/profile_picker_shared.css
-@@ -120,3 +120,53 @@
-     border-top-color: var(--cr-separator-color);
-   }
+@@ -11,34 +11,42 @@
+ 
+ :host {
+   --profile-card-avatar-icon-size: 74px;
+-  --text-font-size: 1.16em;
++  --text-font-size: var(--eg-size-2);  /* EG (build 5) */
+   --scrollbar-width: 4px;
+-  --scrollbar-background: var(--google-grey-100);
+-  --footer-spacing: 40px;
+-  --profile-card-hover-color: var(--google-grey-100);
+-  --profile-item-height: 178px;
+-  --profile-item-width: 162px;
++  --scrollbar-background: var(--eg-fill-4);  /* EG (build 5) */
++  --footer-spacing: var(--eg-space-6);  /* EG (build 5) */
++  --profile-card-hover-color: var(--eg-fill-2);  /* EG (build 5) */
++  --profile-item-height: 184px;  /* EG (build 5) */
++  --profile-item-width: 168px;  /* EG (build 5) */
++  --cr-primary-text-color: var(--eg-text);  /* EG (build 5) */
++  --cr-secondary-text-color: var(--eg-text-muted);  /* EG (build 5) */
++  --cr-focus-outline-color: var(--eg-focus);  /* EG (build 5) */
++  --cr-button-height: var(--eg-control-height);  /* EG (build 5) */
++  font-family: var(--eg-font-ui);  /* EG (build 5) */
  }
-+
-+/* EG (build 5): the Xenon look (design/tokens.json, docs/design.md). Only
-+ * token variables; they come from chrome://resources/css/eg_tokens.css on
-+ * the page and inherit into this shadow root. */
-+:host {
-+  --cr-primary-text-color: var(--eg-text);
-+  --cr-secondary-text-color: var(--eg-text-muted);
-+  --cr-focus-outline-color: var(--eg-focus);
-+  --cr-button-height: var(--eg-control-height);
-+  --text-font-size: var(--eg-size-2);
-+  --scrollbar-background: var(--eg-fill-4);
-+  --footer-spacing: var(--eg-space-6);
-+  --profile-card-hover-color: var(--eg-fill-2);
-+  --profile-item-height: 184px;
-+  --profile-item-width: 168px;
-+  font-family: var(--eg-font-ui);
+ 
+ .title {
+-  color: var(--cr-primary-text-color);
+-  font-size: 1.85em;
+-  font-weight: normal;
++  color: var(--eg-text);  /* EG (build 5) */
++  font-size: var(--eg-size-4);  /* EG (build 5) */
++  font-weight: var(--eg-weight-display);  /* EG (build 5) */
+   margin-block-end: 20px;
+   margin-block-start: 20px;
++  letter-spacing: var(--eg-tracking-4);  /* EG (build 5) */
++  line-height: var(--eg-line-height-4);  /* EG (build 5) */
+ }
+ 
+ .subtitle {
+-  color: var(--cr-secondary-text-color);
++  color: var(--eg-text-muted);  /* EG (build 5) */
+   font-size: var(--text-font-size);
+   font-weight: normal;
+   margin-block-end: 15px;
+   margin-block-start: 15px;
++  line-height: var(--eg-line-height-2);  /* EG (build 5) */
+ }
+ 
+ .profile-card-info {
+   --profile-card-info-height: 52px;
+-  color: var(--cr-primary-text-color);
++  color: var(--eg-text);  /* EG (build 5) */
+   height: 20px;
+   overflow: hidden;
+   position: absolute;
+@@ -48,8 +56,8 @@
+ }
+ 
+ .profile-card-info.prominent-text {
+-  font-size: var(--text-font-size);
+-  font-weight: 500;
++  font-size: var(--eg-size-2);  /* EG (build 5) */
++  font-weight: var(--eg-weight-strong);  /* EG (build 5) */
+   padding: 16px;
+   width: 130px;
+ }
+@@ -71,6 +79,7 @@
+ 
+ .footer.division-line {
+   border-top: 1px solid var(--google-grey-300);
++  border-top-color: var(--eg-border);  /* EG (build 5) */
+ }
+ 
+ .custom-scrollbar::-webkit-scrollbar {
+@@ -109,7 +118,6 @@
+   width: calc(var(--profile-card-avatar-icon-size) + 2 * (var(--avatar-ring-gap) + var(--avatar-ring-thickness)));
+ }
+ 
+-
+ @media (prefers-color-scheme: dark) {
+   :host {
+     --scrollbar-background: var(--google-grey-800);
+@@ -117,6 +125,17 @@
+   }
+ 
+   .footer.division-line {
+-    border-top-color: var(--cr-separator-color);
++    border-top-color: var(--eg-border);  /* EG (build 5) */
++  }
 +}
 +
++/* EG (build 5): the Xenon look (design/tokens.json, docs/design.md), set
++ * in the rules above (marked EG). Only token variables; they come from
++ * chrome://resources/css/eg_tokens.css on the page and inherit into this
++ * shadow root. */
 +@media (prefers-color-scheme: dark) {
 +  :host {
 +    --scrollbar-background: var(--eg-fill-4);
 +    --profile-card-hover-color: var(--eg-fill-2);
-+  }
-+}
-+
-+.title {
-+  color: var(--eg-text);
-+  font-size: var(--eg-size-4);
-+  font-weight: var(--eg-weight-display);
-+  letter-spacing: var(--eg-tracking-4);
-+  line-height: var(--eg-line-height-4);
-+}
-+
-+.subtitle {
-+  color: var(--eg-text-muted);
-+  line-height: var(--eg-line-height-2);
-+}
-+
-+.profile-card-info {
-+  color: var(--eg-text);
-+}
-+
-+.profile-card-info.prominent-text {
-+  font-size: var(--eg-size-2);
-+  font-weight: var(--eg-weight-strong);
-+}
-+
-+.footer.division-line {
-+  border-top-color: var(--eg-border);
-+}
+   }
+ }
 --- a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.css
 +++ b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.css
-@@ -181,3 +181,85 @@
+@@ -29,7 +29,7 @@
+   flex-flow: column;
+   height: calc(100% - var(--cr-button-height) - 2 * var(--footer-spacing));
+   justify-content: center;
+-  row-gap: 30px;
++  row-gap: var(--eg-space-6);  /* EG (build 5) */
+ }
+ 
+ .title-container {
+@@ -101,12 +101,15 @@
+ .profile-item {
+   align-items: center;
+   background-color: var(--profile-item-background);
+-  border-radius: 8px;
++  border: 1px solid var(--eg-border);  /* EG (build 5) */
++  border-radius: var(--eg-radius-xl);  /* EG (build 5) */
++  box-shadow: var(--eg-shadow-inset), var(--eg-shadow-sm);  /* EG (build 5) */
+   display: flex;
+   flex-direction: column;
+   height: var(--profile-item-height);
+   justify-content: center;
+   margin: var(--profile-item-margin);
++  transition: transform var(--eg-motion-normal) var(--eg-ease);  /* EG */
+   width: var(--profile-item-width);
+ }
+ 
+@@ -120,7 +123,7 @@
+ #addProfile.profile-item {
+   --cr-hover-background-color: none;
+   background-color: transparent;
+-  border: var(--profile-item-border-width) dashed var(--google-grey-300);
++  border: 1px dashed var(--eg-border-strong);  /* EG (build 5) */
+   box-shadow: none;
+   position: relative;
+ }
+@@ -133,8 +136,8 @@
+ cr-icon[icon='profiles:add-custom'] {
+   --iron-icon-height: var(--profile-card-avatar-icon-size);
+   --iron-icon-width: var(--profile-card-avatar-icon-size);
+-  --iron-icon-fill-color: var(--google-grey-100);
+-  --iron-icon-stroke-color: var(--google-grey-700);
++  --iron-icon-fill-color: var(--eg-fill-3);  /* EG (build 5) */
++  --iron-icon-stroke-color: var(--eg-text-muted);  /* EG (build 5) */
+ }
+ 
+ #browseAsGuestButton > cr-icon {
+@@ -160,6 +163,8 @@
+   justify-content: flex-end;
+   margin-inline-end: var(--footer-spacing);
+   margin-inline-start: auto;
++  color: var(--eg-text-muted);  /* EG (build 5) */
++  font-size: var(--eg-size-1);  /* EG (build 5) */
+ }
+ 
+ @media (prefers-color-scheme: dark) {
+@@ -181,3 +186,58 @@
      --iron-icon-stroke-color: rgb(48, 48, 50);
    }
  }
 +
-+/* EG (build 5): the Xenon look. Cards are one surface level with the
-+ * radius of that level; the hover lift animates transform only. */
++/* EG (build 5): the Xenon look, also in the rules above (marked EG). Cards
++ * are one surface level with the radius of that level; the hover lift
++ * animates transform only. */
 +:host,
 +:host([is-refreshed-ui_]) {
 +  --profile-item-background: var(--eg-surface);
 +  --profile-item-margin: var(--eg-space-2);
 +  --picker-logo-height: 48px;
-+}
-+
-+.flex-container {
-+  row-gap: var(--eg-space-6);
-+}
-+
-+.profile-item,
-+#addProfile.profile-item {
-+  border: 1px solid var(--eg-border);
-+  border-radius: var(--eg-radius-xl);
-+  box-shadow: var(--eg-shadow-inset), var(--eg-shadow-sm);
-+  transition: transform var(--eg-motion-normal) var(--eg-ease);
 +}
 +
 +.profile-item:hover {
@@ -135,17 +225,6 @@
 +  outline-offset: var(--eg-focus-ring);
 +}
 +
-+#addProfile.profile-item {
-+  background-color: transparent;
-+  border: 1px dashed var(--eg-border-strong);
-+  box-shadow: none;
-+}
-+
-+cr-icon[icon='profiles:add-custom'] {
-+  --iron-icon-fill-color: var(--eg-fill-3);
-+  --iron-icon-stroke-color: var(--eg-text-muted);
-+}
-+
 +#browseAsGuestButton {
 +  border: 1px solid var(--eg-border-strong);
 +  border-radius: var(--eg-radius-full);
@@ -153,11 +232,6 @@
 +  font-weight: var(--eg-weight-strong);
 +  min-height: var(--eg-control-height);
 +  padding-inline: var(--eg-space-5);
-+}
-+
-+#ask-on-startup-container {
-+  color: var(--eg-text-muted);
-+  font-size: var(--eg-size-1);
 +}
 +
 +@media (prefers-color-scheme: dark) {
@@ -187,26 +261,48 @@
 +}
 --- a/chrome/browser/resources/signin/profile_picker/profile_card.css
 +++ b/chrome/browser/resources/signin/profile_picker/profile_card.css
-@@ -136,3 +136,33 @@
+@@ -46,11 +46,11 @@
+   --domain-icon-size: 24px;
+   --domain-icon-border-size: 2px;
+   align-items: center;
+-  background-color: white;
++  background-color: var(--eg-surface);  /* EG (build 5) */
+   border:
+     var(--domain-icon-border-size) solid var(--profile-card-hover-color);
+   border-radius: 50%;
+-  box-shadow: 0 0 2px rgba(60, 64, 67, 0.12), 0 0 6px rgba(60, 64, 67, 0.15);
++  box-shadow: var(--eg-shadow-sm);  /* EG (build 5) */
+   display: flex;
+   height: var(--domain-icon-size);
+   inset-inline-end: -6px;
+@@ -59,10 +59,11 @@
+   top: calc(var(--profile-card-avatar-icon-size) - var(--domain-icon-size)
+     - var(--domain-icon-border-size));
+   width: var(--domain-icon-size);
++  border-color: var(--eg-surface);  /* EG (build 5) */
+ }
+ 
+ cr-icon {
+-  --iron-icon-fill-color: var(--google-grey-700);
++  --iron-icon-fill-color: var(--eg-text-muted);  /* EG (build 5) */
+ }
+ 
+ #forceSigninContainer {
+@@ -101,6 +102,7 @@
+   right: 0;
+   top: 38px;
+   width: 0;
++  border-bottom-color: var(--eg-border-strong);  /* EG (build 5) */
+ }
+ 
+ cr-input[focused_] + #hoverUnderline {
+@@ -136,3 +138,20 @@
      border-color: var(--google-grey-700);
    }
  }
 +
-+/* EG (build 5): the Xenon look; token colours only. */
-+#iconContainer {
-+  background-color: var(--eg-surface);
-+  border-color: var(--eg-surface);
-+  box-shadow: var(--eg-shadow-sm);
-+}
-+
-+cr-icon {
-+  --iron-icon-fill-color: var(--eg-text-muted);
-+}
-+
-+#hoverUnderline {
-+  border-bottom-color: var(--eg-border-strong);
-+}
-+
++/* EG (build 5): the Xenon look; token colours only (also in the rules
++ * above, marked EG). */
 +@media (prefers-color-scheme: dark) {
 +  #iconContainer {
 +    background-color: var(--eg-surface);
@@ -235,15 +331,69 @@
  </html>
 --- a/chrome/browser/resources/new_tab_page/app.css
 +++ b/chrome/browser/resources/new_tab_page/app.css
-@@ -609,3 +609,47 @@
- :host(:not([show-background-image_])) #rhsContent {
-   background-color: var(--color-new-tab-page-background);
+@@ -14,7 +14,7 @@
+     --color-new-tab-page-common-input-placeholder
+   );
+   --cr-focus-outline-color: var(--color-new-tab-page-focus-ring);
+-  --cr-searchbox-height: 48px;
++  --cr-searchbox-height: var(--eg-control-height-lg);
+   --cr-searchbox-shadow: 0 1px 6px 0 var(--color-searchbox-shadow);
+   --cr-searchbox-icon-left-position: 12px;
+   --cr-searchbox-icon-size-in-searchbox: 20px;
+@@ -28,8 +28,8 @@
+     var(--color-new-tab-page-menu-outer-shadow) 0 2px 6px 2px;
+   --ntp-module-width: 360px;
+   --ntp-module-layout-width: 360px;
+-  --ntp-module-border-radius: 16px;
+-  --ntp-module-item-border-radius: 12px;
++  --ntp-module-border-radius: var(--eg-radius-xl);
++  --ntp-module-item-border-radius: var(--eg-radius-lg);
+   --ntp-protected-icon-background-color: transparent;
+   --ntp-protected-icon-background-color-hovered: rgba(255, 255, 255, 0.1);
+   --ntp-scrim-opacity_: 1;
+@@ -40,6 +40,10 @@
+    * AndroidFontLookupImpl downloads them from GMSCore. */
+   font-family: 'Google Sans Text', 'Google Sans', Arial, sans-serif;
+ </if>
++  /* EG (build 5): the Xenon look (design/tokens.json, docs/design.md). */
++  color: var(--eg-text);
++  font-family: var(--eg-font-ui);
++  letter-spacing: var(--eg-tracking-2);
  }
-+
+ 
+ /**
+@@ -182,9 +186,9 @@
+ }
+ 
+ #searchboxContainer {
+-  --cr-focus-outline-color: var(--color-searchbox-results-icon-focused-outline);
++  --cr-focus-outline-color: var(--eg-focus);
+   display: inherit;
+-  margin-bottom: 16px;
++  margin-bottom: var(--eg-space-6);
+   position: relative;
+   z-index: 2;
+ }
+@@ -606,6 +610,32 @@
+   z-index: 1;
+ }
+ 
 +/* EG (build 5): the Xenon look (design/tokens.json, docs/design.md). Maps
 + * the NTP's colour variables to the Xenon tokens, which come from
 + * chrome://resources/css/eg_tokens.css on the page. A user's background
 + * image or installed theme keeps its own colours. */
+ :host(:not([show-background-image_])) #rhsContent {
+-  background-color: var(--color-new-tab-page-background);
++  background:
++    radial-gradient(760px 520px at 8% -8%,
++        color-mix(in srgb, var(--eg-accent) 24%, transparent),
++        transparent 70%),
++    radial-gradient(680px 560px at 96% 4%,
++        color-mix(in srgb, var(--eg-accent-2) 16%, transparent),
++        transparent 70%),
++    var(--eg-bg);
++}
++
 +:host(:not([show-background-image_])) {
 +  --color-new-tab-page-background: var(--eg-bg);
 +  --color-new-tab-page-most-visited-foreground: var(--eg-text);
@@ -257,29 +407,4 @@
 +  --color-searchbox-foreground: var(--eg-text);
 +  --color-searchbox-placeholder: var(--eg-text-subtle);
 +  --color-searchbox-shadow: var(--eg-fill-4);
-+}
-+
-+:host {
-+  --cr-searchbox-height: var(--eg-control-height-lg);
-+  --ntp-module-border-radius: var(--eg-radius-xl);
-+  --ntp-module-item-border-radius: var(--eg-radius-lg);
-+  color: var(--eg-text);
-+  font-family: var(--eg-font-ui);
-+  letter-spacing: var(--eg-tracking-2);
-+}
-+
-+:host(:not([show-background-image_])) #rhsContent {
-+  background:
-+    radial-gradient(760px 520px at 8% -8%,
-+        color-mix(in srgb, var(--eg-accent) 24%, transparent),
-+        transparent 70%),
-+    radial-gradient(680px 560px at 96% 4%,
-+        color-mix(in srgb, var(--eg-accent-2) 16%, transparent),
-+        transparent 70%),
-+    var(--eg-bg);
-+}
-+
-+#searchboxContainer {
-+  --cr-focus-outline-color: var(--eg-focus);
-+  margin-bottom: var(--eg-space-6);
-+}
+ }

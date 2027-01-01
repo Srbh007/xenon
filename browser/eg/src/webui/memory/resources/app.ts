@@ -19,6 +19,10 @@ export class EgMemoryAppElement extends CrLitElement {
     return 'eg-memory-app';
   }
 
+  override render() {
+    return getHtml.bind(this)();
+  }
+
   static override get properties() {
     return {
       data_: {type: Object},
@@ -39,10 +43,6 @@ export class EgMemoryAppElement extends CrLitElement {
   // only, no page-local colours).
   override createRenderRoot() {
     return this;
-  }
-
-  override render() {
-    return getHtml.bind(this)();
   }
 
   override connectedCallback() {
@@ -106,6 +106,10 @@ export class EgMemoryAppElement extends CrLitElement {
       return 'scaleX(0)';
     }
     return `scaleX(${Math.min(1, data.totalMb / data.budgetMb)})`;
+  }
+
+  protected metricsAvailable_(): boolean {
+    return !!this.data_ && this.data_.metricsAvailable;
   }
 
   protected profileName_(egProfileId: string): string {

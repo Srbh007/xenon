@@ -147,6 +147,18 @@ export class EgProfilesAppElement extends CrLitElement {
         .map(([name, profiles]) => ({name, profiles}));
   }
 
+  protected isEditing_(p: ProfileInfo): boolean {
+    return this.editingId_ === p.egProfileId;
+  }
+
+  protected canLock_(): boolean {
+    return !!this.data_ && this.data_.canLock;
+  }
+
+  protected profiles_(): ProfileInfo[] {
+    return this.data_ ? this.data_.profiles : [];
+  }
+
   protected profileName_(id: string): string {
     return this.data_?.profiles.find(p => p.egProfileId === id)?.name ?? '';
   }
@@ -223,7 +235,7 @@ export class EgProfilesAppElement extends CrLitElement {
     this.groupDraft_ = p.group;
     this.groupError_ = '';
     this.updateComplete.then(() => {
-      this.shadowRoot!.querySelector<HTMLInputElement>('#group-input')
+      this.shadowRoot.querySelector<HTMLInputElement>('#group-input')
           ?.focus();
     });
   }
@@ -280,7 +292,7 @@ export class EgProfilesAppElement extends CrLitElement {
 
   private focusButton_(id: string) {
     this.updateComplete.then(() => {
-      this.shadowRoot!.querySelector<HTMLElement>(`[data-focus="${id}"]`)
+      this.shadowRoot.querySelector<HTMLElement>(`[data-focus="${id}"]`)
           ?.focus();
     });
   }
@@ -309,7 +321,7 @@ export class EgProfilesAppElement extends CrLitElement {
     this.rulesDirty_ = true;
     const index = this.rules_.length - 1;
     this.updateComplete.then(() => {
-      this.shadowRoot!.querySelector<HTMLInputElement>(`#pattern-${index}`)
+      this.shadowRoot.querySelector<HTMLInputElement>(`#pattern-${index}`)
           ?.focus();
     });
   }
@@ -373,7 +385,7 @@ export class EgProfilesAppElement extends CrLitElement {
     if (firstBad >= 0) {
       this.status_ = 'Some rules need a fix before saving.';
       this.updateComplete.then(() => {
-        this.shadowRoot!.querySelector<HTMLInputElement>(`#pattern-${firstBad}`)
+        this.shadowRoot.querySelector<HTMLInputElement>(`#pattern-${firstBad}`)
             ?.focus();
       });
       return;

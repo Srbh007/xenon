@@ -8,6 +8,7 @@
 #include <array>
 #include <utility>
 
+#include "base/containers/span.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/strings/string_number_conversions.h"
@@ -291,17 +292,23 @@ std::optional<std::vector<uint8_t>> SealWithParams(
   std::copy(salt.begin(), salt.end(), out.begin() + kSaltAt);
   std::copy(nonce.begin(), nonce.end(), out.begin() + kNonceAt);
 
+  // The header (with the nonce in it) is the associated data; the sealed
+  // text and tag follow it.
+  const base::span<uint8_t> all(out);
+  const base::span<uint8_t> sealed = all.subspan(kHeaderBytes);
+  const base::span<const uint8_t> header = all.first(kHeaderBytes);
+  const base::span<const uint8_t> nonce_in =
+      all.subspan(kNonceAt, kNonceBytes);
+  const base::span<const uint8_t> plain = base::as_byte_span(plaintext);
   bssl::ScopedEVP_AEAD_CTX ctx;
   size_t written = 0;
   const bool ok =
       EVP_AEAD_CTX_init(ctx.get(), EVP_aead_xchacha20_poly1305(), key->data(),
                         key->size(), EVP_AEAD_DEFAULT_TAG_LENGTH,
                         nullptr) == 1 &&
-      EVP_AEAD_CTX_seal(
-          ctx.get(), out.data() + kHeaderBytes, &written,
-          out.size() - kHeaderBytes, out.data() + kNonceAt, kNonceBytes,
-          reinterpret_cast<const uint8_t*>(plaintext.data()), plaintext.size(),
-          out.data(), kHeaderBytes) == 1;
+      EVP_AEAD_CTX_seal(ctx.get(), sealed.data(), &written, sealed.size(),
+                        nonce_in.data(), nonce_in.size(), plain.data(),
+                        plain.size(), header.data(), header.size()) == 1;
   OPENSSL_cleanse(key->data(), key->size());
   if (!ok || written != plaintext.size() + kTagBytes) {
     return std::nullopt;
@@ -351,25 +358,29 @@ base::expected<std::string, OpenError> Open(base::span<const uint8_t> file,
     return base::unexpected(OpenError::kWrongPassphraseOrDamaged);
   }
 
-  const size_t cipher_bytes = file.size() - kHeaderBytes;
-  std::string plain(cipher_bytes, '\0');
+  const base::span<const uint8_t> header = file.first(kHeaderBytes);
+  const base::span<const uint8_t> nonce = file.subspan(kNonceAt, kNonceBytes);
+  const base::span<const uint8_t> sealed = file.subspan(kHeaderBytes);
+  std::string plain(sealed.size(), '\0');
+  const base::span<uint8_t> plain_bytes = base::as_writable_byte_span(plain);
   bssl::ScopedEVP_AEAD_CTX ctx;
   size_t written = 0;
   const bool ok =
       EVP_AEAD_CTX_init(ctx.get(), EVP_aead_xchacha20_poly1305(), key->data(),
                         key->size(), EVP_AEAD_DEFAULT_TAG_LENGTH,
                         nullptr) == 1 &&
-      EVP_AEAD_CTX_open(ctx.get(), reinterpret_cast<uint8_t*>(plain.data()),
-                        &written, plain.size(), file.data() + kNonceAt,
-                        kNonceBytes, file.data() + kHeaderBytes, cipher_bytes,
-                        file.data(), kHeaderBytes) == 1;
+      EVP_AEAD_CTX_open(ctx.get(), plain_bytes.data(), &written,
+                        plain_bytes.size(), nonce.data(), nonce.size(),
+                        sealed.data(), sealed.size(), header.data(),
+                        header.size()) == 1;
   OPENSSL_cleanse(key->data(), key->size());
   if (!ok) {
     OPENSSL_cleanse(plain.data(), plain.size());
     return base::unexpected(OpenError::kWrongPassphraseOrDamaged);
   }
   // Why cleanse first: resize() keeps the tail bytes in the buffer.
-  OPENSSL_cleanse(plain.data() + written, plain.size() - written);
+  const base::span<uint8_t> tail = plain_bytes.subspan(written);
+  OPENSSL_cleanse(tail.data(), tail.size());
   plain.resize(written);
   return plain;
 }

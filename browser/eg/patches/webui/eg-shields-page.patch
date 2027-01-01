@@ -662,7 +662,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/resources/app.html.ts
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,103 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -673,14 +673,10 @@
 +import {html, nothing} from '//resources/lit/v3_0/lit.rollup.js';
 +
 +import type {EgShieldsAppElement} from './app.js';
-+import {ShieldsMode} from './eg_pages.mojom-webui.js';
-+import type {FilterListInfo, ShieldsSite} from './eg_pages.mojom-webui.js';
-+
-+const MODES: ShieldsMode[] =
-+    [ShieldsMode.kStandard, ShieldsMode.kStrict, ShieldsMode.kOff];
++import type {FilterListInfo, ShieldsMode, ShieldsSite} from
++    './eg_pages.mojom-webui.js';
 +
 +export function getHtml(this: EgShieldsAppElement) {
-+  const data = this.data_;
 +  // clang-format off
 +  return html`
 +<main class="eg-page eg-stack" aria-busy="${this.loadState_ === 'loading'}">
@@ -694,17 +690,17 @@
 +      Shields settings could not be read. Reload the page to try again.
 +    </p>` : ''}
 +
-+  ${data ? html`
++  ${this.data_ ? html`
 +  <section class="eg-panel eg-stack" aria-labelledby="all-title">
 +    <h2 id="all-title">This profile</h2>
 +    <label class="eg-row">
-+      <input type="checkbox" role="switch" .checked="${data.enabled}"
++      <input type="checkbox" role="switch" .checked="${this.data_.enabled}"
 +          @change="${this.onEnabledChange_}">
 +      <span>Block ads and trackers</span>
 +    </label>
 +    <p class="eg-muted">
-+      ${data.countsAvailable ?
-+          `${data.blockedTotal} requests blocked since the browser started.` :
++      ${this.data_.countsAvailable ?
++          `${this.data_.blockedTotal} requests blocked since the browser started.` :
 +          'Blocked counts appear once the blocker is running.'}
 +    </p>
 +  </section>
@@ -730,15 +726,15 @@
 +          <li>
 +            <span>${site.origin}</span>
 +            <select class="eg-input" aria-label="Shields for ${site.origin}"
-+                .value="${String(site.mode)}"
-+                @change="${(e: Event) => this.onSiteModeChange_(site, e)}">
-+              ${MODES.map(mode => html`
++                .value="${String(site.mode)}" data-origin="${site.origin}"
++                @change="${this.onSiteModeChange_}">
++              ${this.modes_.map((mode: ShieldsMode) => html`
 +                <option value="${mode}" ?selected="${mode === site.mode}">
 +                  ${this.modeLabel_(mode)}
 +                </option>`)}
 +            </select>
 +            <span class="eg-muted">
-+              ${data.countsAvailable ? `${site.blockedCount} blocked` : ''}
++              ${this.countsAvailable_() ? `${site.blockedCount} blocked` : ''}
 +            </span>
 +          </li>`)}
 +      </ul>` : html`
@@ -751,11 +747,11 @@
 +    <h2 id="lists-title">Filter lists</h2>
 +    <p class="eg-muted">
 +      Last update: ${this.dateLabel_(this.lastUpdate_())}.
-+      ${this.updateLabel_(data.updateHours)}.
++      ${this.updateLabel_(this.data_.updateHours)}.
 +    </p>
-+    ${data.filterLists.length ? html`
++    ${this.data_.filterLists.length ? html`
 +      <ul class="eg-list">
-+        ${data.filterLists.map((list: FilterListInfo) => html`
++        ${this.data_.filterLists.map((list: FilterListInfo) => html`
 +          <li>
 +            <span>${list.id}</span>
 +            <span class="eg-muted">${list.enabled ? 'On' : 'Off'}</span>
@@ -772,7 +768,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/resources/app.ts
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,194 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -795,6 +791,10 @@
 +    return 'eg-shields-app';
 +  }
 +
++  override render() {
++    return getHtml.bind(this)();
++  }
++
 +  static override get properties() {
 +    return {
 +      data_: {type: Object},
@@ -815,16 +815,15 @@
 +  protected accessor newSite_: string = '';
 +  protected accessor newSiteError_: string = '';
 +  protected accessor status_: string = '';
++  // The modes a site's select offers, in this order.
++  protected readonly modes_: ShieldsMode[] =
++      [ShieldsMode.kStandard, ShieldsMode.kStrict, ShieldsMode.kOff];
 +  private listenerId_: number|null = null;
 +
 +  // Why light DOM: the shared classes of design/global.css must reach the
 +  // page's markup (rule B7).
 +  override createRenderRoot() {
 +    return this;
-+  }
-+
-+  override render() {
-+    return getHtml.bind(this)();
 +  }
 +
 +  override connectedCallback() {
@@ -868,19 +867,26 @@
 +    ShieldsBrowserProxy.getInstance().handler.setShieldsEnabled(enabled);
 +  }
 +
-+  // A site's mode select (Standard, Strict, Off). On failure the select
-+  // goes back to the saved mode.
-+  protected async onSiteModeChange_(site: ShieldsSite, e: Event) {
++  // A site's mode select (Standard, Strict, Off); data-origin names the
++  // row. On failure the select goes back to the saved mode.
++  protected async onSiteModeChange_(e: Event) {
 +    const select = e.target as HTMLSelectElement;
++    const origin = select.dataset['origin'] || '';
++    const site = this.rows_.find(row => row.origin === origin);
++    if (!site) {
++      return;
++    }
 +    const mode = Number(select.value) as ShieldsMode;
-+    if (await this.setMode_(site.origin, mode)) {
++    if (await this.setMode_(origin, mode)) {
 +      this.rows_ = this.rows_.map(
-+          row => row.origin === site.origin ?
-+              Object.assign({}, row, {mode}) :
-+              row);
++          row => row.origin === origin ? Object.assign({}, row, {mode}) : row);
 +    } else {
 +      select.value = String(site.mode);
 +    }
++  }
++
++  protected countsAvailable_(): boolean {
++    return !!this.data_ && this.data_.countsAvailable;
 +  }
 +
 +  protected onNewSiteInput_(e: Event) {

@@ -8,14 +8,10 @@
 import {html, nothing} from '//resources/lit/v3_0/lit.rollup.js';
 
 import type {EgShieldsAppElement} from './app.js';
-import {ShieldsMode} from './eg_pages.mojom-webui.js';
-import type {FilterListInfo, ShieldsSite} from './eg_pages.mojom-webui.js';
-
-const MODES: ShieldsMode[] =
-    [ShieldsMode.kStandard, ShieldsMode.kStrict, ShieldsMode.kOff];
+import type {FilterListInfo, ShieldsMode, ShieldsSite} from
+    './eg_pages.mojom-webui.js';
 
 export function getHtml(this: EgShieldsAppElement) {
-  const data = this.data_;
   // clang-format off
   return html`
 <main class="eg-page eg-stack" aria-busy="${this.loadState_ === 'loading'}">
@@ -29,17 +25,17 @@ export function getHtml(this: EgShieldsAppElement) {
       Shields settings could not be read. Reload the page to try again.
     </p>` : ''}
 
-  ${data ? html`
+  ${this.data_ ? html`
   <section class="eg-panel eg-stack" aria-labelledby="all-title">
     <h2 id="all-title">This profile</h2>
     <label class="eg-row">
-      <input type="checkbox" role="switch" .checked="${data.enabled}"
+      <input type="checkbox" role="switch" .checked="${this.data_.enabled}"
           @change="${this.onEnabledChange_}">
       <span>Block ads and trackers</span>
     </label>
     <p class="eg-muted">
-      ${data.countsAvailable ?
-          `${data.blockedTotal} requests blocked since the browser started.` :
+      ${this.data_.countsAvailable ?
+          `${this.data_.blockedTotal} requests blocked since the browser started.` :
           'Blocked counts appear once the blocker is running.'}
     </p>
   </section>
@@ -65,15 +61,15 @@ export function getHtml(this: EgShieldsAppElement) {
           <li>
             <span>${site.origin}</span>
             <select class="eg-input" aria-label="Shields for ${site.origin}"
-                .value="${String(site.mode)}"
-                @change="${(e: Event) => this.onSiteModeChange_(site, e)}">
-              ${MODES.map(mode => html`
+                .value="${String(site.mode)}" data-origin="${site.origin}"
+                @change="${this.onSiteModeChange_}">
+              ${this.modes_.map((mode: ShieldsMode) => html`
                 <option value="${mode}" ?selected="${mode === site.mode}">
                   ${this.modeLabel_(mode)}
                 </option>`)}
             </select>
             <span class="eg-muted">
-              ${data.countsAvailable ? `${site.blockedCount} blocked` : ''}
+              ${this.countsAvailable_() ? `${site.blockedCount} blocked` : ''}
             </span>
           </li>`)}
       </ul>` : html`
@@ -86,11 +82,11 @@ export function getHtml(this: EgShieldsAppElement) {
     <h2 id="lists-title">Filter lists</h2>
     <p class="eg-muted">
       Last update: ${this.dateLabel_(this.lastUpdate_())}.
-      ${this.updateLabel_(data.updateHours)}.
+      ${this.updateLabel_(this.data_.updateHours)}.
     </p>
-    ${data.filterLists.length ? html`
+    ${this.data_.filterLists.length ? html`
       <ul class="eg-list">
-        ${data.filterLists.map((list: FilterListInfo) => html`
+        ${this.data_.filterLists.map((list: FilterListInfo) => html`
           <li>
             <span>${list.id}</span>
             <span class="eg-muted">${list.enabled ? 'On' : 'Off'}</span>

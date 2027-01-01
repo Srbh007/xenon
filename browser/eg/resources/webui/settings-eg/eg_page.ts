@@ -156,6 +156,11 @@ export class SettingsEgPageElement extends SettingsEgPageElementBase implements
     return values.map(v => ({value: String(v), label: `${v}%`}));
   }
 
+  // The value a <select> row shows ('' while loading).
+  protected selectValue_(key: SelectKey): string {
+    return this.settings_ ? String(this.settings_[key]) : '';
+  }
+
   protected isSelected_(key: SelectKey, value: string): boolean {
     return !!this.settings_ && String(this.settings_[key]) === value;
   }

@@ -35,9 +35,7 @@ class EgMemoryUIConfig : public content::DefaultWebUIConfig<EgMemoryUI> {
   // Why on for every profile, incognito included: the RAM meter (P3-16)
   // opens this page from incognito windows too. The page shows the
   // original profiles' numbers either way.
-  bool IsWebUIEnabled(content::BrowserContext* browser_context) override {
-    return true;
-  }
+  bool IsWebUIEnabled(content::BrowserContext* browser_context) override;
 };
 
 class EgMemoryUI : public ui::MojoWebUIController,

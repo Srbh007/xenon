@@ -20,6 +20,10 @@ export class EgShieldsAppElement extends CrLitElement {
     return 'eg-shields-app';
   }
 
+  override render() {
+    return getHtml.bind(this)();
+  }
+
   static override get properties() {
     return {
       data_: {type: Object},
@@ -40,16 +44,15 @@ export class EgShieldsAppElement extends CrLitElement {
   protected accessor newSite_: string = '';
   protected accessor newSiteError_: string = '';
   protected accessor status_: string = '';
+  // The modes a site's select offers, in this order.
+  protected readonly modes_: ShieldsMode[] =
+      [ShieldsMode.kStandard, ShieldsMode.kStrict, ShieldsMode.kOff];
   private listenerId_: number|null = null;
 
   // Why light DOM: the shared classes of design/global.css must reach the
   // page's markup (rule B7).
   override createRenderRoot() {
     return this;
-  }
-
-  override render() {
-    return getHtml.bind(this)();
   }
 
   override connectedCallback() {
@@ -93,19 +96,26 @@ export class EgShieldsAppElement extends CrLitElement {
     ShieldsBrowserProxy.getInstance().handler.setShieldsEnabled(enabled);
   }
 
-  // A site's mode select (Standard, Strict, Off). On failure the select
-  // goes back to the saved mode.
-  protected async onSiteModeChange_(site: ShieldsSite, e: Event) {
+  // A site's mode select (Standard, Strict, Off); data-origin names the
+  // row. On failure the select goes back to the saved mode.
+  protected async onSiteModeChange_(e: Event) {
     const select = e.target as HTMLSelectElement;
+    const origin = select.dataset['origin'] || '';
+    const site = this.rows_.find(row => row.origin === origin);
+    if (!site) {
+      return;
+    }
     const mode = Number(select.value) as ShieldsMode;
-    if (await this.setMode_(site.origin, mode)) {
+    if (await this.setMode_(origin, mode)) {
       this.rows_ = this.rows_.map(
-          row => row.origin === site.origin ?
-              Object.assign({}, row, {mode}) :
-              row);
+          row => row.origin === origin ? Object.assign({}, row, {mode}) : row);
     } else {
       select.value = String(site.mode);
     }
+  }
+
+  protected countsAvailable_(): boolean {
+    return !!this.data_ && this.data_.countsAvailable;
   }
 
   protected onNewSiteInput_(e: Event) {

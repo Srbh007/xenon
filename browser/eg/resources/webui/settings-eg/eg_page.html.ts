@@ -8,40 +8,17 @@ import {html} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 
 import {loadTimeData} from '../i18n_setup.js';
 
-import type {EgOption, SelectKey, SettingsEgPageElement} from './eg_page.js';
+import type {EgOption, EgPageLink, SettingsEgPageElement} from './eg_page.js';
 
-// One labelled <select> row; the label names the control for screen readers.
-// Why both ?selected and .value: ?selected sets the first render (the
-// options do not exist yet when .value is first set); .value keeps the
-// control in step after the user touched it (other windows, a rolled-back
-// save).
-function selectRow(
-    this: SettingsEgPageElement, key: SelectKey, labelId: string,
-    items: EgOption[]) {
-  return html`
-    <div class="cr-row">
-      <div class="flex cr-padded-text" id="${key}Label">
-        ${loadTimeData.getString(labelId)}
-      </div>
-      <select class="md-select" id="${key}" data-key="${key}"
-          aria-labelledby="${key}Label"
-          .value="${this.settings_ ? String(this.settings_[key]) : ''}"
-          @change="${this.onSelectChange_}">
-        ${items.map(item => html`
-          <option value="${item.value}"
-              ?selected="${this.isSelected_(key, item.value)}">
-            ${item.label}
-          </option>
-        `)}
-      </select>
-    </div>`;
-}
-
+// Each <select> row: the label names the control for screen readers. Why
+// both ?selected and .value: ?selected sets the first render (the options
+// do not exist yet when .value is first set); .value keeps the control in
+// step after the user touched it (other windows, a rolled-back save).
 export function getHtml(this: SettingsEgPageElement) {
   return html`<!--_html_template_start_-->
 <settings-section page-title="$i18n{egPageTitle}"
     class="cr-centered-card-container">
-  ${this.pageLinks_.map((link, index) => html`
+  ${this.pageLinks_.map((link: EgPageLink, index: number) => html`
     <cr-link-row class="${index === 0 ? 'first' : 'hr'}" external
         label="${link.label}" sub-label="${link.subLabel}"
         data-url="${link.url}" @click="${this.onPageLinkClick_}">
@@ -66,7 +43,22 @@ export function getHtml(this: SettingsEgPageElement) {
         $i18n{egThemeSaveFailed}
       </div>
     ` : ''}
-    ${selectRow.call(this, 'mode', 'egThemeMode', this.modeOptions_)}
+    <div class="cr-row">
+      <div class="flex cr-padded-text" id="modeLabel">
+        ${loadTimeData.getString('egThemeMode')}
+      </div>
+      <select class="md-select" id="mode" data-key="mode"
+          aria-labelledby="modeLabel"
+          .value="${this.selectValue_('mode')}"
+          @change="${this.onSelectChange_}">
+        ${this.modeOptions_.map((item: EgOption) => html`
+          <option value="${item.value}"
+              ?selected="${this.isSelected_('mode', item.value)}">
+            ${item.label}
+          </option>
+        `)}
+      </select>
+    </div>
     <div class="cr-row">
       <div class="flex cr-padded-text" id="accentLabel">
         $i18n{egThemeAccent}
@@ -77,20 +69,61 @@ export function getHtml(this: SettingsEgPageElement) {
         $i18n{egThemeAccentReset}
       </cr-button>
     </div>
-    ${selectRow.call(
-        this, 'density', 'egThemeDensity', this.densityOptions_)}
-    ${selectRow.call(
-        this, 'radius', 'egThemeRadius', this.radiusOptions_)}
-    ${selectRow.call(
-        this, 'fontScale', 'egThemeFontScale',
-        this.fontScaleOptions_())}
+    <div class="cr-row">
+      <div class="flex cr-padded-text" id="densityLabel">
+        ${loadTimeData.getString('egThemeDensity')}
+      </div>
+      <select class="md-select" id="density" data-key="density"
+          aria-labelledby="densityLabel"
+          .value="${this.selectValue_('density')}"
+          @change="${this.onSelectChange_}">
+        ${this.densityOptions_.map((item: EgOption) => html`
+          <option value="${item.value}"
+              ?selected="${this.isSelected_('density', item.value)}">
+            ${item.label}
+          </option>
+        `)}
+      </select>
+    </div>
+    <div class="cr-row">
+      <div class="flex cr-padded-text" id="radiusLabel">
+        ${loadTimeData.getString('egThemeRadius')}
+      </div>
+      <select class="md-select" id="radius" data-key="radius"
+          aria-labelledby="radiusLabel"
+          .value="${this.selectValue_('radius')}"
+          @change="${this.onSelectChange_}">
+        ${this.radiusOptions_.map((item: EgOption) => html`
+          <option value="${item.value}"
+              ?selected="${this.isSelected_('radius', item.value)}">
+            ${item.label}
+          </option>
+        `)}
+      </select>
+    </div>
+    <div class="cr-row">
+      <div class="flex cr-padded-text" id="fontScaleLabel">
+        ${loadTimeData.getString('egThemeFontScale')}
+      </div>
+      <select class="md-select" id="fontScale" data-key="fontScale"
+          aria-labelledby="fontScaleLabel"
+          .value="${this.selectValue_('fontScale')}"
+          @change="${this.onSelectChange_}">
+        ${this.fontScaleOptions_().map((item: EgOption) => html`
+          <option value="${item.value}"
+              ?selected="${this.isSelected_('fontScale', item.value)}">
+            ${item.label}
+          </option>
+        `)}
+      </select>
+    </div>
     <div class="cr-row">
       <div class="flex cr-padded-text" id="toolbarLabel">
         $i18n{egToolbarButtons}
       </div>
     </div>
     <div role="group" aria-labelledby="toolbarLabel" id="toolbar">
-      ${this.toolbarOptions_.map(item => html`
+      ${this.toolbarOptions_.map((item: EgOption) => html`
         <div class="cr-row continuation">
           <cr-checkbox data-id="${item.value}"
               .checked="${this.hasButton_(item.value)}"

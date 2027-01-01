@@ -115,12 +115,21 @@ export class EgAccountAppElement extends CrLitElement {
     return value;
   }
 
-  protected setMode_(mode: AccountMode) {
-    this.mode_ = mode;
-    this.accountMessage_ = null;
+  protected isBusy_(): boolean {
+    return this.busy_ !== '';
   }
 
-  protected async onRetry_() {
+  // The "Create account", "Use recovery key" and "Back to log in" buttons;
+  // data-mode names the form to show.
+  protected onModeClick_(e: Event) {
+    const mode = (e.currentTarget as HTMLElement).dataset['mode'];
+    if (mode === 'login' || mode === 'register' || mode === 'recover') {
+      this.mode_ = mode;
+      this.accountMessage_ = null;
+    }
+  }
+
+  protected async onRetryClick_() {
     this.busy_ = 'check';
     await this.proxy_.handler.checkServer();
     const {data} = await this.proxy_.handler.getPageData();
@@ -128,7 +137,7 @@ export class EgAccountAppElement extends CrLitElement {
     this.busy_ = '';
   }
 
-  protected async onLogIn_(e: Event) {
+  protected async onLogInSubmit_(e: Event) {
     e.preventDefault();
     const email = this.take_('login-email', false).trim();
     const passphrase = this.take_('login-passphrase', true);
@@ -140,7 +149,7 @@ export class EgAccountAppElement extends CrLitElement {
         {text: accountResultText(result), isError: true};
   }
 
-  protected async onRegister_(e: Event) {
+  protected async onRegisterSubmit_(e: Event) {
     e.preventDefault();
     const email = this.take_('register-email', false).trim();
     const invite = this.take_('register-invite', false).trim();
@@ -162,11 +171,11 @@ export class EgAccountAppElement extends CrLitElement {
     this.accountMessage_ = {text: accountResultText(result), isError: true};
   }
 
-  protected onWordsSaved_() {
+  protected onWordsSavedClick_() {
     this.recoveryWords_ = [];
   }
 
-  protected async onRecover_(e: Event) {
+  protected async onRecoverSubmit_(e: Event) {
     e.preventDefault();
     const email = this.take_('recover-email', false).trim();
     const key = this.take_('recover-key', true).trim().replace(/\s+/g, ' ');
@@ -185,7 +194,7 @@ export class EgAccountAppElement extends CrLitElement {
         {text: accountResultText(result), isError: true};
   }
 
-  protected async onLogOut_() {
+  protected async onLogOutClick_() {
     this.busy_ = 'logout';
     await this.proxy_.handler.logOut();
     this.busy_ = '';
@@ -202,7 +211,7 @@ export class EgAccountAppElement extends CrLitElement {
         success ? null : {text: 'That change was not saved.', isError: true};
   }
 
-  protected async onRevoke_(e: Event) {
+  protected async onRevokeClick_(e: Event) {
     const id = (e.currentTarget as HTMLElement).dataset['deviceId'] || '';
     this.busy_ = `revoke-${id}`;
     const {result} = await this.proxy_.handler.revokeDevice(id);
@@ -212,7 +221,7 @@ export class EgAccountAppElement extends CrLitElement {
         {text: accountResultText(result), isError: true};
   }
 
-  protected async onBackUp_(e: Event) {
+  protected async onBackUpSubmit_(e: Event) {
     e.preventDefault();
     const passphrase = this.take_('backup-passphrase', true);
     const confirm = this.take_('backup-confirm', true);
@@ -255,7 +264,7 @@ export class EgAccountAppElement extends CrLitElement {
     };
   }
 
-  protected async onRestore_(e: Event) {
+  protected async onRestoreSubmit_(e: Event) {
     e.preventDefault();
     const input = this.querySelector<HTMLInputElement>('#restore-file');
     const picked = input?.files?.[0];
