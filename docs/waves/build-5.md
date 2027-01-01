@@ -9,6 +9,7 @@ Status: written 1 Jan 2027 · owner: "use 15-20 lanes and no lanes must rest com
 - B5-D4: `browser/eg/src/prefs/eg_prefs.{h,cc}` and `core/eg-prefs.patch` belong to lane 1 only. Lane 1 registers every architecture §6.1 pref not yet registered and pushes `p5/prefs` within about 1 hour. Other lanes use the §6.1 keys and merge `origin/p5/prefs` before their quick-check.
 - B5-D5: The WebUI host (one registry `browser/eg/src/webui/eg_webui_configs.{h,cc}` plus the one hunk in Chromium's WebUI config list) belongs to lane 2, pushed first as `p5/webui-host`. Page lanes (3, 14, 16) merge it and add their config in their own files; the planner joins the registry lines.
 - B5-D6: Two lanes never edit the same Chromium file. The table below names the Chromium area each lane owns. If a lane needs a file in another lane's area, it puts its hook in a different file, or stops and reports.
+- B5-D8 (1 Jan, owner): finish ALL code, check and audit it locally first; no GitHub until then. When the code goes to GitHub, fix errors in batches, never one at a time: (1) quick-check on `build/5` first (about 40 min), which compiles every file we wrote or patched and lists every error; fix them all together; (2) the full build runs with keep-going (ninja/siso `-k 0`, set from our workflow without editing vendored windows/), so one run reports every remaining compile error; fix them all in one round.
 - B5-D7: A lane never waits. If blocked on another lane, it codes against the contract (architecture §4–§6) and merges that lane's branch when it lands.
 
 ## Lanes
