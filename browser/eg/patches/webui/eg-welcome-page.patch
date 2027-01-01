@@ -568,14 +568,13 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +#endif  // CHROME_BROWSER_EG_WEBUI_WELCOME_EG_WELCOME_PAGE_HANDLER_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/welcome/eg_welcome_ui.cc
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,57 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "chrome/browser/eg/webui/welcome/eg_welcome_ui.h"
 +
-+#include <string_view>
 +#include <utility>
 +
 +#include "chrome/browser/eg/webui/eg_webui_hosts.h"
@@ -587,21 +586,23 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +#include "chrome/grit/eg_welcome_resources_map.h"
 +#include "content/public/browser/web_ui.h"
 +#include "content/public/browser/web_ui_data_source.h"
++#include "content/public/common/url_constants.h"
 +#include "ui/webui/webui_util.h"
 +
-+static_assert(std::string_view(kEgWelcomeHost) ==
-+                  std::string_view(eg::webui::kWelcomeHost),
-+              "chrome://eg-welcome host names must match");
++namespace eg::webui {
++
++EgWelcomeUIConfig::EgWelcomeUIConfig()
++    : DefaultWebUIConfig(content::kChromeUIScheme, kWelcomeHost) {}
 +
 +EgWelcomeUI::EgWelcomeUI(content::WebUI* web_ui)
 +    : ui::MojoWebUIController(web_ui) {
 +  content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
-+      Profile::FromWebUI(web_ui), kEgWelcomeHost);
++      Profile::FromWebUI(web_ui), kWelcomeHost);
 +  // Why the Chromium default CSP (rule B7): SetupWebUIDataSource keeps it;
 +  // the page loads only its own module and the shared EG styles.
-+  webui::SetupWebUIDataSource(source, kEgWelcomeResources,
-+                              IDR_EG_WELCOME_EG_WELCOME_HTML);
-+  eg::webui::AddSharedResources(source);
++  ::webui::SetupWebUIDataSource(source, kEgWelcomeResources,
++                                IDR_EG_WELCOME_EG_WELCOME_HTML);
++  AddSharedResources(source);
 +}
 +
 +EgWelcomeUI::~EgWelcomeUI() = default;
@@ -623,9 +624,11 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +      std::move(handler), std::move(page), profile,
 +      eg::welcome::WelcomeImporter::Create(profile));
 +}
++
++}  // namespace eg::webui
 --- /dev/null
 +++ b/chrome/browser/eg/webui/welcome/eg_welcome_ui.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,67 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -642,26 +645,26 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +
 +#include "chrome/browser/eg/webui/eg_pages.mojom.h"
 +#include "content/public/browser/webui_config.h"
-+#include "content/public/common/url_constants.h"
 +#include "mojo/public/cpp/bindings/pending_receiver.h"
 +#include "mojo/public/cpp/bindings/pending_remote.h"
 +#include "mojo/public/cpp/bindings/receiver.h"
 +#include "ui/webui/mojo_web_ui_controller.h"
 +
++namespace content {
++class WebUI;
++}  // namespace content
++
 +namespace eg::welcome {
 +class EgWelcomePageHandler;
 +}  // namespace eg::welcome
 +
-+class EgWelcomeUI;
++namespace eg::webui {
 +
-+// Why the literal: it is eg::webui::kWelcomeHost (eg_webui_hosts.h); the
-+// static_assert in the .cc keeps the two equal.
-+inline constexpr char kEgWelcomeHost[] = "eg-welcome";
++class EgWelcomeUI;
 +
 +class EgWelcomeUIConfig : public content::DefaultWebUIConfig<EgWelcomeUI> {
 + public:
-+  EgWelcomeUIConfig()
-+      : DefaultWebUIConfig(content::kChromeUIScheme, kEgWelcomeHost) {}
++  EgWelcomeUIConfig();
 +};
 +
 +class EgWelcomeUI : public ui::MojoWebUIController,
@@ -674,21 +677,23 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +
 +  ~EgWelcomeUI() override;
 +
-+  // Binds the page's factory; called through the EG WebUI registry.
++  // Called by the binder registered in PopulateWebUIFrameBinders().
 +  void BindInterface(
 +      mojo::PendingReceiver<eg::mojom::WelcomePageHandlerFactory> receiver);
 +
-+ private:
 +  // eg::mojom::WelcomePageHandlerFactory:
 +  void CreateWelcomePageHandler(
 +      mojo::PendingRemote<eg::mojom::WelcomePage> page,
 +      mojo::PendingReceiver<eg::mojom::WelcomePageHandler> handler) override;
 +
++ private:
 +  std::unique_ptr<eg::welcome::EgWelcomePageHandler> handler_;
 +  mojo::Receiver<eg::mojom::WelcomePageHandlerFactory> factory_receiver_{this};
 +
 +  WEB_UI_CONTROLLER_TYPE_DECL();
 +};
++
++}  // namespace eg::webui
 +
 +#endif  // CHROME_BROWSER_EG_WEBUI_WELCOME_EG_WELCOME_UI_H_
 --- /dev/null

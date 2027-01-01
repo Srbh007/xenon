@@ -33,6 +33,7 @@ source_set("host") {
 
     # EG-PAGES dep: one line per page.
     "//chrome/browser/eg/webui/profiles",
+    "//chrome/browser/eg/webui/welcome",
   ]
 }
 

@@ -14,26 +14,26 @@
 
 #include "chrome/browser/eg/webui/eg_pages.mojom.h"
 #include "content/public/browser/webui_config.h"
-#include "content/public/common/url_constants.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "ui/webui/mojo_web_ui_controller.h"
 
+namespace content {
+class WebUI;
+}  // namespace content
+
 namespace eg::welcome {
 class EgWelcomePageHandler;
 }  // namespace eg::welcome
 
-class EgWelcomeUI;
+namespace eg::webui {
 
-// Why the literal: it is eg::webui::kWelcomeHost (eg_webui_hosts.h); the
-// static_assert in the .cc keeps the two equal.
-inline constexpr char kEgWelcomeHost[] = "eg-welcome";
+class EgWelcomeUI;
 
 class EgWelcomeUIConfig : public content::DefaultWebUIConfig<EgWelcomeUI> {
  public:
-  EgWelcomeUIConfig()
-      : DefaultWebUIConfig(content::kChromeUIScheme, kEgWelcomeHost) {}
+  EgWelcomeUIConfig();
 };
 
 class EgWelcomeUI : public ui::MojoWebUIController,
@@ -46,20 +46,22 @@ class EgWelcomeUI : public ui::MojoWebUIController,
 
   ~EgWelcomeUI() override;
 
-  // Binds the page's factory; called through the EG WebUI registry.
+  // Called by the binder registered in PopulateWebUIFrameBinders().
   void BindInterface(
       mojo::PendingReceiver<eg::mojom::WelcomePageHandlerFactory> receiver);
 
- private:
   // eg::mojom::WelcomePageHandlerFactory:
   void CreateWelcomePageHandler(
       mojo::PendingRemote<eg::mojom::WelcomePage> page,
       mojo::PendingReceiver<eg::mojom::WelcomePageHandler> handler) override;
 
+ private:
   std::unique_ptr<eg::welcome::EgWelcomePageHandler> handler_;
   mojo::Receiver<eg::mojom::WelcomePageHandlerFactory> factory_receiver_{this};
 
   WEB_UI_CONTROLLER_TYPE_DECL();
 };
+
+}  // namespace eg::webui
 
 #endif  // CHROME_BROWSER_EG_WEBUI_WELCOME_EG_WELCOME_UI_H_

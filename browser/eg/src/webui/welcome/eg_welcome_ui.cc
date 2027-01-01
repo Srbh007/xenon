@@ -4,7 +4,6 @@
 
 #include "chrome/browser/eg/webui/welcome/eg_welcome_ui.h"
 
-#include <string_view>
 #include <utility>
 
 #include "chrome/browser/eg/webui/eg_webui_hosts.h"
@@ -16,21 +15,23 @@
 #include "chrome/grit/eg_welcome_resources_map.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_data_source.h"
+#include "content/public/common/url_constants.h"
 #include "ui/webui/webui_util.h"
 
-static_assert(std::string_view(kEgWelcomeHost) ==
-                  std::string_view(eg::webui::kWelcomeHost),
-              "chrome://eg-welcome host names must match");
+namespace eg::webui {
+
+EgWelcomeUIConfig::EgWelcomeUIConfig()
+    : DefaultWebUIConfig(content::kChromeUIScheme, kWelcomeHost) {}
 
 EgWelcomeUI::EgWelcomeUI(content::WebUI* web_ui)
     : ui::MojoWebUIController(web_ui) {
   content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
-      Profile::FromWebUI(web_ui), kEgWelcomeHost);
+      Profile::FromWebUI(web_ui), kWelcomeHost);
   // Why the Chromium default CSP (rule B7): SetupWebUIDataSource keeps it;
   // the page loads only its own module and the shared EG styles.
-  webui::SetupWebUIDataSource(source, kEgWelcomeResources,
-                              IDR_EG_WELCOME_EG_WELCOME_HTML);
-  eg::webui::AddSharedResources(source);
+  ::webui::SetupWebUIDataSource(source, kEgWelcomeResources,
+                                IDR_EG_WELCOME_EG_WELCOME_HTML);
+  AddSharedResources(source);
 }
 
 EgWelcomeUI::~EgWelcomeUI() = default;
@@ -52,3 +53,5 @@ void EgWelcomeUI::CreateWelcomePageHandler(
       std::move(handler), std::move(page), profile,
       eg::welcome::WelcomeImporter::Create(profile));
 }
+
+}  // namespace eg::webui

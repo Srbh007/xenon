@@ -10,7 +10,7 @@
      "//chrome/browser/ui/webui/accessibility",
 --- /dev/null
 +++ b/chrome/browser/eg/webui/BUILD.gn
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,45 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -46,6 +46,7 @@
 +
 +    # EG-PAGES dep: one line per page.
 +    "//chrome/browser/eg/webui/profiles",
++    "//chrome/browser/eg/webui/welcome",
 +  ]
 +}
 +
