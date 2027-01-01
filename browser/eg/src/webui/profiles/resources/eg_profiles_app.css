@@ -1,0 +1,28 @@
+/* Copyright 2026 Electro Global. All rights reserved.
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file. */
+
+/* #css_wrapper_metadata_start
+ * #type=style-lit
+ * #css_wrapper_metadata_end */
+
+/* chrome://eg-profiles styles. Tokens only (rule W1): every value is a
+   var(--eg-*) from eg-shared/tokens.css, which the document loads; custom
+   properties inherit into this shadow root. */
+
+:host {
+  display: block;
+  color: var(--eg-text);
+  font-family: var(--eg-font-ui);
+}
+
+.page {
+  max-width: var(--eg-page-max);
+  margin: 0 auto;
+  padding: var(--eg-space-6) var(--eg-space-5);
+}
+
+.muted {
+  color: var(--eg-text-muted);
+  font-size: var(--eg-size-sm);
+}
