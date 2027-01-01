@@ -1,0 +1,1185 @@
+--- a/chrome/browser/sync/BUILD.gn
++++ b/chrome/browser/sync/BUILD.gn
+@@ -104,6 +104,7 @@
+     "//chrome/browser/collaboration",
+     "//chrome/browser/consent_auditor",
+     "//chrome/browser/data_sharing",
++    "//chrome/browser/eg/sync",
+     "//chrome/browser/trusted_vault",
+     "//components/os_crypt/async/browser",
+     "//components/sync/engine/sync_vault",
+--- a/chrome/browser/sync/private_sync/private_sync_coordinator.cc
++++ b/chrome/browser/sync/private_sync/private_sync_coordinator.cc
+@@ -22,6 +22,7 @@
+ #include "base/task/thread_pool.h"
+ #include "base/uuid.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/sync/eg_sync_provider_host.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profile_keyed_service_factory.h"
+ #include "chrome/browser/sync/private_sync/private_sync_prefs.h"
+@@ -305,6 +306,7 @@
+       : ProfileKeyedServiceFactory(
+             "PrivateSyncCoordinator",
+             ProfileSelections::BuildRedirectedInIncognito()) {
++    DependsOn(eg::sync::EgSyncProviderHost::GetFactory());
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+     DependsOn(extensions::SyncVaultProviderServiceFactory::GetInstance());
+ #endif
+@@ -312,9 +314,14 @@
+ 
+   std::unique_ptr<KeyedService> BuildServiceInstanceForBrowserContext(
+       content::BrowserContext* context) const override {
+-    PrivateSyncProviderHost* providers = nullptr;
++    // EG (P4-12): Xenon's eg-sync account is the provider. The extension
++    // provider (flag ApiSyncVaultProvider, off) is only a fallback.
++    eg::sync::EgSyncProviderHost* eg_host =
++        eg::sync::EgSyncProviderHost::GetForProfile(
++            Profile::FromBrowserContext(context));
++    PrivateSyncProviderHost* providers = eg_host;
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+-    if (base::FeatureList::IsEnabled(
++    if (!providers && base::FeatureList::IsEnabled(
+             extensions_features::kApiSyncVaultProvider)) {
+       providers =
+           extensions::SyncVaultProviderServiceFactory::GetForBrowserContext(
+@@ -325,9 +332,14 @@
+       return nullptr;
+     }
+ 
+-    return std::make_unique<PrivateSyncCoordinator>(
++    auto coordinator = std::make_unique<PrivateSyncCoordinator>(
+         *Profile::FromBrowserContext(context)->GetPrefs(), *providers,
+         *g_browser_process->os_crypt_async());
++    if (eg_host && providers == eg_host) {
++      // The host drives setup itself once the account is logged in.
++      eg_host->AttachCoordinator(coordinator.get());
++    }
++    return coordinator;
+   }
+ };
+ 
+@@ -610,7 +622,16 @@
+ 
+   // The provider creates the vault only once the user chooses how to protect
+   // its key, so that canceling before then leaves nothing behind.
+-  setup_->vault_uuid = base::Uuid::GenerateRandomV4().AsLowercaseString();
++  // EG (P4-12): a provider with a fixed vault uuid (eg-sync: the profile's
++  // eg_profile_id) gets its vault under that uuid.
++  const std::optional<PrivateSyncProviderHost::Provider> eg_provider =
++      FindProvider(setup_->provider_id);
++  setup_->vault_uuid =
++      eg_provider && eg_provider->fixed_vault_uuid &&
++              base::Uuid::ParseLowercase(*eg_provider->fixed_vault_uuid)
++                  .is_valid()
++          ? *eg_provider->fixed_vault_uuid
++          : base::Uuid::GenerateRandomV4().AsLowercaseString();
+   setup_->vault_name = std::move(vault_name);
+   setup_->creating_vault = true;
+   setup_->vault_key =
+@@ -709,6 +730,15 @@
+ 
+   SetError(PrivateSyncError::kNone);
+   const bool creating = setup_->step == PrivateSyncSetupStep::kProtectingKey;
++  // EG (P4-12): a new fixed-uuid vault can't move to another uuid and key,
++  // so its key always goes to the account. (Opening an existing one with
++  // the recovery key instead stays possible.)
++  const std::optional<PrivateSyncProviderHost::Provider> eg_provider =
++      FindProvider(setup_->provider_id);
++  if (!use && creating && eg_provider && eg_provider->fixed_vault_uuid) {
++    NotifyStatusChanged();
++    return;
++  }
+   if (!use) {
+     if (creating && setup_->key_sent_to_provider) {
+       // The provider has seen this key and may hold an envelope for it, so
+--- a/chrome/browser/sync/private_sync/private_sync_prefs.cc
++++ b/chrome/browser/sync/private_sync/private_sync_prefs.cc
+@@ -30,12 +30,15 @@
+ constexpr char kEncryptedVaultKeyField[] = "encrypted_vault_key";
+ 
+ constexpr char kExtensionKind[] = "extension";
++constexpr char kEgNativeKind[] = "eg_native";
+ 
+ // Each kind of provider must be stored, read back and validated here.
+ std::string_view KindToString(Kind kind) {
+   switch (kind) {
+     case Kind::kExtension:
+       return kExtensionKind;
++    case Kind::kEgNative:
++      return kEgNativeKind;
+   }
+   NOTREACHED();
+ }
+@@ -44,6 +47,9 @@
+   if (kind == kExtensionKind) {
+     return Kind::kExtension;
+   }
++  if (kind == kEgNativeKind) {
++    return Kind::kEgNative;
++  }
+ 
+   return std::nullopt;
+ }
+@@ -52,6 +58,9 @@
+   switch (kind) {
+     case Kind::kExtension:
+       return crx_file::id_util::IdIsValid(id);
++    case Kind::kEgNative:
++      // The one id EgSyncProviderHost uses (eg::sync::kEgProviderId).
++      return id == "xenon-account";
+   }
+   NOTREACHED();
+ }
+--- a/chrome/browser/sync/private_sync/private_sync_provider_host.h
++++ b/chrome/browser/sync/private_sync/private_sync_provider_host.h
+@@ -26,6 +26,8 @@
+   // Persisted with the configuration, together with the provider's ID.
+   enum class Kind {
+     kExtension,
++    // EG (P4-12): Xenon's built-in eg-sync account (chrome/browser/eg/sync).
++    kEgNative,
+   };
+ 
+   enum class Error {
+@@ -58,6 +60,10 @@
+     // Set when the provider can keep vault keys for the user's account, with
+     // its explanation for the user.
+     std::optional<std::string> account_key_reason;
++    // EG (P4-12): set when the provider keeps exactly one vault for this
++    // profile, under this uuid (Xenon: the profile's eg_profile_id), so a
++    // vault created on one PC is found by the same profile on another.
++    std::optional<std::string> fixed_vault_uuid;
+   };
+ 
+   struct Vault {
+--- /dev/null
++++ b/chrome/browser/eg/sync/eg_sync_provider_host.cc
+@@ -0,0 +1,681 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/sync/eg_sync_provider_host.h"
++
++#include <algorithm>
++#include <string_view>
++#include <limits>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/no_destructor.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_keyed_service_factory.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/common/pref_names.h"
++#include "components/prefs/pref_service.h"
++#include "crypto/secure_util.h"
++#include "net/base/net_errors.h"
++
++namespace eg::sync {
++
++namespace {
++
++using browser_sync::PrivateSyncProviderHost;
++using browser_sync::mojom::PrivateSyncError;
++using browser_sync::mojom::PrivateSyncSetupStep;
++using browser_sync::mojom::PrivateSyncState;
++using HttpResponse = EgAccountService::HttpResponse;
++using VaultRequest = EgAccountService::VaultRequest;
++using Response = PrivateSyncProviderHost::Response;
++using Result = PrivateSyncProviderHost::Result;
++
++// Auto setup retries (R7): 30 s, 60 s, then it waits for the next login.
++constexpr int kMaxSetupFailures = 3;
++constexpr base::TimeDelta kFirstRetryDelay = base::Seconds(30);
++
++// Section 5.2 limits (Helium sync_vault_limits.h).
++constexpr size_t kMaxObjectIdBytes = 64;
++constexpr size_t kMaxObjectBytes = 16u * 1024 * 1024;
++constexpr size_t kMaxJsonBytes = 64 * 1024;
++
++class HostFactory final : public ProfileKeyedServiceFactory {
++ public:
++  static HostFactory* GetInstance() {
++    static base::NoDestructor<HostFactory> instance;
++    return instance.get();
++  }
++
++  EgSyncProviderHost* Get(Profile* profile) {
++    return static_cast<EgSyncProviderHost*>(
++        GetServiceForBrowserContext(profile, /*create=*/true));
++  }
++
++ private:
++  friend class base::NoDestructor<HostFactory>;
++
++  // Why the same selection as PrivateSyncCoordinator: the coordinator of an
++  // incognito window is its original profile's, and so is this host.
++  HostFactory()
++      : ProfileKeyedServiceFactory(
++            "EgSyncProviderHost",
++            ProfileSelections::BuildRedirectedInIncognito()) {}
++
++  // Why at profile start: the host creates EgAccountService, which
++  // registers the account page's backend; the page needs it at once.
++  bool ServiceIsCreatedWithBrowserContext() const override { return true; }
++
++  std::unique_ptr<KeyedService> BuildServiceInstanceForBrowserContext(
++      content::BrowserContext* context) const override {
++    return std::make_unique<EgSyncProviderHost>(
++        Profile::FromBrowserContext(context));
++  }
++};
++
++bool ValidObjectId(const std::string& id) {
++  return !id.empty() && id.size() <= kMaxObjectIdBytes && id != "." &&
++         id != ".." && std::ranges::all_of(id, [](char c) {
++           return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_' ||
++                  c == '.';
++         });
++}
++
++// A revision (the ETag's value without quotes) that is safe to send back in
++// If-Match: 1-128 RFC 7230 token characters, so no quote, space, control
++// byte or line break can reach the header.
++bool ValidRevision(const std::string& revision) {
++  constexpr std::string_view kTokenPunctuation = "!#$%&'*+-.^_`|~";
++  return !revision.empty() && revision.size() <= 128 &&
++         std::ranges::all_of(revision, [&](char c) {
++           return base::IsAsciiAlphaNumeric(c) ||
++                  kTokenPunctuation.find(c) != std::string_view::npos;
++         });
++}
++
++Response Success(Result result) {
++  return Response(std::move(result));
++}
++
++Response EmptySuccess(HttpResponse) {
++  return Success(Result());
++}
++
++PrivateSyncProviderHost::Failure MakeFailure(
++    PrivateSyncProviderHost::Error error,
++    std::optional<std::string> message = std::nullopt) {
++  return {error, std::move(message)};
++}
++
++}  // namespace
++
++// static
++EgSyncProviderHost* EgSyncProviderHost::GetForProfile(Profile* profile) {
++  return HostFactory::GetInstance()->Get(profile);
++}
++
++// static
++ProfileKeyedServiceFactory* EgSyncProviderHost::GetFactory() {
++  return HostFactory::GetInstance();
++}
++
++EgSyncProviderHost::EgSyncProviderHost(Profile* profile)
++    : profile_(profile), account_(EgAccountService::Get()) {
++  if (account_) {
++    account_observation_.Observe(account_.get());
++    was_signed_in_ = account_->IsSignedIn();
++  }
++}
++
++EgSyncProviderHost::~EgSyncProviderHost() = default;
++
++void EgSyncProviderHost::AttachCoordinator(
++    browser_sync::mojom::PrivateSyncHandler* coordinator) {
++  coordinator_ = coordinator;
++  // Why posted: the coordinator is still being built by its factory; its
++  // SetPage() answers with a status built from this host and the profile.
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&EgSyncProviderHost::BindCoordinator,
++                                weak_ptr_factory_.GetWeakPtr()));
++}
++
++void EgSyncProviderHost::BindCoordinator() {
++  if (!coordinator_ || page_receiver_.is_bound()) {
++    return;
++  }
++  coordinator_->SetPage(page_receiver_.BindNewPipeAndPassRemote());
++  page_receiver_.set_disconnect_handler(base::BindOnce(
++      [](base::WeakPtr<EgSyncProviderHost> self) {
++        if (self) {
++          // The coordinator is shutting down.
++          self->coordinator_ = nullptr;
++          self->last_status_.reset();
++        }
++      },
++      weak_ptr_factory_.GetWeakPtr()));
++}
++
++std::string EgSyncProviderHost::VaultUuid() const {
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  if (!profile_manager) {
++    return std::string();
++  }
++  ProfileAttributesEntry* entry =
++      profile_manager->GetProfileAttributesStorage()
++          .GetProfileAttributesWithPath(profile_->GetPath());
++  return entry ? entry->GetEgProfileId() : std::string();
++}
++
++std::vector<EgSyncProviderHost::Provider> EgSyncProviderHost::GetProviders()
++    const {
++  if (!account_ || account_->GetAccountInfo().status ==
++                       EgAccountService::Status::kNotConfigured) {
++    return {};
++  }
++  Provider provider;
++  provider.kind = Kind::kEgNative;
++  provider.id = kEgProviderId;
++  provider.name = "Xenon account";
++  // Why an account key: the vault key is wrapped with the account KEK, so a
++  // new PC gets it back from the login alone (no per-profile recovery key).
++  provider.account_key_reason =
++      "Your Xenon account keeps this profile's sync key, end-to-end "
++      "encrypted with your passphrase.";
++  provider.fixed_vault_uuid = VaultUuid();
++  return {std::move(provider)};
++}
++
++std::optional<EgSyncProviderHost::State> EgSyncProviderHost::GetProviderState(
++    const std::string& provider_id) const {
++  if (provider_id != kEgProviderId || GetProviders().empty()) {
++    return std::nullopt;
++  }
++  if (!account_->IsSignedIn()) {
++    return State::kAuthRequired;
++  }
++  if (offline_) {
++    return State::kOffline;
++  }
++  if (quota_exceeded_) {
++    return State::kQuotaExceeded;
++  }
++  return State::kReady;
++}
++
++bool EgSyncProviderHost::Check(const std::string& provider_id,
++                               const std::string* vault_uuid,
++                               ResponseCallback& callback) {
++  if (provider_id != kEgProviderId || !account_) {
++    Fail(std::move(callback), Error::kUnsupported);
++    return false;
++  }
++  if (!account_->IsSignedIn()) {
++    Fail(std::move(callback), Error::kAuthRequired);
++    return false;
++  }
++  // Why: a profile only ever reads and writes its own vault, whatever the
++  // account holds.
++  if (vault_uuid && (vault_uuid->empty() || *vault_uuid != VaultUuid())) {
++    Fail(std::move(callback), Error::kAccessDenied);
++    return false;
++  }
++  return true;
++}
++
++void EgSyncProviderHost::Configure(const std::string& provider_id,
++                                   ResponseCallback callback) {
++  if (!Check(provider_id, nullptr, callback)) {
++    return;
++  }
++  Answer(Track(std::move(callback)), Success(Result()));
++}
++
++void EgSyncProviderHost::ListVaults(const std::string& provider_id,
++                                    ResponseCallback callback) {
++  if (!Check(provider_id, nullptr, callback)) {
++    return;
++  }
++  VaultRequest request;
++  request.method = "GET";
++  request.path = "/v1/vaults";
++  request.max_response_bytes = kMaxJsonBytes;
++  Send(std::move(request),
++       base::BindOnce(
++           [](const EgAccountService* account, std::string own_uuid,
++              HttpResponse response) -> Response {
++             std::optional<base::ListValue> list = base::JSONReader::ReadList(
++                 response.body, base::JSON_PARSE_RFC);
++             if (!list) {
++               return base::unexpected(MakeFailure(Error::kInvalidData));
++             }
++             Result result;
++             for (const base::Value& item : *list) {
++               const base::DictValue* dict = item.GetIfDict();
++               const std::string* uuid =
++                   dict ? dict->FindString("uuid") : nullptr;
++               const std::string* name =
++                   dict ? dict->FindString("name") : nullptr;
++               // Only this profile's own vault is offered.
++               if (uuid && name && *uuid == own_uuid) {
++                 result.vaults.push_back(
++                     {*uuid, account->OpenVaultName(*uuid, *name)});
++               }
++             }
++             return Success(std::move(result));
++           },
++           // Why unretained: EgAccountService is never destroyed.
++           base::Unretained(account_.get()), VaultUuid()),
++       std::move(callback));
++}
++
++void EgSyncProviderHost::CreateVault(const std::string& provider_id,
++                                     const std::string& vault_uuid,
++                                     const std::string& name,
++                                     ResponseCallback callback) {
++  if (!Check(provider_id, &vault_uuid, callback)) {
++    return;
++  }
++  base::DictValue body;
++  body.Set("uuid", vault_uuid);
++  body.Set("name", account_->SealVaultName(vault_uuid, name));
++  VaultRequest request;
++  request.method = "POST";
++  request.path = "/v1/vaults";
++  request.body = base::WriteJson(body).value_or(std::string());
++  request.content_type = "application/json";
++  request.max_response_bytes = kMaxJsonBytes;
++  Send(std::move(request), base::BindOnce(&EmptySuccess), std::move(callback));
++}
++
++void EgSyncProviderHost::ReadObject(const std::string& provider_id,
++                                    const std::string& vault_uuid,
++                                    const std::string& object_id,
++                                    size_t max_bytes,
++                                    ResponseCallback callback) {
++  if (!Check(provider_id, &vault_uuid, callback)) {
++    return;
++  }
++  if (!ValidObjectId(object_id)) {
++    Fail(std::move(callback), Error::kInvalidData);
++    return;
++  }
++  const size_t limit = std::min(max_bytes, kMaxObjectBytes);
++  VaultRequest request;
++  request.method = "GET";
++  request.path = "/v1/vaults/" + vault_uuid + "/objects/" + object_id +
++                 "?max_bytes=" + base::NumberToString(limit);
++  request.max_response_bytes = limit;
++  Send(std::move(request),
++       base::BindOnce([](HttpResponse response) -> Response {
++         if (!ValidRevision(response.etag)) {
++           return base::unexpected(MakeFailure(Error::kInvalidData));
++         }
++         Result result;
++         result.data.assign(response.body.begin(), response.body.end());
++         result.revision = std::move(response.etag);
++         return Success(std::move(result));
++       }),
++       std::move(callback));
++}
++
++void EgSyncProviderHost::WriteObject(
++    const std::string& provider_id,
++    const std::string& vault_uuid,
++    const std::string& object_id,
++    std::vector<uint8_t> data,
++    std::optional<std::string> expected_revision,
++    std::optional<uint32_t> retention_epoch,
++    ResponseCallback callback) {
++  if (!Check(provider_id, &vault_uuid, callback)) {
++    return;
++  }
++  if (!ValidObjectId(object_id) || data.size() > kMaxObjectBytes ||
++      (expected_revision && !ValidRevision(*expected_revision)) ||
++      (retention_epoch &&
++       *retention_epoch >
++           static_cast<uint32_t>(std::numeric_limits<int32_t>::max()))) {
++    Fail(std::move(callback), Error::kInvalidData);
++    return;
++  }
++  VaultRequest request;
++  request.method = "PUT";
++  request.path = "/v1/vaults/" + vault_uuid + "/objects/" + object_id;
++  request.body.assign(data.begin(), data.end());
++  request.content_type = "application/octet-stream";
++  if (expected_revision) {
++    request.headers.emplace_back("If-Match", "\"" + *expected_revision + "\"");
++  } else {
++    request.headers.emplace_back("If-None-Match", "*");
++  }
++  if (retention_epoch) {
++    request.headers.emplace_back("X-Retention-Epoch",
++                                 base::NumberToString(*retention_epoch));
++  }
++  request.max_response_bytes = kMaxJsonBytes;
++  Send(std::move(request),
++       base::BindOnce([](HttpResponse response) -> Response {
++         std::optional<base::DictValue> dict =
++             base::JSONReader::ReadDict(response.body, base::JSON_PARSE_RFC);
++         const std::string* revision =
++             dict ? dict->FindString("revision") : nullptr;
++         if (!revision || !ValidRevision(*revision)) {
++           return base::unexpected(MakeFailure(Error::kInvalidData));
++         }
++         Result result;
++         result.revision = *revision;
++         return Success(std::move(result));
++       }),
++       std::move(callback));
++}
++
++void EgSyncProviderHost::CollectEpochs(const std::string& provider_id,
++                                       const std::string& vault_uuid,
++                                       uint32_t minimum_retained_epoch,
++                                       ResponseCallback callback) {
++  if (!Check(provider_id, &vault_uuid, callback)) {
++    return;
++  }
++  if (minimum_retained_epoch >
++      static_cast<uint32_t>(std::numeric_limits<int32_t>::max())) {
++    Fail(std::move(callback), Error::kInvalidData);
++    return;
++  }
++  base::DictValue body;
++  body.Set("min_epoch", static_cast<int>(minimum_retained_epoch));
++  VaultRequest request;
++  request.method = "POST";
++  request.path = "/v1/vaults/" + vault_uuid + "/collect";
++  request.body = base::WriteJson(body).value_or(std::string());
++  request.content_type = "application/json";
++  request.max_response_bytes = kMaxJsonBytes;
++  Send(std::move(request), base::BindOnce(&EmptySuccess), std::move(callback));
++}
++
++void EgSyncProviderHost::WrapKey(const std::string& provider_id,
++                                 const std::string& vault_uuid,
++                                 std::vector<uint8_t> vault_key,
++                                 ResponseCallback callback) {
++  if (!Check(provider_id, &vault_uuid, callback)) {
++    return;
++  }
++  std::optional<std::vector<uint8_t>> envelope =
++      account_->WrapVaultKey(vault_uuid, vault_key);
++  crypto::SecureZeroBuffer(vault_key);
++  if (!envelope) {
++    Fail(std::move(callback), Error::kTemporaryError);
++    return;
++  }
++  Result result;
++  result.key_envelope = std::move(*envelope);
++  Answer(Track(std::move(callback)), Success(std::move(result)));
++}
++
++void EgSyncProviderHost::UnwrapKey(const std::string& provider_id,
++                                   const std::string& vault_uuid,
++                                   std::vector<uint8_t> key_envelope,
++                                   ResponseCallback callback) {
++  if (!Check(provider_id, &vault_uuid, callback)) {
++    return;
++  }
++  std::optional<std::vector<uint8_t>> vault_key =
++      account_->UnwrapVaultKey(vault_uuid, key_envelope);
++  if (!vault_key) {
++    // Wrapped by another account's KEK, or damaged.
++    Fail(std::move(callback), Error::kAccessDenied);
++    return;
++  }
++  Result result;
++  result.vault_key = std::move(*vault_key);
++  Answer(Track(std::move(callback)), Success(std::move(result)));
++}
++
++void EgSyncProviderHost::CancelRequests(const std::string& provider_id) {
++  if (provider_id != kEgProviderId) {
++    return;
++  }
++  if (account_) {
++    account_->CancelRequests(this);
++  }
++  std::map<uint64_t, ResponseCallback> requests;
++  requests.swap(requests_);
++  for (auto& [id, callback] : requests) {
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(std::move(callback),
++                       Response(base::unexpected(MakeFailure(Error::kAborted)))));
++  }
++}
++
++void EgSyncProviderHost::AddObserver(
++    PrivateSyncProviderHost::Observer* observer) {
++  observers_.AddObserver(observer);
++}
++
++void EgSyncProviderHost::RemoveObserver(
++    PrivateSyncProviderHost::Observer* observer) {
++  observers_.RemoveObserver(observer);
++}
++
++base::WeakPtr<browser_sync::PrivateSyncProviderHost>
++EgSyncProviderHost::GetWeakPtr() {
++  return weak_ptr_factory_.GetWeakPtr();
++}
++
++void EgSyncProviderHost::Shutdown() {
++  retry_timer_.Stop();
++  page_receiver_.reset();
++  coordinator_ = nullptr;
++  last_status_.reset();
++  CancelRequests(kEgProviderId);
++  account_observation_.Reset();
++}
++
++uint64_t EgSyncProviderHost::Track(ResponseCallback callback) {
++  const uint64_t id = ++next_request_id_;
++  requests_.emplace(id, std::move(callback));
++  return id;
++}
++
++void EgSyncProviderHost::Answer(uint64_t id, Response response) {
++  auto node = requests_.extract(id);
++  if (node.empty()) {
++    return;  // Canceled.
++  }
++  // Why posted: the coordinator and the transport expect the answer after
++  // their call returns.
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(std::move(node.mapped()), std::move(response)));
++}
++
++void EgSyncProviderHost::Fail(ResponseCallback callback, Error error) {
++  Answer(Track(std::move(callback)), base::unexpected(MakeFailure(error)));
++}
++
++void EgSyncProviderHost::Send(
++    VaultRequest request,
++    base::OnceCallback<Response(HttpResponse)> parse,
++    ResponseCallback callback) {
++  const uint64_t id = Track(std::move(callback));
++  account_->SendVaultRequest(
++      this, std::move(request),
++      base::BindOnce(&EgSyncProviderHost::OnHttp,
++                     weak_ptr_factory_.GetWeakPtr(), id, std::move(parse)));
++}
++
++void EgSyncProviderHost::OnHttp(
++    uint64_t id,
++    base::OnceCallback<Response(HttpResponse)> parse,
++    HttpResponse response) {
++  if (response.status >= 200 && response.status < 300) {
++    SetOffline(false);
++    Answer(id, std::move(parse).Run(std::move(response)));
++    return;
++  }
++  Answer(id, base::unexpected(FailureFor(response)));
++}
++
++browser_sync::PrivateSyncProviderHost::Failure EgSyncProviderHost::FailureFor(
++    const HttpResponse& response) {
++  if (response.aborted) {
++    return MakeFailure(Error::kAborted);
++  }
++  if (response.status == 0) {
++    SetOffline(true);
++    return MakeFailure(response.net_error == net::ERR_TIMED_OUT
++                           ? Error::kTemporaryError
++                           : Error::kNetworkError);
++  }
++  SetOffline(false);
++  switch (response.status) {
++    case 401:
++      return MakeFailure(Error::kAuthRequired,
++                         "Log in again on chrome://eg-account");
++    case 403:
++    case 409:
++      return MakeFailure(Error::kAccessDenied);
++    case 404:
++      return MakeFailure(Error::kNotFound);
++    case 412:
++      return MakeFailure(Error::kConflict);
++    case 400:
++    case 413:
++    case 428:
++      return MakeFailure(Error::kInvalidData);
++    case 429:
++    case 503:
++      return MakeFailure(Error::kTemporaryError);
++    case 507:
++      if (!quota_exceeded_) {
++        quota_exceeded_ = true;
++        NotifyProvidersChanged();
++      }
++      return MakeFailure(Error::kQuotaExceeded);
++    default:
++      return MakeFailure(response.status >= 500 ? Error::kTemporaryError
++                                                : Error::kInvalidData);
++  }
++}
++
++void EgSyncProviderHost::SetOffline(bool offline) {
++  if (offline_ == offline) {
++    return;
++  }
++  offline_ = offline;
++  NotifyProvidersChanged();
++}
++
++void EgSyncProviderHost::NotifyProvidersChanged() {
++  for (PrivateSyncProviderHost::Observer& observer : observers_) {
++    observer.OnProvidersChanged();
++  }
++}
++
++void EgSyncProviderHost::OnAccountChanged() {
++  const bool signed_in = account_->IsSignedIn();
++  if (signed_in && !was_signed_in_) {
++    // A new login: set up again, even where the user disconnected before.
++    setup_done_ = false;
++    gave_up_ = false;
++    setup_failures_ = 0;
++    quota_exceeded_ = false;
++  }
++  was_signed_in_ = signed_in;
++  NotifyProvidersChanged();
++  MaybeSetUp(/*retrying=*/false);
++}
++
++void EgSyncProviderHost::StatusChanged(
++    browser_sync::mojom::PrivateSyncStatusPtr status) {
++  last_status_ = std::move(status);
++  MaybeSetUp(/*retrying=*/false);
++}
++
++void EgSyncProviderHost::MaybeSetUp(bool retrying) {
++  if (!coordinator_ || !last_status_ || !account_ || !account_->IsSignedIn() ||
++      account_->IsRestoring() || retry_timer_.IsRunning() || gave_up_ ||
++      last_status_->busy) {
++    return;
++  }
++  const std::string own_uuid = VaultUuid();
++  if (own_uuid.empty()) {
++    return;
++  }
++  const browser_sync::mojom::PrivateSyncStatus& status = *last_status_;
++  if (status.setup) {
++    // Someone set up another provider on the private sync page.
++    if (status.setup->provider->id != kEgProviderId) {
++      return;
++    }
++    if (status.error != PrivateSyncError::kNone && !retrying) {
++      OnSetupError();
++      return;
++    }
++    switch (status.setup->step) {
++      case PrivateSyncSetupStep::kChoosingVault: {
++        const bool exists = std::ranges::any_of(
++            status.setup->vaults,
++            [&](const auto& vault) { return vault->uuid == own_uuid; });
++        if (exists) {
++          coordinator_->ConnectVault(own_uuid);
++        } else {
++          // The coordinator gives the vault this provider's fixed uuid.
++          std::string name = status.setup->suggested_vault_name;
++          coordinator_->CreateVault(name.empty() ? std::string("Profile")
++                                                 : name);
++        }
++        return;
++      }
++      case PrivateSyncSetupStep::kProtectingKey:
++      case PrivateSyncSetupStep::kRecoveringKey:
++        coordinator_->UseProviderKey(true);
++        return;
++      case PrivateSyncSetupStep::kConfiguringProvider:
++      case PrivateSyncSetupStep::kSavingRecoveryKey:
++      case PrivateSyncSetupStep::kEnteringRecoveryKey:
++        // Not a path an account-key provider takes; stop rather than guess.
++        coordinator_->CancelSetup();
++        gave_up_ = true;
++        return;
++    }
++    return;
++  }
++  if (status.provider) {
++    // Configured (with any provider): sync runs.
++    setup_done_ = true;
++    return;
++  }
++  if (setup_done_ || status.state != PrivateSyncState::kOff) {
++    return;
++  }
++  if (status.error != PrivateSyncError::kNone && !retrying) {
++    OnSetupError();
++    return;
++  }
++  coordinator_->SelectProvider(kEgProviderId);
++}
++
++void EgSyncProviderHost::OnSetupError() {
++  if (++setup_failures_ >= kMaxSetupFailures) {
++    gave_up_ = true;
++    if (last_status_ && last_status_->setup) {
++      coordinator_->CancelSetup();
++    }
++    return;
++  }
++  retry_timer_.Start(FROM_HERE, kFirstRetryDelay * (1 << (setup_failures_ - 1)),
++                     base::BindOnce(&EgSyncProviderHost::MaybeSetUp,
++                                    weak_ptr_factory_.GetWeakPtr(),
++                                    /*retrying=*/true));
++}
++
++}  // namespace eg::sync
+--- /dev/null
++++ b/chrome/browser/eg/sync/eg_sync_provider_host.h
+@@ -0,0 +1,167 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon sync provider host (P4-12, decision D13): Helium's private sync runs
++// unchanged in every profile, and this per-profile host is its provider
++// (Kind::kEgNative) instead of an extension. It stores the profile's vault on
++// eg-sync through the browser-wide EgAccountService, and only ever the vault
++// whose uuid is the profile's eg_profile_id. It also drives the coordinator's
++// setup by itself once the account is logged in, so one login starts sync in
++// every profile with no per-profile steps.
++
++#ifndef CHROME_BROWSER_EG_SYNC_EG_SYNC_PROVIDER_HOST_H_
++#define CHROME_BROWSER_EG_SYNC_EG_SYNC_PROVIDER_HOST_H_
++
++#include <cstddef>
++#include <cstdint>
++#include <map>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/observer_list.h"
++#include "base/scoped_observation.h"
++#include "base/timer/timer.h"
++#include "chrome/browser/eg/sync/eg_account_service.h"
++#include "chrome/browser/sync/private_sync/private_sync.mojom.h"
++#include "chrome/browser/sync/private_sync/private_sync_provider_host.h"
++#include "components/keyed_service/core/keyed_service.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++
++class Profile;
++class ProfileKeyedServiceFactory;
++
++namespace eg::sync {
++
++// The provider id stored in helium.private_sync.configuration.
++inline constexpr char kEgProviderId[] = "xenon-account";
++
++class EgSyncProviderHost : public KeyedService,
++                           public browser_sync::PrivateSyncProviderHost,
++                           public browser_sync::mojom::PrivateSyncPage,
++                           public EgAccountService::Observer {
++ public:
++  // Null for profiles without one (system profile).
++  static EgSyncProviderHost* GetForProfile(Profile* profile);
++  static ProfileKeyedServiceFactory* GetFactory();
++
++  explicit EgSyncProviderHost(Profile* profile);
++  EgSyncProviderHost(const EgSyncProviderHost&) = delete;
++  EgSyncProviderHost& operator=(const EgSyncProviderHost&) = delete;
++  ~EgSyncProviderHost() override;
++
++  // Called by the profile's PrivateSyncCoordinator right after it is made
++  // with this host. The host watches its status (as a page would) and calls
++  // its setup steps.
++  void AttachCoordinator(browser_sync::mojom::PrivateSyncHandler* coordinator);
++
++  // The vault this profile may use: its eg_profile_id.
++  std::string VaultUuid() const;
++
++  // browser_sync::PrivateSyncProviderHost:
++  std::vector<Provider> GetProviders() const override;
++  std::optional<State> GetProviderState(
++      const std::string& provider_id) const override;
++  void Configure(const std::string& provider_id,
++                 ResponseCallback callback) override;
++  void ListVaults(const std::string& provider_id,
++                  ResponseCallback callback) override;
++  void CreateVault(const std::string& provider_id,
++                   const std::string& vault_uuid,
++                   const std::string& name,
++                   ResponseCallback callback) override;
++  void ReadObject(const std::string& provider_id,
++                  const std::string& vault_uuid,
++                  const std::string& object_id,
++                  size_t max_bytes,
++                  ResponseCallback callback) override;
++  void WriteObject(const std::string& provider_id,
++                   const std::string& vault_uuid,
++                   const std::string& object_id,
++                   std::vector<uint8_t> data,
++                   std::optional<std::string> expected_revision,
++                   std::optional<uint32_t> retention_epoch,
++                   ResponseCallback callback) override;
++  void CollectEpochs(const std::string& provider_id,
++                     const std::string& vault_uuid,
++                     uint32_t minimum_retained_epoch,
++                     ResponseCallback callback) override;
++  void WrapKey(const std::string& provider_id,
++               const std::string& vault_uuid,
++               std::vector<uint8_t> vault_key,
++               ResponseCallback callback) override;
++  void UnwrapKey(const std::string& provider_id,
++                 const std::string& vault_uuid,
++                 std::vector<uint8_t> key_envelope,
++                 ResponseCallback callback) override;
++  void CancelRequests(const std::string& provider_id) override;
++  void AddObserver(PrivateSyncProviderHost::Observer* observer) override;
++  void RemoveObserver(PrivateSyncProviderHost::Observer* observer) override;
++  base::WeakPtr<PrivateSyncProviderHost> GetWeakPtr() override;
++
++  // KeyedService:
++  void Shutdown() override;
++
++ private:
++  // browser_sync::mojom::PrivateSyncPage:
++  void StatusChanged(browser_sync::mojom::PrivateSyncStatusPtr status) override;
++
++  // EgAccountService::Observer:
++  void OnAccountChanged() override;
++
++  // Checks the request is ours (provider id, own vault, logged in). On
++  // failure answers `callback` and returns false.
++  bool Check(const std::string& provider_id,
++             const std::string* vault_uuid,
++             ResponseCallback& callback);
++  // Keeps `callback` until Answer() or CancelRequests().
++  uint64_t Track(ResponseCallback callback);
++  // Answers a tracked request (always posted, never re-entrant).
++  void Answer(uint64_t id, Response response);
++  void Fail(ResponseCallback callback, Error error);
++  void Send(EgAccountService::VaultRequest request,
++            base::OnceCallback<Response(EgAccountService::HttpResponse)> parse,
++            ResponseCallback callback);
++  void OnHttp(uint64_t id,
++              base::OnceCallback<Response(EgAccountService::HttpResponse)> parse,
++              EgAccountService::HttpResponse response);
++  Failure FailureFor(const EgAccountService::HttpResponse& response);
++  void SetOffline(bool offline);
++  void NotifyProvidersChanged();
++
++  // Auto setup.
++  void BindCoordinator();
++  void MaybeSetUp(bool retrying);
++  void OnSetupError();
++
++  const raw_ptr<Profile> profile_;
++  const raw_ptr<EgAccountService> account_;
++  raw_ptr<browser_sync::mojom::PrivateSyncHandler> coordinator_ = nullptr;
++  mojo::Receiver<browser_sync::mojom::PrivateSyncPage> page_receiver_{this};
++  browser_sync::mojom::PrivateSyncStatusPtr last_status_;
++
++  uint64_t next_request_id_ = 0;
++  std::map<uint64_t, ResponseCallback> requests_;
++  bool offline_ = false;
++  bool quota_exceeded_ = false;
++
++  // Auto setup runs once per login; a user who disconnects on the private
++  // sync page is left alone until the next login.
++  bool setup_done_ = false;
++  bool gave_up_ = false;
++  int setup_failures_ = 0;
++  bool was_signed_in_ = false;
++  base::OneShotTimer retry_timer_;
++
++  base::ObserverList<PrivateSyncProviderHost::Observer> observers_;
++  base::ScopedObservation<EgAccountService, EgAccountService::Observer>
++      account_observation_{this};
++  base::WeakPtrFactory<EgSyncProviderHost> weak_ptr_factory_{this};
++};
++
++}  // namespace eg::sync
++
++#endif  // CHROME_BROWSER_EG_SYNC_EG_SYNC_PROVIDER_HOST_H_
+--- /dev/null
++++ b/chrome/browser/eg/sync/eg_sync_restore.cc
+@@ -0,0 +1,144 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/sync/eg_sync_restore.h"
++
++#include <memory>
++#include <set>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/uuid.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/common/pref_names.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++
++namespace eg::sync {
++
++namespace {
++
++using Result = EgAccountService::Result;
++using Vault = EgAccountService::Vault;
++
++// architecture section 4.1: at most 50 profiles (soft cap).
++constexpr size_t kMaxRestoredProfiles = 50;
++
++// Gives the profile at `profile` the vault's uuid as its eg_profile_id.
++// Why Local State directly: ProfileAttributesEntry reads it live, and only
++// profile-id.patch's Initialize() sets it (when missing or malformed).
++void SetEgProfileId(Profile* profile, const std::string& uuid) {
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  PrefService* local_state = g_browser_process->local_state();
++  if (!profile || !profile_manager || !local_state) {
++    return;
++  }
++  const std::string key =
++      profile_manager->GetProfileAttributesStorage().StorageKeyFromProfilePath(
++          profile->GetPath());
++  ScopedDictPrefUpdate update(local_state, prefs::kProfileAttributes);
++  if (base::DictValue* entry = update->FindDict(key)) {
++    entry->Set(ProfileAttributesEntry::kEgProfileIdKey, uuid);
++  }
++}
++
++// Creates the profiles one after another, then ends the restore.
++class RestoreRun {
++ public:
++  RestoreRun(std::vector<Vault> vaults, RestoreCallback callback)
++      : vaults_(std::move(vaults)), callback_(std::move(callback)) {}
++
++  static void Next(std::unique_ptr<RestoreRun> run) {
++    if (run->next_ >= run->vaults_.size()) {
++      if (EgAccountService* account = EgAccountService::Get()) {
++        account->SetRestoring(false);
++      }
++      const int restored = run->restored_;
++      std::move(run->callback_).Run(Result(), restored);
++      return;
++    }
++    const Vault& vault = run->vaults_[run->next_++];
++    const std::string uuid = vault.uuid;
++    const std::u16string name = base::UTF8ToUTF16(vault.name);
++    ProfileManager::CreateMultiProfileAsync(
++        name, /*icon_index=*/0, /*is_hidden=*/false,
++        base::BindOnce(
++            [](std::unique_ptr<RestoreRun> run, std::string uuid,
++               Profile* profile) {
++              if (profile) {
++                SetEgProfileId(profile, uuid);
++                ++run->restored_;
++              }
++              Next(std::move(run));
++            },
++            std::move(run), uuid),
++        // Why also at creation: the earlier the id is right, the less other
++        // EG code keys anything under the temporary one.
++        base::BindOnce(
++            [](std::string uuid, Profile* profile) {
++              SetEgProfileId(profile, uuid);
++            },
++            uuid));
++  }
++
++ private:
++  std::vector<Vault> vaults_;
++  RestoreCallback callback_;
++  size_t next_ = 0;
++  int restored_ = 0;
++};
++
++}  // namespace
++
++void RestoreMissingProfiles(RestoreCallback callback) {
++  EgAccountService* account = EgAccountService::Get();
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  if (!account || !profile_manager || !account->IsSignedIn()) {
++    Result result;
++    result.error = EgAccountService::Error::kNotSignedIn;
++    std::move(callback).Run(result, 0);
++    return;
++  }
++  account->ListVaults(base::BindOnce(
++      [](RestoreCallback callback, Result result, std::vector<Vault> vaults) {
++        EgAccountService* account = EgAccountService::Get();
++        ProfileManager* profile_manager = g_browser_process->profile_manager();
++        if (!result.ok() || !account || !profile_manager) {
++          std::move(callback).Run(result, 0);
++          return;
++        }
++        std::set<std::string> local_ids;
++        for (ProfileAttributesEntry* entry :
++             profile_manager->GetProfileAttributesStorage()
++                 .GetAllProfilesAttributes()) {
++          local_ids.insert(entry->GetEgProfileId());
++        }
++        std::vector<Vault> missing;
++        for (Vault& vault : vaults) {
++          // Only well-formed ids: this string becomes a profile's id.
++          if (base::Uuid::ParseLowercase(vault.uuid).is_valid() &&
++              !local_ids.contains(vault.uuid) &&
++              local_ids.size() + missing.size() < kMaxRestoredProfiles) {
++            missing.push_back(std::move(vault));
++          }
++        }
++        if (missing.empty()) {
++          std::move(callback).Run(result, 0);
++          return;
++        }
++        account->SetRestoring(true);
++        RestoreRun::Next(std::make_unique<RestoreRun>(std::move(missing),
++                                                      std::move(callback)));
++      },
++      std::move(callback)));
++}
++
++}  // namespace eg::sync
+--- /dev/null
++++ b/chrome/browser/eg/sync/eg_sync_restore.h
+@@ -0,0 +1,26 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon profile restore (P4-12): after a login on a new PC, makes one local
++// profile for every vault on the account that no profile here has, and gives
++// it the vault's uuid as its eg_profile_id. Each new profile's provider host
++// then connects to that vault and sync brings its data back.
++
++#ifndef CHROME_BROWSER_EG_SYNC_EG_SYNC_RESTORE_H_
++#define CHROME_BROWSER_EG_SYNC_EG_SYNC_RESTORE_H_
++
++#include "base/functional/callback_forward.h"
++#include "chrome/browser/eg/sync/eg_account_service.h"
++
++namespace eg::sync {
++
++// `restored`: how many profiles were made. The account page (lane 16) calls
++// this right after a successful Login().
++using RestoreCallback =
++    base::OnceCallback<void(EgAccountService::Result result, int restored)>;
++void RestoreMissingProfiles(RestoreCallback callback);
++
++}  // namespace eg::sync
++
++#endif  // CHROME_BROWSER_EG_SYNC_EG_SYNC_RESTORE_H_

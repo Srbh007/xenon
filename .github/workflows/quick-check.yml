@@ -288,7 +288,8 @@ jobs:
               half = len(files) // 2
               return gn_files(cmd, files[:half], extra) + gn_files(cmd, files[half:], extra)
 
-          cc = sorted(p for p in edited if re.search(r'\.(cc|cpp)$', p))
+          # Why .c too: sync/argon2.patch adds C sources (third_party/argon2) outside //chrome/browser/eg.
+          cc = sorted(p for p in edited if re.search(r'\.(cc|cpp|c)$', p))
           for h in sorted(p for p in edited if p.endswith('.h')):
               sibling = h[:-2] + '.cc'
               if sibling not in cc and os.path.exists(sibling):
