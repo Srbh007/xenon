@@ -1,7 +1,7 @@
 P3-09 (D5). Purpose: keep the helium.services.ublock_assets pref, its settings allowlist entry and
 its two strings from helium/core/ublock-helium-services.patch (removed with uBlock), because Helium's
 services page (chrome://settings) still shows that toggle and later Helium patches use these lines as
-context. The uBlock reload and storage injection parts are dropped. Rebased on the post-Helium tree.
+context. Strings reworded for the built-in blocker. The uBlock reload and storage injection parts are dropped. Rebased on the post-Helium tree.
 --- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
 +++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
 @@ -502,6 +502,8 @@
@@ -29,11 +29,11 @@ context. The uBlock reload and storage injection parts are dropped. Rebased on t
          Helium will automatically check for component updates and install them. We recommend keeping this setting enabled. On Linux, browser updates are handled by your distro's package manager. Please check for Helium package updates at least every week.
        </message>
      </if>
-+    <message name="IDS_SETTINGS_HELIUM_SERVICES_UBO" desc="Description of the toggle for uBO filter lists">
-+      Allow downloading filter lists for uBlock Origin
++    <message name="IDS_SETTINGS_HELIUM_SERVICES_UBO" desc="Toggle for downloading the built-in ad blocker's filter lists">
++      Download ad-block filter lists
 +    </message>
-+    <message name="IDS_SETTINGS_HELIUM_SERVICES_UBO_DESCRIPTION" desc="Description of the toggle for automatic update downloads">
-+      Helium will fetch fresh filter lists for uBlock Origin. All requests to lists are proxied to protect your privacy. When disabled, default filter lists will be loaded from local storage, which are only updated along with Helium. Optional filter lists will be requested without proxying.
++    <message name="IDS_SETTINGS_HELIUM_SERVICES_UBO_DESCRIPTION" desc="Description of the toggle for downloading the built-in ad blocker's filter lists">
++      Xenon's built-in blocker updates its lists from Xenon's server once a day
 +    </message>
      <message name="IDS_SETTINGS_HELIUM_SERVICES_OVERRIDE" desc="Text input for overriding the Helium services server">
        Use your own instance of Helium services

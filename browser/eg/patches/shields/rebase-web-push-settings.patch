@@ -5,8 +5,8 @@ post-Helium tree plus the earlier rebase-*.patch files.
 +++ b/chrome/app/settings_strings.grdp
 @@ -1835,6 +1835,24 @@
      </message>
-     <message name="IDS_SETTINGS_HELIUM_SERVICES_UBO_DESCRIPTION" desc="Description of the toggle for automatic update downloads">
-       Helium will fetch fresh filter lists for uBlock Origin. All requests to lists are proxied to protect your privacy. When disabled, default filter lists will be loaded from local storage, which are only updated along with Helium. Optional filter lists will be requested without proxying.
+     <message name="IDS_SETTINGS_HELIUM_SERVICES_UBO_DESCRIPTION" desc="Description of the toggle for downloading the built-in ad blocker's filter lists">
+       Xenon's built-in blocker updates its lists from Xenon's server once a day
 +    </message>
 +    <message name="IDS_SETTINGS_HELIUM_SERVICES_WEB_PUSH" desc="Toggle for receiving web push notifications">
 +      Allow receiving push notifications
