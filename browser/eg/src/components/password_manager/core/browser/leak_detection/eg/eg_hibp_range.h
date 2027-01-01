@@ -7,8 +7,8 @@
 // characters of the password's SHA-1 leave the PC; the server answers with
 // every known suffix for that prefix and the match is made here.
 
-#ifndef CHROME_BROWSER_EG_PASSWORDS_EG_HIBP_RANGE_H_
-#define CHROME_BROWSER_EG_PASSWORDS_EG_HIBP_RANGE_H_
+#ifndef COMPONENTS_PASSWORD_MANAGER_CORE_BROWSER_LEAK_DETECTION_EG_EG_HIBP_RANGE_H_
+#define COMPONENTS_PASSWORD_MANAGER_CORE_BROWSER_LEAK_DETECTION_EG_EG_HIBP_RANGE_H_
 
 #include <cstddef>
 #include <string>
@@ -45,4 +45,4 @@ bool HibpRangeContains(std::string_view body, std::string_view suffix);
 
 }  // namespace eg::passwords
 
-#endif  // CHROME_BROWSER_EG_PASSWORDS_EG_HIBP_RANGE_H_
+#endif  // COMPONENTS_PASSWORD_MANAGER_CORE_BROWSER_LEAK_DETECTION_EG_EG_HIBP_RANGE_H_

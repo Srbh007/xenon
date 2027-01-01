@@ -15,8 +15,12 @@ function Get-EgSrcSyncProblems([string]$Root) {
         for ($i = 0; $i -lt $lines.Count - 2; $i++) {
             if ($lines[$i] -ne '--- /dev/null' -or $lines[$i + 1] -notmatch '^\+\+\+ b/(.+)$') { continue }
             $target = $Matches[1]
-            if (-not $target.StartsWith('chrome/browser/eg/')) { continue }
-            $rel = $target.Substring('chrome/browser/eg/'.Length)
+            # Why two roots: src/X ships as chrome/browser/eg/X; code a component must own (a component
+            # may not depend on //chrome/*) lives in an eg/ folder under components/ and keeps that
+            # full path under src (src/components/.../eg/X ships as components/.../eg/X).
+            if ($target.StartsWith('chrome/browser/eg/')) { $rel = $target.Substring('chrome/browser/eg/'.Length) }
+            elseif ($target.StartsWith('components/') -and $target.Contains('/eg/')) { $rel = $target }
+            else { continue }
             if ($lines[$i + 2] -notmatch '^@@ -0,0 \+1(?:,(\d+))? @@') { $problems += "bad hunk header for $target in $($patch.Name)"; continue }
             $count = if ($Matches[1]) { [int]$Matches[1] } else { 1 }
             $body = New-Object System.Text.StringBuilder

@@ -26,7 +26,6 @@
 +    "//chrome/browser/eg/importer:unit_tests",
 +    "//chrome/browser/eg/links:unit_tests",
 +    "//chrome/browser/eg/memory:unit_tests",
-+    "//chrome/browser/eg/passwords:unit_tests",
 +    "//chrome/browser/eg/profile_lock:unit_tests",
 +    "//chrome/browser/eg/ram_meter:unit_tests",
 +    "//chrome/browser/eg/settings:unit_tests",
@@ -40,5 +39,6 @@
 +    "//chrome/browser/eg/ui:unit_tests",
 +    "//chrome/browser/eg/webui/account:unit_tests",
 +    "//chrome/browser/eg/webui/shields:unit_tests",
++    "//components/password_manager/core/browser/leak_detection/eg:unit_tests",
 +  ]
 +}

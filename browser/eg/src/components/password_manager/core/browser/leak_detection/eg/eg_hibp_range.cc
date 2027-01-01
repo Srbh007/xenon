@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#include "chrome/browser/eg/passwords/eg_hibp_range.h"
+#include "components/password_manager/core/browser/leak_detection/eg/eg_hibp_range.h"
 
 #include <cstdint>
 #include <vector>

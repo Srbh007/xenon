@@ -10,8 +10,8 @@
 // only when the "warn about leaked passwords" setting
 // (kPasswordLeakDetectionEnabled) is on and the profile is not off the record.
 
-#ifndef CHROME_BROWSER_EG_PASSWORDS_EG_HIBP_LEAK_CHECK_H_
-#define CHROME_BROWSER_EG_PASSWORDS_EG_HIBP_LEAK_CHECK_H_
+#ifndef COMPONENTS_PASSWORD_MANAGER_CORE_BROWSER_LEAK_DETECTION_EG_EG_HIBP_LEAK_CHECK_H_
+#define COMPONENTS_PASSWORD_MANAGER_CORE_BROWSER_LEAK_DETECTION_EG_EG_HIBP_LEAK_CHECK_H_
 
 #include <memory>
 #include <optional>
@@ -69,4 +69,4 @@ class EgHibpLeakCheck : public password_manager::LeakDetectionCheck {
 
 }  // namespace eg::passwords
 
-#endif  // CHROME_BROWSER_EG_PASSWORDS_EG_HIBP_LEAK_CHECK_H_
+#endif  // COMPONENTS_PASSWORD_MANAGER_CORE_BROWSER_LEAK_DETECTION_EG_EG_HIBP_LEAK_CHECK_H_

@@ -19,9 +19,10 @@ source_set("range") {
 }
 
 source_set("leak_check") {
-  # Why components/: LeakDetectionCheckFactoryImpl is the one place Chromium
-  # creates single leak checks (passwords/leak-check-hibp.patch). This target
-  # depends only on components and services, so the edge makes no cycle.
+  # Why here and not in chrome/browser/eg: LeakDetectionCheckFactoryImpl (a
+  # component) creates it (passwords/leak-check-hibp.patch), and components
+  # may not depend on //chrome/* (assert_no_deps). Deps stay in components,
+  # services, net, url, base and crypto.
   visibility = [ "//components/password_manager/core/browser/leak_detection:*" ]
   sources = [
     "eg_hibp_leak_check.cc",

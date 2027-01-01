@@ -4,7 +4,7 @@
    deps = [
      ":proto",
      "//base",
-+    "//chrome/browser/eg/passwords:leak_check",
++    "//components/password_manager/core/browser/leak_detection/eg:leak_check",
      "//components/autofill/core/common",
      "//components/password_manager/core/browser:password_form",
      "//components/password_manager/core/browser/features:password_features",
@@ -14,7 +14,7 @@
  #include <utility>
  
  #include "build/build_config.h"
-+#include "chrome/browser/eg/passwords/eg_hibp_leak_check.h"
++#include "components/password_manager/core/browser/leak_detection/eg/eg_hibp_leak_check.h"
  #include "components/password_manager/core/browser/leak_detection/leak_detection_check_impl.h"
  #include "components/password_manager/core/common/password_manager_features.h"
  #include "components/version_info/channel.h"
@@ -102,8 +102,8 @@
  }
  
 --- /dev/null
-+++ b/chrome/browser/eg/passwords/BUILD.gn
-@@ -0,0 +1,52 @@
++++ b/components/password_manager/core/browser/leak_detection/eg/BUILD.gn
+@@ -0,0 +1,53 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -125,9 +125,10 @@
 +}
 +
 +source_set("leak_check") {
-+  # Why components/: LeakDetectionCheckFactoryImpl is the one place Chromium
-+  # creates single leak checks (passwords/leak-check-hibp.patch). This target
-+  # depends only on components and services, so the edge makes no cycle.
++  # Why here and not in chrome/browser/eg: LeakDetectionCheckFactoryImpl (a
++  # component) creates it (passwords/leak-check-hibp.patch), and components
++  # may not depend on //chrome/* (assert_no_deps). Deps stay in components,
++  # services, net, url, base and crypto.
 +  visibility = [ "//components/password_manager/core/browser/leak_detection:*" ]
 +  sources = [
 +    "eg_hibp_leak_check.cc",
@@ -157,13 +158,13 @@
 +  ]
 +}
 --- /dev/null
-+++ b/chrome/browser/eg/passwords/eg_hibp_leak_check.cc
++++ b/components/password_manager/core/browser/leak_detection/eg/eg_hibp_leak_check.cc
 @@ -0,0 +1,164 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+#include "chrome/browser/eg/passwords/eg_hibp_leak_check.h"
++#include "components/password_manager/core/browser/leak_detection/eg/eg_hibp_leak_check.h"
 +
 +#include <algorithm>
 +#include <utility>
@@ -174,7 +175,7 @@
 +#include "base/strings/utf_string_conversions.h"
 +#include "base/time/time.h"
 +#include "base/types/expected.h"
-+#include "chrome/browser/eg/passwords/eg_hibp_range.h"
++#include "components/password_manager/core/browser/leak_detection/eg/eg_hibp_range.h"
 +#include "components/password_manager/core/browser/leak_detection/leak_detection_types.h"
 +#include "components/password_manager/core/browser/password_form.h"
 +#include "net/base/load_flags.h"
@@ -324,7 +325,7 @@
 +
 +}  // namespace eg::passwords
 --- /dev/null
-+++ b/chrome/browser/eg/passwords/eg_hibp_leak_check.h
++++ b/components/password_manager/core/browser/leak_detection/eg/eg_hibp_leak_check.h
 @@ -0,0 +1,72 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
@@ -338,8 +339,8 @@
 +// only when the "warn about leaked passwords" setting
 +// (kPasswordLeakDetectionEnabled) is on and the profile is not off the record.
 +
-+#ifndef CHROME_BROWSER_EG_PASSWORDS_EG_HIBP_LEAK_CHECK_H_
-+#define CHROME_BROWSER_EG_PASSWORDS_EG_HIBP_LEAK_CHECK_H_
++#ifndef COMPONENTS_PASSWORD_MANAGER_CORE_BROWSER_LEAK_DETECTION_EG_EG_HIBP_LEAK_CHECK_H_
++#define COMPONENTS_PASSWORD_MANAGER_CORE_BROWSER_LEAK_DETECTION_EG_EG_HIBP_LEAK_CHECK_H_
 +
 +#include <memory>
 +#include <optional>
@@ -397,15 +398,15 @@
 +
 +}  // namespace eg::passwords
 +
-+#endif  // CHROME_BROWSER_EG_PASSWORDS_EG_HIBP_LEAK_CHECK_H_
++#endif  // COMPONENTS_PASSWORD_MANAGER_CORE_BROWSER_LEAK_DETECTION_EG_EG_HIBP_LEAK_CHECK_H_
 --- /dev/null
-+++ b/chrome/browser/eg/passwords/eg_hibp_range.cc
++++ b/components/password_manager/core/browser/leak_detection/eg/eg_hibp_range.cc
 @@ -0,0 +1,58 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+#include "chrome/browser/eg/passwords/eg_hibp_range.h"
++#include "components/password_manager/core/browser/leak_detection/eg/eg_hibp_range.h"
 +
 +#include <cstdint>
 +#include <vector>
@@ -460,7 +461,7 @@
 +
 +}  // namespace eg::passwords
 --- /dev/null
-+++ b/chrome/browser/eg/passwords/eg_hibp_range.h
++++ b/components/password_manager/core/browser/leak_detection/eg/eg_hibp_range.h
 @@ -0,0 +1,48 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
@@ -471,8 +472,8 @@
 +// characters of the password's SHA-1 leave the PC; the server answers with
 +// every known suffix for that prefix and the match is made here.
 +
-+#ifndef CHROME_BROWSER_EG_PASSWORDS_EG_HIBP_RANGE_H_
-+#define CHROME_BROWSER_EG_PASSWORDS_EG_HIBP_RANGE_H_
++#ifndef COMPONENTS_PASSWORD_MANAGER_CORE_BROWSER_LEAK_DETECTION_EG_EG_HIBP_RANGE_H_
++#define COMPONENTS_PASSWORD_MANAGER_CORE_BROWSER_LEAK_DETECTION_EG_EG_HIBP_RANGE_H_
 +
 +#include <cstddef>
 +#include <string>
@@ -509,15 +510,15 @@
 +
 +}  // namespace eg::passwords
 +
-+#endif  // CHROME_BROWSER_EG_PASSWORDS_EG_HIBP_RANGE_H_
++#endif  // COMPONENTS_PASSWORD_MANAGER_CORE_BROWSER_LEAK_DETECTION_EG_EG_HIBP_RANGE_H_
 --- /dev/null
-+++ b/chrome/browser/eg/passwords/eg_hibp_range_unittest.cc
++++ b/components/password_manager/core/browser/leak_detection/eg/eg_hibp_range_unittest.cc
 @@ -0,0 +1,70 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+#include "chrome/browser/eg/passwords/eg_hibp_range.h"
++#include "components/password_manager/core/browser/leak_detection/eg/eg_hibp_range.h"
 +
 +#include <string>
 +

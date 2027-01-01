@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#include "chrome/browser/eg/passwords/eg_hibp_leak_check.h"
+#include "components/password_manager/core/browser/leak_detection/eg/eg_hibp_leak_check.h"
 
 #include <algorithm>
 #include <utility>
@@ -13,7 +13,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
-#include "chrome/browser/eg/passwords/eg_hibp_range.h"
+#include "components/password_manager/core/browser/leak_detection/eg/eg_hibp_range.h"
 #include "components/password_manager/core/browser/leak_detection/leak_detection_types.h"
 #include "components/password_manager/core/browser/password_form.h"
 #include "net/base/load_flags.h"
