@@ -1,7 +1,13 @@
 # Helium patches we remove. Format: <path as in helium series> # <reason>
 # A removal is switched on (uncommented) only in the phase that replaces the feature, because later Helium
 # patches build on these. That phase's card must also rebase or remove the dependents listed below.
-# Phase 2 (with eg-welcome): onboarding (check dependents with an apply run first)
+# Phase 2 (with eg-welcome): onboarding. NOT removed (build 5 lane 3, P2-15). A per-file apply of the
+#   composed series without it (on 159 sources) fails hunks in add-updater-preference, ublock-helium-services,
+#   web-push-service, connectivity-check (browser_ui_prefs.cc), web-push-service (ui/webui/BUILD.gn),
+#   remove-unused-webui-configs (chrome_web_ui_configs.cc) and crash-reporting-settings (strings provider).
+#   Its prefs helium.completed_onboarding and helium.services.user_consented are also read by
+#   helium_services_helpers.cc, the settings services page and 10 later Helium patches (an unregistered pref
+#   crashes). So eg/webui/eg-welcome-page.patch keeps it and points its first-run redirect at chrome://eg-welcome.
 # helium/core/onboarding-page.patch # Replaced by chrome://eg-welcome
 # Phase 2: password manager (check dependents with an apply run first)
 helium/core/disable-password-manager.patch # We want the built-in password manager (D4)

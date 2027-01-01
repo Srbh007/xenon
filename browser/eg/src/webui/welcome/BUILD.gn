@@ -1,0 +1,37 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# chrome://eg-welcome, the Xenon first-run page (P2-15). The EG WebUI
+# registry (//chrome/browser/eg/webui:configs) depends on "welcome"; the
+# page's resources pak is listed in eg_webui_paks.gni.
+source_set("welcome") {
+  # Why: only the EG WebUI registry and the P2-12 importer use this page.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_welcome_importer.cc",
+    "eg_welcome_importer.h",
+    "eg_welcome_page_handler.cc",
+    "eg_welcome_page_handler.h",
+    "eg_welcome_ui.cc",
+    "eg_welcome_ui.h",
+  ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/eg/webui:mojo_bindings",
+    "//content/public/browser",
+    "//content/public/common",
+    "//mojo/public/cpp/bindings",
+    "//ui/webui",
+  ]
+  deps = [
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/webui/shared",
+    "//chrome/browser/eg/webui/welcome/resources",
+    "//chrome/browser/importer",
+    "//chrome/browser/profiles:profile",
+    "//components/helium_services",
+    "//components/prefs",
+    "//components/user_data_importer/common",
+  ]
+}
