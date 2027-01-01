@@ -353,10 +353,12 @@
 +#endif  // CHROME_BROWSER_EG_WEBUI_SHARED_EG_WEBUI_SHARED_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shared/global.css
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,112 @@
 +/* Xenon shared classes for every EG page (chrome://eg-*).
-+   Purpose: one look for all pages. Uses only variables from tokens.css (design rule 1: tokens only).
-+   Why: pages stay consistent, and a token change restyles everything. */
++   Purpose: one look for all pages (build 5: the owner-approved violet look, light and dark).
++   Uses only variables from tokens.css (design rule 1: tokens only).
++   Why: pages stay consistent, and a token change restyles everything.
++   Load order on a page: chrome://resources/css/eg_fonts.css, tokens.css, then this file. */
 +
 +/* Base */
 +html, body { overflow-x: clip; } /* Why: design rule 3, no sideways scroll */
@@ -365,44 +367,59 @@
 +  background: var(--eg-bg);
 +  color: var(--eg-text);
 +  font-family: var(--eg-font-ui);
-+  font-size: var(--eg-size-md);
-+  line-height: var(--eg-line-height);
++  font-size: var(--eg-size-2);
++  line-height: var(--eg-line-height-2);
++  letter-spacing: var(--eg-tracking-2);
++  -webkit-font-smoothing: antialiased;
 +}
 +*, *::before, *::after { box-sizing: border-box; }
-+h1, h2, h3 { font-weight: var(--eg-weight-strong); color: var(--eg-text); margin: 0 0 var(--eg-space-3); overflow-wrap: anywhere; }
-+h1 { font-size: var(--eg-size-xl); }
-+h2 { font-size: var(--eg-size-lg); }
-+h3 { font-size: var(--eg-size-md); }
++h1, h2, h3 { color: var(--eg-text); margin: 0 0 var(--eg-space-3); overflow-wrap: anywhere; }
++/* Why four sizes only: 40 display, 20 section, 16 body, 13 labels (owner decision, 31 Dec 2026) */
++h1 { font-size: var(--eg-size-4); line-height: var(--eg-line-height-4); font-weight: var(--eg-weight-display); letter-spacing: var(--eg-tracking-4); }
++h2 { font-size: var(--eg-size-3); line-height: var(--eg-line-height-3); font-weight: var(--eg-weight-strong); letter-spacing: var(--eg-tracking-3); }
++h3 { font-size: var(--eg-size-2); line-height: var(--eg-line-height-2); font-weight: var(--eg-weight-strong); }
++a { color: var(--eg-accent-text); }
++code, kbd, .eg-mono { font-family: var(--eg-font-mono); letter-spacing: var(--eg-tracking-1); }
++.eg-num { font-variant-numeric: tabular-nums; }
 +
 +/* Layout: one container width (design rule 8 and 10) */
 +.eg-page { max-width: var(--eg-page-max); margin: 0 auto; padding: var(--eg-space-6) var(--eg-space-5); }
 +.eg-stack > * + * { margin-top: var(--eg-space-4); }
-+.eg-row { display: flex; align-items: center; gap: var(--eg-space-3); min-height: var(--eg-row-height); }
-+.eg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--eg-size-grid-min)), 1fr)); gap: var(--eg-space-4); }
++.eg-row { display: flex; align-items: center; gap: var(--eg-space-4); min-height: var(--eg-row-height); }
++.eg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--eg-size-grid-min)), 1fr)); gap: var(--eg-space-5); }
 +
 +/* Panel: the one surface style (no cards inside cards, design rule 13) */
 +.eg-panel {
 +  background: var(--eg-surface);
 +  border: 1px solid var(--eg-border);
-+  border-radius: var(--eg-radius-lg);
++  border-radius: var(--eg-radius-xl);
++  box-shadow: var(--eg-shadow-inset), var(--eg-shadow-sm);
 +  padding: var(--eg-space-5);
 +}
-+.eg-muted { color: var(--eg-text-muted); font-size: var(--eg-size-sm); }
++.eg-muted { color: var(--eg-text-muted); font-size: var(--eg-size-1); line-height: var(--eg-line-height-1); letter-spacing: var(--eg-tracking-1); }
 +
-+/* Buttons: one primary style (design rule 10); every state (design rule 11) */
++/* Buttons: pill shape; one primary style (design rule 10); every state (design rule 11) */
 +.eg-btn {
 +  display: inline-flex; align-items: center; justify-content: center; gap: var(--eg-space-2);
 +  min-height: var(--eg-control-height); min-width: var(--eg-touch-min);
-+  padding: 0 var(--eg-space-4);
-+  border: 1px solid var(--eg-border); border-radius: var(--eg-radius-md);
-+  background: var(--eg-surface-2); color: var(--eg-text);
-+  font: inherit; font-size: var(--eg-size-sm); font-weight: var(--eg-weight-strong);
++  padding: 0 var(--eg-space-5);
++  border: 1px solid var(--eg-border-strong); border-radius: var(--eg-radius-full);
++  background: var(--eg-fill-1); color: var(--eg-text);
++  font: inherit; font-size: var(--eg-size-1); font-weight: var(--eg-weight-strong);
++  white-space: nowrap;
 +  cursor: pointer;
 +  transition: transform var(--eg-motion-fast) var(--eg-ease), opacity var(--eg-motion-fast) var(--eg-ease); /* Why: design rule 2, only transform and opacity animate */
 +}
-+.eg-btn:hover { background: var(--eg-border); }
-+.eg-btn:active { transform: scale(.98); }
-+.eg-btn--primary { background: var(--eg-accent); border-color: var(--eg-accent); color: var(--eg-on-accent); }
++.eg-btn:hover { background: var(--eg-fill-3); }
++.eg-btn:active { transform: scale(.97); }
++.eg-btn--primary {
++  min-height: var(--eg-control-height-lg);
++  border-color: transparent;
++  background: var(--eg-accent-gradient);
++  color: var(--eg-on-accent);
++  font-size: var(--eg-size-2);
++  box-shadow: var(--eg-shadow-sm);
++}
 +.eg-btn--primary:hover { background: var(--eg-accent-hover); }
 +.eg-btn--danger { color: var(--eg-danger); }
 +.eg-btn:disabled, .eg-btn[aria-disabled="true"] { opacity: .5; cursor: not-allowed; transform: none; }
@@ -413,19 +430,21 @@
 +
 +/* Inputs: labelled; error state */
 +.eg-field { display: grid; gap: var(--eg-space-1); }
-+.eg-label { font-size: var(--eg-size-sm); font-weight: var(--eg-weight-strong); }
++.eg-label { font-size: var(--eg-size-1); font-weight: var(--eg-weight-strong); }
 +.eg-input {
-+  min-height: var(--eg-control-height);
-+  padding: 0 var(--eg-space-3);
-+  border: 1px solid var(--eg-border); border-radius: var(--eg-radius-md);
-+  background: var(--eg-bg); color: var(--eg-text); font: inherit;
++  min-height: var(--eg-control-height-lg);
++  padding: 0 var(--eg-space-4);
++  border: 1px solid var(--eg-border-strong); border-radius: var(--eg-radius-full);
++  background: var(--eg-well); color: var(--eg-text); font: inherit;
 +}
++.eg-input::placeholder { color: var(--eg-text-subtle); }
++.eg-input:focus-visible { border-color: var(--eg-focus); }
 +.eg-input[aria-invalid="true"] { border-color: var(--eg-danger); }
-+.eg-error { color: var(--eg-danger); font-size: var(--eg-size-sm); }
++.eg-error { color: var(--eg-danger); font-size: var(--eg-size-1); }
 +
 +/* Lists: rows with loading, empty and error states (design.md list rule) */
-+.eg-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--eg-border); border-radius: var(--eg-radius-lg); }
-+.eg-list > li { display: flex; align-items: center; gap: var(--eg-space-3); min-height: var(--eg-row-height); padding: 0 var(--eg-space-4); }
++.eg-list { list-style: none; margin: 0; padding: 0 var(--eg-space-4); background: var(--eg-surface); border: 1px solid var(--eg-border); border-radius: var(--eg-radius-xl); }
++.eg-list > li { display: flex; align-items: center; gap: var(--eg-space-4); min-height: var(--eg-row-height); padding: var(--eg-space-2) 0; }
 +.eg-list > li + li { border-top: 1px solid var(--eg-border); }
 +.eg-empty, .eg-loading, .eg-failed { padding: var(--eg-space-6); text-align: center; color: var(--eg-text-muted); }
 +.eg-failed { color: var(--eg-danger); }
@@ -438,8 +457,8 @@
 +.eg-sleeping .eg-icon, .eg-sleeping img { opacity: .6; }
 +
 +/* Meter: RAM use against budget (DM5) */
-+.eg-meter { block-size: var(--eg-size-meter); background: var(--eg-surface-2); border-radius: var(--eg-radius-sm); overflow: hidden; }
-+.eg-meter > span { display: block; block-size: 100%; background: var(--eg-accent); transform-origin: left; transition: transform var(--eg-motion-normal) var(--eg-ease); }
++.eg-meter { block-size: var(--eg-size-meter); background: var(--eg-fill-3); border-radius: var(--eg-radius-full); overflow: hidden; }
++.eg-meter > span { display: block; block-size: 100%; background: var(--eg-success); transform-origin: left; transition: transform var(--eg-motion-normal) var(--eg-ease); }
 +.eg-meter[data-level="high"] > span { background: var(--eg-warning); }
 +.eg-meter[data-level="over"] > span { background: var(--eg-danger); }
 +
@@ -449,46 +468,77 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shared/tokens.css
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,195 @@
 +/* Xenon design tokens.
 +   Purpose: the only place colours, fonts, sizes, radius, shadows and motion live for every EG page.
 +   GENERATED from design/tokens.json by scripts/gen-tokens.ps1. Do not edit; edit tokens.json.
-+   Why: one change (or a Settings > Appearance choice at runtime) restyles every page and the toolbar. */
++   Why: one change (or a Settings > Appearance choice at runtime) restyles every page and the toolbar.
++   The fonts ship with the browser: chrome://resources/css/eg_fonts.css (no network font loads). */
 +
 +:root {
 +  /* Colours: light (default) */
-+  --eg-bg: #FFFFFF;
-+  --eg-surface: #F6F7F9;
-+  --eg-surface-2: #ECEEF2;
-+  --eg-border: #D9DDE3;
-+  --eg-text: #14171C;
-+  --eg-text-muted: #5B6470;
-+  --eg-accent: #0E7C66;
++  --eg-bg: #F4F2FA;
++  --eg-surface: #FFFFFF;
++  --eg-surface-2: #E5E2EE;
++  --eg-border: #D6D3E1;
++  --eg-border-strong: #8882A1;
++  --eg-text: #17132B;
++  --eg-text-muted: #423B5E;
++  --eg-text-subtle: #5F5880;
++  --eg-accent: #7C3AED;
++  --eg-accent-2: #A21CAF;
++  --eg-accent-text: #6D28D9;
 +  /* Why: hover is derived, so a user-chosen accent always gets a matching hover */
 +  --eg-accent-hover: color-mix(in srgb, var(--eg-accent) 85%, black);
 +  --eg-on-accent: #FFFFFF;
-+  --eg-focus: #1A73E8;
-+  --eg-success: #1E7B34;
-+  --eg-warning: #9A5B00;
-+  --eg-danger: #B3261E;
-+  --eg-sleeping: #6B7280;
-+  --eg-shadow-sm: 0 1px 2px rgba(20, 23, 28, .08);
-+  --eg-shadow-md: 0 4px 16px rgba(20, 23, 28, .12);
++  --eg-focus: #1C0A40;
++  --eg-success: #0D6B63;
++  --eg-warning: #9A4A07;
++  --eg-danger: #BE123C;
++  --eg-sleeping: #5F5880;
++  --eg-fill-1: rgba(28, 18, 72, .05);
++  --eg-fill-2: rgba(28, 18, 72, .07);
++  --eg-fill-3: rgba(28, 18, 72, .09);
++  --eg-fill-4: rgba(28, 18, 72, .12);
++  --eg-well: rgba(28, 18, 72, .05);
++  --eg-glass-1: rgba(255, 255, 255, .62);
++  --eg-glass-2: rgba(255, 255, 255, .92);
++  --eg-glass-3: rgba(255, 255, 255, .94);
++  --eg-scrim: rgba(23, 19, 43, .32);
++  --eg-highlight: rgba(255, 255, 255, .95);
++  --eg-shadow-sm: 0 8px 24px rgba(40, 24, 90, .10);
++  --eg-shadow-md: 0 24px 64px rgba(40, 24, 90, .18);
++  --eg-shadow-inset: inset 0 1px 0 rgba(255, 255, 255, .95);
 +
-+  /* Type */
-+  --eg-font-ui: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-+  --eg-font-mono: "Cascadia Mono", Consolas, monospace;
++  /* Type: four sizes (13, 16, 20, 40); xs..xl are the older names of the same steps */
++  --eg-font-ui: "Plus Jakarta Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
++  --eg-font-mono: "Geist Mono", ui-monospace, "Cascadia Mono", monospace;
 +  --eg-font-scale: 1; /* Why: eg.theme.font_scale sets this (100% = 1) */
-+  --eg-size-xs: calc(12px * var(--eg-font-scale));
-+  --eg-size-sm: calc(14px * var(--eg-font-scale));
-+  --eg-size-md: calc(16px * var(--eg-font-scale));
-+  --eg-size-lg: calc(20px * var(--eg-font-scale));
-+  --eg-size-xl: calc(28px * var(--eg-font-scale));
++  --eg-size-1: calc(13px * var(--eg-font-scale));
++  --eg-size-2: calc(16px * var(--eg-font-scale));
++  --eg-size-3: calc(20px * var(--eg-font-scale));
++  --eg-size-4: calc(40px * var(--eg-font-scale));
++  --eg-size-xs: var(--eg-size-1);
++  --eg-size-sm: var(--eg-size-1);
++  --eg-size-md: var(--eg-size-2);
++  --eg-size-lg: var(--eg-size-3);
++  --eg-size-xl: var(--eg-size-4);
++  --eg-line-height-1: 1.45;
++  --eg-line-height-2: 1.5;
++  --eg-line-height-3: 1.3;
++  --eg-line-height-4: 1.1;
++  --eg-tracking-1: 0;
++  --eg-tracking-2: -.006em;
++  --eg-tracking-3: -.014em;
++  --eg-tracking-4: -.03em;
 +  --eg-weight-regular: 400;
++  --eg-weight-medium: 500;
 +  --eg-weight-strong: 600;
++  --eg-weight-display: 700;
 +  --eg-line-height: 1.5;
 +
-+  /* Space */
++  /* Space: 8px grid, 4px half-step for tight icon gaps */
++  --eg-space-half: 4px;
 +  --eg-space-1: 4px;
 +  --eg-space-2: 8px;
 +  --eg-space-3: 12px;
@@ -499,12 +549,15 @@
 +
 +  /* Density: comfortable (default) */
 +  --eg-control-height: 40px;
-+  --eg-row-height: 48px;
++  --eg-control-height-sm: 32px;
++  --eg-control-height-lg: 48px;
++  --eg-row-height: 56px;
 +
-+  /* Radius: normal (default) */
-+  --eg-radius-sm: 4px;
-+  --eg-radius-md: 8px;
-+  --eg-radius-lg: 12px;
++  /* Radius: normal (default); one radius per nesting level */
++  --eg-radius-sm: 8px;
++  --eg-radius-md: 12px;
++  --eg-radius-lg: 16px;
++  --eg-radius-xl: 24px;
 +
 +  --eg-radius-full: 999px;
 +
@@ -515,64 +568,99 @@
 +  --eg-focus-ring: 2px;
 +
 +  /* Profile palette (the 10 profile colours offered in the picker) */
-+  --eg-profile-1: #0E7C66; --eg-profile-2: #1A73E8; --eg-profile-3: #C2410C; --eg-profile-4: #9333EA; --eg-profile-5: #B91C1C;
-+  --eg-profile-6: #0369A1; --eg-profile-7: #A16207; --eg-profile-8: #15803D; --eg-profile-9: #BE185D; --eg-profile-10: #4B5563;
++  --eg-profile-1: #7C3AED; --eg-profile-2: #2563EB; --eg-profile-3: #C2410C; --eg-profile-4: #BE185D; --eg-profile-5: #B91C1C;
++  --eg-profile-6: #0369A1; --eg-profile-7: #A16207; --eg-profile-8: #15803D; --eg-profile-9: #0F766E; --eg-profile-10: #4B5563;
 +
 +  /* Motion and layout */
-+  --eg-motion-fast: 120ms;
-+  --eg-motion-normal: 200ms;
-+  --eg-ease: cubic-bezier(.2, 0, 0, 1);
++  --eg-motion-fast: 150ms;
++  --eg-motion-normal: 240ms;
++  --eg-ease: cubic-bezier(.2, .8, .2, 1);
 +  --eg-page-max: 1120px;
 +  --eg-touch-min: 44px;
++  --eg-blur-1: 32px;
++  --eg-blur-2: 40px;
++  /* Why derived: the primary button and the active menu item follow a user-chosen accent */
++  --eg-accent-gradient: linear-gradient(135deg, var(--eg-accent), var(--eg-accent-2));
 +
 +  color-scheme: light dark;
 +}
 +
-+/* Dark mode: system choice, unless the user picked a mode (eg.theme.mode sets data-eg-mode) */
++/* Dark mode: system choice ("Match Windows"), unless the user picked a mode (eg.theme.mode sets
++   data-eg-mode; the browser also follows it, so prefers-color-scheme already matches on WebUI pages) */
 +@media (prefers-color-scheme: dark) {
 +  :root:not([data-eg-mode="light"]) {
-+    --eg-bg: #121417;
-+    --eg-surface: #1B1E23;
-+    --eg-surface-2: #252A31;
-+    --eg-border: #343A43;
-+    --eg-text: #ECEEF1;
-+    --eg-text-muted: #A3ABB6;
-+    --eg-accent: #3FBF9F;
-+    --eg-accent-hover: color-mix(in srgb, var(--eg-accent) 80%, white);
-+    --eg-on-accent: #0B1512;
-+    --eg-focus: #8AB4F8;
-+    --eg-success: #6CCB83;
-+    --eg-warning: #F0B25A;
-+    --eg-danger: #F2857D;
-+    --eg-sleeping: #8B929C;
-+    --eg-shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
-+    --eg-shadow-md: 0 4px 16px rgba(0, 0, 0, .5);
++    --eg-bg: #0B0916;
++    --eg-surface: #1B1633;
++    --eg-surface-2: #2D2943;
++    --eg-border: #2B2934;
++    --eg-border-strong: #68666F;
++    --eg-text: #F5F3FF;
++    --eg-text-muted: #CFC9EA;
++    --eg-text-subtle: #A8A1C8;
++    --eg-accent: #7C3AED;
++    --eg-accent-2: #A21CAF;
++    --eg-accent-text: #C4B5FD;
++    --eg-accent-hover: color-mix(in srgb, var(--eg-accent) 85%, black);
++    --eg-on-accent: #FFFFFF;
++    --eg-focus: #DDD6FE;
++    --eg-success: #5EEAD4;
++    --eg-warning: #FBBF24;
++    --eg-danger: #FB7185;
++    --eg-sleeping: #A8A1C8;
++    --eg-fill-1: rgba(255, 255, 255, .06);
++    --eg-fill-2: rgba(255, 255, 255, .08);
++    --eg-fill-3: rgba(255, 255, 255, .11);
++    --eg-fill-4: rgba(255, 255, 255, .15);
++    --eg-well: rgba(0, 0, 0, .28);
++    --eg-glass-1: rgba(20, 16, 38, .58);
++    --eg-glass-2: rgba(255, 255, 255, .075);
++    --eg-glass-3: rgba(30, 24, 56, .86);
++    --eg-scrim: rgba(5, 3, 12, .55);
++    --eg-highlight: rgba(255, 255, 255, .08);
++    --eg-shadow-sm: 0 8px 24px rgba(4, 2, 12, .35);
++    --eg-shadow-md: 0 24px 64px rgba(0, 0, 0, .55);
++    --eg-shadow-inset: inset 0 1px 0 rgba(255, 255, 255, .08);
 +  }
 +}
 +:root[data-eg-mode="dark"] {
-+  --eg-bg: #121417;
-+  --eg-surface: #1B1E23;
-+  --eg-surface-2: #252A31;
-+  --eg-border: #343A43;
-+  --eg-text: #ECEEF1;
-+  --eg-text-muted: #A3ABB6;
-+  --eg-accent: #3FBF9F;
-+  --eg-accent-hover: color-mix(in srgb, var(--eg-accent) 80%, white);
-+  --eg-on-accent: #0B1512;
-+  --eg-focus: #8AB4F8;
-+  --eg-success: #6CCB83;
-+  --eg-warning: #F0B25A;
-+  --eg-danger: #F2857D;
-+  --eg-sleeping: #8B929C;
-+  --eg-shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
-+  --eg-shadow-md: 0 4px 16px rgba(0, 0, 0, .5);
++  --eg-bg: #0B0916;
++  --eg-surface: #1B1633;
++  --eg-surface-2: #2D2943;
++  --eg-border: #2B2934;
++  --eg-border-strong: #68666F;
++  --eg-text: #F5F3FF;
++  --eg-text-muted: #CFC9EA;
++  --eg-text-subtle: #A8A1C8;
++  --eg-accent: #7C3AED;
++  --eg-accent-2: #A21CAF;
++  --eg-accent-text: #C4B5FD;
++  --eg-accent-hover: color-mix(in srgb, var(--eg-accent) 85%, black);
++  --eg-on-accent: #FFFFFF;
++  --eg-focus: #DDD6FE;
++  --eg-success: #5EEAD4;
++  --eg-warning: #FBBF24;
++  --eg-danger: #FB7185;
++  --eg-sleeping: #A8A1C8;
++  --eg-fill-1: rgba(255, 255, 255, .06);
++  --eg-fill-2: rgba(255, 255, 255, .08);
++  --eg-fill-3: rgba(255, 255, 255, .11);
++  --eg-fill-4: rgba(255, 255, 255, .15);
++  --eg-well: rgba(0, 0, 0, .28);
++  --eg-glass-1: rgba(20, 16, 38, .58);
++  --eg-glass-2: rgba(255, 255, 255, .075);
++  --eg-glass-3: rgba(30, 24, 56, .86);
++  --eg-scrim: rgba(5, 3, 12, .55);
++  --eg-highlight: rgba(255, 255, 255, .08);
++  --eg-shadow-sm: 0 8px 24px rgba(4, 2, 12, .35);
++  --eg-shadow-md: 0 24px 64px rgba(0, 0, 0, .55);
++  --eg-shadow-inset: inset 0 1px 0 rgba(255, 255, 255, .08);
 +}
 +
 +/* Density and radius choices (eg.theme.density, eg.theme.radius set these attributes) */
-+:root[data-eg-density="compact"] { --eg-control-height: 32px; --eg-row-height: 36px; }
-+:root[data-eg-radius="sharp"] { --eg-radius-sm: 2px; --eg-radius-md: 4px; --eg-radius-lg: 6px; }
-+:root[data-eg-radius="round"] { --eg-radius-sm: 8px; --eg-radius-md: 14px; --eg-radius-lg: 20px; }
++:root[data-eg-density="compact"] { --eg-control-height: 32px; --eg-control-height-sm: 28px; --eg-control-height-lg: 40px; --eg-row-height: 40px; }
++:root[data-eg-radius="sharp"] { --eg-radius-sm: 4px; --eg-radius-md: 6px; --eg-radius-lg: 8px; --eg-radius-xl: 12px; }
++:root[data-eg-radius="round"] { --eg-radius-sm: 12px; --eg-radius-md: 16px; --eg-radius-lg: 24px; --eg-radius-xl: 32px; }
 +
 +/* Accent: the browser writes the user's or profile's accent inline on :root (style="--eg-accent: ...")
 +   at page load, so no rebuild is needed when the user changes it. Hover follows through color-mix().
-+   In dark mode the browser writes the lighter shade of the chosen accent (contrast checked, design.md §1). */
++   Text in the accent colour uses --eg-accent-text, which keeps 4.5:1 in both themes (design.md §1). */
