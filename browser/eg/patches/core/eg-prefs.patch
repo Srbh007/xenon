@@ -60,7 +60,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/prefs/eg_prefs.cc
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,91 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -109,6 +109,25 @@
 +  // Why Local State: one ad-block engine serves every profile (P3-04).
 +  registry->RegisterListPref(kFilterLists, DefaultFilterListsValue());
 +  registry->RegisterIntegerPref(kFilterUpdateHours, kFilterUpdateHoursDefault);
++  // Why Local State: the RAM budget and the cache caps span all profiles, and
++  // the budget runs before any profile is open.
++  registry->RegisterIntegerPref(kMemoryBudgetMb, kMemoryBudgetMbDefault);
++  registry->RegisterBooleanPref(kMemoryBudgetEnabled, true);
++  registry->RegisterIntegerPref(kMemoryIdleSleepMin,
++                                kMemoryIdleSleepMinDefault);
++  registry->RegisterIntegerPref(kMemoryBatterySleepMin,
++                                kMemoryBatterySleepMinDefault);
++  registry->RegisterIntegerPref(kMemoryHoverWakeMs, kMemoryHoverWakeMsDefault);
++  registry->RegisterBooleanPref(kMemoryNeverSleepPinned, true);
++  registry->RegisterIntegerPref(kMemoryProfileCacheMb,
++                                kMemoryProfileCacheMbDefault);
++  registry->RegisterIntegerPref(kMemoryTotalCacheMb,
++                                kMemoryTotalCacheMbDefault);
++  // Why Local State: one eg-sync account serves the whole browser
++  // (EgAccountService); each profile only picks its data types.
++  registry->RegisterStringPref(kSyncServerUrl, kSyncServerUrlDefault);
++  registry->RegisterDictionaryPref(kSyncState);
++  registry->RegisterStringPref(kUpdateChannel, kUpdateChannelStable);
 +}
 +
 +void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
@@ -124,19 +143,26 @@
 +  registry->RegisterBooleanPref(kShieldsEnabled, true);
 +  registry->RegisterDictionaryPref(kShieldsSites);
 +  registry->RegisterBooleanPref(kShieldsCleanLinks, true);
++  base::ListValue sync_types;
++  sync_types.Append(kSyncTypePasswords);
++  sync_types.Append(kSyncTypeBookmarks);
++  sync_types.Append(kSyncTypeSettings);
++  sync_types.Append(kSyncTypeLinkRules);
++  registry->RegisterListPref(kSyncEnabledTypes, std::move(sync_types));
 +}
 +
 +}  // namespace eg::pref_names
 --- /dev/null
 +++ b/chrome/browser/eg/prefs/eg_prefs.h
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,169 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+// Xenon (EG) preferences: profiles, link rules, theme, toolbar (Phase 2) and
-+// Shields and filter lists (Phase 3). Names and defaults come from
-+// docs/architecture.md section 6.1 only; a new pref is added there first.
++// Xenon (EG) preferences: profiles, link rules, theme, toolbar (Phase 2),
++// memory, Shields and filter lists (Phase 3), sync (Phase 4) and the update
++// channel (Phase 5). Names and defaults come from docs/architecture.md
++// section 6.1 only; a new pref is added there first.
 +
 +#ifndef CHROME_BROWSER_EG_PREFS_EG_PREFS_H_
 +#define CHROME_BROWSER_EG_PREFS_EG_PREFS_H_
@@ -172,6 +198,31 @@
 +inline constexpr char kFilterLists[] = "eg.filters.lists";
 +// Hours between filter list updates (a +/- 1 h jitter is added).
 +inline constexpr char kFilterUpdateHours[] = "eg.filters.update_hours";
++// RAM budget in MB for all browser processes together (F44).
++inline constexpr char kMemoryBudgetMb[] = "eg.memory.budget_mb";
++// Master switch for the RAM budget (tabs sleep when it is passed).
++inline constexpr char kMemoryBudgetEnabled[] = "eg.memory.budget_enabled";
++// Minutes before an idle background tab sleeps.
++inline constexpr char kMemoryIdleSleepMin[] = "eg.memory.idle_sleep_min";
++// Minutes before an idle background tab sleeps on battery (DM11).
++inline constexpr char kMemoryBatterySleepMin[] = "eg.memory.battery_sleep_min";
++// Milliseconds of hover on a sleeping tab before it starts to wake (DM1).
++inline constexpr char kMemoryHoverWakeMs[] = "eg.memory.hover_wake_ms";
++// Pinned tabs never sleep.
++inline constexpr char kMemoryNeverSleepPinned[] =
++    "eg.memory.never_sleep_pinned";
++// Disk cache cap per profile, in MB (F50).
++inline constexpr char kMemoryProfileCacheMb[] = "eg.memory.profile_cache_mb";
++// One shared disk cache cap for all profiles together, in MB (F50).
++inline constexpr char kMemoryTotalCacheMb[] = "eg.memory.total_cache_mb";
++// eg-sync server origin, https only.
++inline constexpr char kSyncServerUrl[] = "eg.sync.server_url";
++// SyncState dict (architecture section 4.1): account_id, device_id,
++// wrapped_kek and refresh_token. The last two are OSCrypt-encrypted, never
++// plain text. Owned by EgAccountService.
++inline constexpr char kSyncState[] = "eg.sync.state";
++// "stable" or "beta".
++inline constexpr char kUpdateChannel[] = "eg.update.channel";
 +
 +// Profile prefs.
 +// Accent colour as "#RRGGBB".
@@ -185,6 +236,8 @@
 +inline constexpr char kShieldsSites[] = "eg.shields.sites";
 +// Strip tracking parameters when a link is copied (DM8).
 +inline constexpr char kShieldsCleanLinks[] = "eg.shields.clean_links";
++// Data types this profile syncs through eg-sync, as strings (kSyncType*).
++inline constexpr char kSyncEnabledTypes[] = "eg.sync.enabled_types";
 +
 +// Enum values, stored as strings so the EG pages and Local State stay
 +// readable and a future value never shifts an old one.
@@ -200,6 +253,20 @@
 +inline constexpr char kShieldsModeStandard[] = "standard";
 +inline constexpr char kShieldsModeStrict[] = "strict";
 +inline constexpr char kShieldsModeOff[] = "off";
++
++inline constexpr char kUpdateChannelStable[] = "stable";
++inline constexpr char kUpdateChannelBeta[] = "beta";
++
++inline constexpr char kSyncTypePasswords[] = "passwords";
++inline constexpr char kSyncTypeBookmarks[] = "bookmarks";
++inline constexpr char kSyncTypeSettings[] = "settings";
++inline constexpr char kSyncTypeLinkRules[] = "link_rules";
++
++// SyncState dict keys (architecture section 4.1).
++inline constexpr char kSyncStateAccountId[] = "account_id";
++inline constexpr char kSyncStateDeviceId[] = "device_id";
++inline constexpr char kSyncStateWrappedKek[] = "wrapped_kek";
++inline constexpr char kSyncStateRefreshToken[] = "refresh_token";
 +
 +// FilterList dict keys (architecture section 4.1).
 +inline constexpr char kFilterListId[] = "id";
@@ -228,6 +295,18 @@
 +inline constexpr int kFilterUpdateHoursDefault = 24;
 +inline constexpr int kFilterUpdateHoursMin = 1;
 +inline constexpr int kFilterUpdateHoursMax = 168;
++
++inline constexpr int kMemoryBudgetMbDefault = 1024;
++inline constexpr int kMemoryIdleSleepMinDefault = 15;
++inline constexpr int kMemoryBatterySleepMinDefault = 5;
++inline constexpr int kMemoryHoverWakeMsDefault = 300;
++inline constexpr int kMemoryProfileCacheMbDefault = 40;
++inline constexpr int kMemoryTotalCacheMbDefault = 2048;
++
++// The eg-sync placeholder host (EG_SYNC_DOMAIN, architecture section 6.3;
++// Q3 domain still open). deploy.sh refuses a *.example.com host, and the
++// real origin replaces this once the domain is chosen.
++inline constexpr char kSyncServerUrlDefault[] = "https://sync.example.com";
 +
 +inline constexpr int kThemeFontScaleMin = 90;
 +inline constexpr int kThemeFontScaleMax = 130;

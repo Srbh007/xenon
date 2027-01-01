@@ -46,6 +46,25 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
   // Why Local State: one ad-block engine serves every profile (P3-04).
   registry->RegisterListPref(kFilterLists, DefaultFilterListsValue());
   registry->RegisterIntegerPref(kFilterUpdateHours, kFilterUpdateHoursDefault);
+  // Why Local State: the RAM budget and the cache caps span all profiles, and
+  // the budget runs before any profile is open.
+  registry->RegisterIntegerPref(kMemoryBudgetMb, kMemoryBudgetMbDefault);
+  registry->RegisterBooleanPref(kMemoryBudgetEnabled, true);
+  registry->RegisterIntegerPref(kMemoryIdleSleepMin,
+                                kMemoryIdleSleepMinDefault);
+  registry->RegisterIntegerPref(kMemoryBatterySleepMin,
+                                kMemoryBatterySleepMinDefault);
+  registry->RegisterIntegerPref(kMemoryHoverWakeMs, kMemoryHoverWakeMsDefault);
+  registry->RegisterBooleanPref(kMemoryNeverSleepPinned, true);
+  registry->RegisterIntegerPref(kMemoryProfileCacheMb,
+                                kMemoryProfileCacheMbDefault);
+  registry->RegisterIntegerPref(kMemoryTotalCacheMb,
+                                kMemoryTotalCacheMbDefault);
+  // Why Local State: one eg-sync account serves the whole browser
+  // (EgAccountService); each profile only picks its data types.
+  registry->RegisterStringPref(kSyncServerUrl, kSyncServerUrlDefault);
+  registry->RegisterDictionaryPref(kSyncState);
+  registry->RegisterStringPref(kUpdateChannel, kUpdateChannelStable);
 }
 
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
@@ -61,6 +80,12 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterBooleanPref(kShieldsEnabled, true);
   registry->RegisterDictionaryPref(kShieldsSites);
   registry->RegisterBooleanPref(kShieldsCleanLinks, true);
+  base::ListValue sync_types;
+  sync_types.Append(kSyncTypePasswords);
+  sync_types.Append(kSyncTypeBookmarks);
+  sync_types.Append(kSyncTypeSettings);
+  sync_types.Append(kSyncTypeLinkRules);
+  registry->RegisterListPref(kSyncEnabledTypes, std::move(sync_types));
 }
 
 }  // namespace eg::pref_names
