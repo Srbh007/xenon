@@ -752,7 +752,7 @@
 +    <h2 id="lists-title">Filter lists</h2>
 +    <p class="eg-muted">
 +      Last update: ${this.dateLabel_(this.lastUpdate_())}.
-+      Lists update ${this.updateLabel_(data.updateHours)}.
++      ${this.updateLabel_(data.updateHours)}.
 +    </p>
 +    ${data.filterLists.length ? html`
 +      <ul class="eg-list">
@@ -773,7 +773,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/resources/app.ts
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,184 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -934,9 +934,10 @@
 +
 +  protected updateLabel_(hours: number): string {
 +    if (!hours) {
-+      return 'unknown';
++      return 'Update interval unknown';
 +    }
-+    return hours === 1 ? 'every hour' : `every ${hours} hours`;
++    return hours === 1 ? 'Lists update every hour' :
++                         `Lists update every ${hours} hours`;
 +  }
 +
 +  protected dateLabel_(ms: number): string {

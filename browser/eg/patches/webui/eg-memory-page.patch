@@ -262,7 +262,7 @@
 +#endif  // CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_PAGE_HANDLER_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/memory/eg_memory_source.cc
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,393 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -617,11 +617,14 @@
 +  }
 +
 +  bool SetOnChanged(base::RepeatingClosure on_changed) override {
-+    if (observed_) {
++    memory::EgMemoryPolicy* policy = memory::EgMemoryPolicy::Get();
++    if (observed_ && policy == observed_) {
 +      on_changed_ = std::move(on_changed);
 +      return true;
 +    }
-+    memory::EgMemoryPolicy* policy = memory::EgMemoryPolicy::Get();
++    // Why: the observed policy is gone or was replaced; the old one is never
++    // touched (it may be freed), and the live one is observed instead.
++    observed_ = nullptr;
 +    if (!policy) {
 +      return false;
 +    }

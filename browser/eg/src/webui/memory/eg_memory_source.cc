@@ -352,11 +352,14 @@ class DefaultMemorySource : public EgMemorySource,
   }
 
   bool SetOnChanged(base::RepeatingClosure on_changed) override {
-    if (observed_) {
+    memory::EgMemoryPolicy* policy = memory::EgMemoryPolicy::Get();
+    if (observed_ && policy == observed_) {
       on_changed_ = std::move(on_changed);
       return true;
     }
-    memory::EgMemoryPolicy* policy = memory::EgMemoryPolicy::Get();
+    // Why: the observed policy is gone or was replaced; the old one is never
+    // touched (it may be freed), and the live one is observed instead.
+    observed_ = nullptr;
     if (!policy) {
       return false;
     }

@@ -86,7 +86,7 @@ export function getHtml(this: EgShieldsAppElement) {
     <h2 id="lists-title">Filter lists</h2>
     <p class="eg-muted">
       Last update: ${this.dateLabel_(this.lastUpdate_())}.
-      Lists update ${this.updateLabel_(data.updateHours)}.
+      ${this.updateLabel_(data.updateHours)}.
     </p>
     ${data.filterLists.length ? html`
       <ul class="eg-list">

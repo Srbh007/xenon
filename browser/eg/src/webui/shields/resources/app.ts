@@ -158,9 +158,10 @@ export class EgShieldsAppElement extends CrLitElement {
 
   protected updateLabel_(hours: number): string {
     if (!hours) {
-      return 'unknown';
+      return 'Update interval unknown';
     }
-    return hours === 1 ? 'every hour' : `every ${hours} hours`;
+    return hours === 1 ? 'Lists update every hour' :
+                         `Lists update every ${hours} hours`;
   }
 
   protected dateLabel_(ms: number): string {
