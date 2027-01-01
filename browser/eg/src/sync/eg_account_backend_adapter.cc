@@ -5,31 +5,19 @@
 #include "chrome/browser/eg/sync/eg_account_backend_adapter.h"
 
 #include <memory>
-#include <string_view>
 #include <utility>
 
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
-#include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
-#include "base/task/thread_pool.h"
-#include "net/base/network_interfaces.h"
 
 namespace eg::sync {
 
 namespace {
 
-// eg-sync's device name limit (internal/api: name <= 64 bytes).
-constexpr size_t kMaxDeviceNameBytes = 64;
-constexpr char kFallbackDeviceName[] = "Windows PC";
-
-std::string ReadComputerName() {
-  const std::string name = net::GetHostName();
-  std::string out;
-  base::TruncateUTF8ToByteSize(base::TrimWhitespaceASCII(name, base::TRIM_ALL),
-                               kMaxDeviceNameBytes, &out);
-  return out;
-}
+// Why one fixed name, not the computer name: the host name can identify the
+// owner, and the server needs no more than a label for the devices list.
+constexpr char kDeviceName[] = "Xenon on Windows";
 
 }  // namespace
 
@@ -46,17 +34,8 @@ void EgAccountBackendAdapter::CreateFor(EgAccountService& service) {
 }
 
 EgAccountBackendAdapter::EgAccountBackendAdapter(EgAccountService& service)
-    : service_(service), device_name_(kFallbackDeviceName) {
+    : service_(service) {
   observation_.Observe(&service);
-  // Why a blocking task: the computer name comes from a system call that
-  // may block (gethostname).
-  base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE,
-      {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
-       base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
-      base::BindOnce(&ReadComputerName),
-      base::BindOnce(&EgAccountBackendAdapter::OnDeviceName,
-                     weak_ptr_factory_.GetWeakPtr()));
 }
 
 EgAccountBackendAdapter::~EgAccountBackendAdapter() {
@@ -105,7 +84,7 @@ std::string EgAccountBackendAdapter::GetEmail() const {
 void EgAccountBackendAdapter::LogIn(const std::string& email,
                                     const std::string& passphrase,
                                     ResultCallback callback) {
-  service_->Login(email, passphrase, device_name_,
+  service_->Login(email, passphrase, kDeviceName,
                   base::BindOnce(
                       [](ResultCallback callback,
                          EgAccountService::Result result) {
@@ -119,7 +98,7 @@ void EgAccountBackendAdapter::Register(const std::string& email,
                                        const std::string& passphrase,
                                        RegisterCallback callback) {
   service_->Register(
-      email, invite, passphrase, device_name_,
+      email, invite, passphrase, kDeviceName,
       base::BindOnce(
           [](RegisterCallback callback, EgAccountService::Result result,
              std::vector<std::string> recovery_words) {
@@ -133,7 +112,7 @@ void EgAccountBackendAdapter::Recover(const std::string& email,
                                       const std::string& recovery_key,
                                       const std::string& new_passphrase,
                                       ResultCallback callback) {
-  service_->Recover(email, recovery_key, new_passphrase, device_name_,
+  service_->Recover(email, recovery_key, new_passphrase, kDeviceName,
                     base::BindOnce(
                         [](ResultCallback callback,
                            EgAccountService::Result result) {
@@ -195,12 +174,6 @@ void EgAccountBackendAdapter::RemoveObserver(
 void EgAccountBackendAdapter::OnAccountChanged() {
   for (account::EgAccountBackend::Observer& observer : observers_) {
     observer.OnAccountStateChanged();
-  }
-}
-
-void EgAccountBackendAdapter::OnDeviceName(std::string name) {
-  if (!name.empty()) {
-    device_name_ = std::move(name);
   }
 }
 

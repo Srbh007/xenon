@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <string_view>
 #include <utility>
 
 #include "base/base64.h"
@@ -40,6 +41,7 @@
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
+#include "services/network/public/cpp/simple_url_loader_stream_consumer.h"
 #include "services/network/public/mojom/fetch_api.mojom-shared.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "url/url_constants.h"
@@ -91,8 +93,10 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
             type: SENSITIVE_URL
           }
           data:
-            "Email, derived login key, wrapped keys, device name, access and "
-            "refresh tokens, encrypted sync objects."
+            "Email, derived login key (never the passphrase), wrapped keys, "
+            "the fixed device name 'Xenon on Windows', vault names sealed "
+            "with the account key (the server never sees profile names), "
+            "access and refresh tokens, encrypted sync objects."
           destination: OTHER
           destination_other: "The Xenon sync server in eg.sync.server_url."
           last_reviewed: "2027-01-01"
@@ -228,12 +232,12 @@ struct RegisterMaterial {
   ~RegisterMaterial() { crypto::SecureZeroBuffer(recovery_secret); }
 };
 
-std::unique_ptr<RegisterMaterial> MakeRegisterMaterial(std::string passphrase) {
+std::unique_ptr<RegisterMaterial> MakeRegisterMaterial(
+    SecretString passphrase) {
   auto material = std::make_unique<RegisterMaterial>();
   material->salt = crypto::RandBytesAsVector(kKdfSaltBytes);
   material->keys =
-      DeriveFromPassphrase(passphrase, material->salt, KdfParams());
-  ZeroString(passphrase);
+      DeriveFromPassphrase(passphrase.get(), material->salt, KdfParams());
   material->recovery_secret = NewRecoverySecret();
   material->recovery = DeriveFromRecoverySecret(material->recovery_secret);
   if (!material->keys || !material->recovery) {
@@ -251,13 +255,10 @@ std::unique_ptr<RegisterMaterial> MakeRegisterMaterial(std::string passphrase) {
   return material;
 }
 
-std::unique_ptr<DerivedKeys> DeriveOffThread(std::string passphrase,
+std::unique_ptr<DerivedKeys> DeriveOffThread(SecretString passphrase,
                                              std::vector<uint8_t> salt,
                                              KdfParams params) {
-  std::unique_ptr<DerivedKeys> keys =
-      DeriveFromPassphrase(passphrase, salt, params);
-  ZeroString(passphrase);
-  return keys;
+  return DeriveFromPassphrase(passphrase.get(), salt, params);
 }
 
 // A new salt and keys for a new passphrase (rewrap, recover).
@@ -266,11 +267,10 @@ struct NewKeys {
   std::unique_ptr<DerivedKeys> keys;
 };
 
-std::unique_ptr<NewKeys> MakeNewKeys(std::string passphrase) {
+std::unique_ptr<NewKeys> MakeNewKeys(SecretString passphrase) {
   auto out = std::make_unique<NewKeys>();
   out->salt = crypto::RandBytesAsVector(kKdfSaltBytes);
-  out->keys = DeriveFromPassphrase(passphrase, out->salt, KdfParams());
-  ZeroString(passphrase);
+  out->keys = DeriveFromPassphrase(passphrase.get(), out->salt, KdfParams());
   return out->keys ? std::move(out) : nullptr;
 }
 
@@ -280,10 +280,10 @@ struct RewrapKeys {
   std::unique_ptr<NewKeys> next;
 };
 
-std::unique_ptr<RewrapKeys> MakeRewrapKeys(std::string current,
+std::unique_ptr<RewrapKeys> MakeRewrapKeys(SecretString current,
                                            std::vector<uint8_t> salt,
                                            KdfParams params,
-                                           std::string next) {
+                                           SecretString next) {
   auto out = std::make_unique<RewrapKeys>();
   out->current = DeriveOffThread(std::move(current), std::move(salt), params);
   out->next = MakeNewKeys(std::move(next));
@@ -301,11 +301,59 @@ std::unique_ptr<EgAccountService>& Instance() {
 
 }  // namespace
 
+namespace {
+
+// Reads a response body of at most `max_bytes` and gives up as soon as more
+// arrives, so a hostile or broken server can't make the PC buffer an
+// unbounded body (objects reach 16 MiB, over DownloadToString's 5 MiB cap).
+class BoundedBodyReader final : public network::SimpleURLLoaderStreamConsumer {
+ public:
+  using DoneCallback = base::OnceCallback<void(std::optional<std::string>)>;
+
+  BoundedBodyReader(size_t max_bytes, DoneCallback done)
+      : max_bytes_(max_bytes), done_(std::move(done)) {}
+  ~BoundedBodyReader() override = default;
+
+  // network::SimpleURLLoaderStreamConsumer:
+  void OnDataReceived(std::string_view data,
+                      base::OnceClosure resume) override {
+    if (data.size() > max_bytes_ - body_.size()) {
+      body_.clear();
+      // Runs OnSent(), which deletes the loader and this reader: touch
+      // nothing after it.
+      std::move(done_).Run(std::nullopt);
+      return;
+    }
+    body_.append(data);
+    std::move(resume).Run();
+  }
+  void OnComplete(bool success) override {
+    std::optional<std::string> body;
+    if (success) {
+      body = std::move(body_);
+    }
+    std::move(done_).Run(std::move(body));
+  }
+  void OnRetry(base::OnceClosure start_retry) override {
+    body_.clear();
+    std::move(start_retry).Run();
+  }
+
+ private:
+  const size_t max_bytes_;
+  std::string body_;
+  DoneCallback done_;
+};
+
+}  // namespace
+
 struct EgAccountService::Pending {
   // Why an integer: the owner is only a tag compared in CancelRequests(),
   // never dereferenced (and a raw pointer field trips the raw_ptr check).
   uintptr_t owner = 0;
   std::unique_ptr<network::SimpleURLLoader> loader;
+  // Set for bodies over 5 MiB (see BoundedBodyReader).
+  std::unique_ptr<BoundedBodyReader> reader;
   HttpCallback callback;
 };
 
@@ -533,7 +581,8 @@ void EgAccountService::Register(const std::string& email,
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const std::string normalized = NormalizeEmail(email);
   const std::string code(base::TrimWhitespaceASCII(invite, base::TRIM_ALL));
-  if (!ValidEmail(normalized) || code.empty() || passphrase.empty()) {
+  if (!ValidEmail(normalized) || code.empty() ||
+      !IsPassphraseLongEnough(passphrase)) {
     std::move(callback).Run(MakeResult(Error::kInvalidInput), {});
     return;
   }
@@ -543,7 +592,7 @@ void EgAccountService::Register(const std::string& email,
   }
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, kKdfTaskTraits,
-      base::BindOnce(&MakeRegisterMaterial, passphrase),
+      base::BindOnce(&MakeRegisterMaterial, SecretString(passphrase)),
       base::BindOnce(
           [](base::WeakPtr<EgAccountService> self, std::string email,
              std::string invite, std::string device_name,
@@ -631,12 +680,12 @@ void EgAccountService::Login(const std::string& email,
   SendJson("POST", "/v1/auth/prelogin", ToJson(body), /*authorized=*/false,
            base::BindOnce(&EgAccountService::OnPrelogin,
                           weak_ptr_factory_.GetWeakPtr(), normalized,
-                          passphrase, DeviceName(device_name),
+                          SecretString(passphrase), DeviceName(device_name),
                           std::move(callback)));
 }
 
 void EgAccountService::OnPrelogin(std::string email,
-                                  std::string passphrase,
+                                  SecretString passphrase,
                                   std::string device_name,
                                   DoneCallback callback,
                                   HttpResponse response) {
@@ -650,7 +699,6 @@ void EgAccountService::OnPrelogin(std::string email,
   std::optional<KdfParams> params =
       params_dict ? ParseKdfParams(*params_dict) : std::nullopt;
   if (!result.ok() || !salt || salt->size() != kKdfSaltBytes || !params) {
-    ZeroString(passphrase);
     EndAuthCall();
     std::move(callback).Run(result.ok() ? MakeResult(Error::kServer) : result);
     return;
@@ -758,7 +806,7 @@ void EgAccountService::ChangePassphrase(const std::string& current_passphrase,
                                         const std::string& new_passphrase,
                                         DoneCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (current_passphrase.empty() || new_passphrase.empty()) {
+  if (current_passphrase.empty() || !IsPassphraseLongEnough(new_passphrase)) {
     std::move(callback).Run(MakeResult(Error::kInvalidInput));
     return;
   }
@@ -775,8 +823,8 @@ void EgAccountService::ChangePassphrase(const std::string& current_passphrase,
   SendJson(
       "POST", "/v1/auth/prelogin", ToJson(body), /*authorized=*/false,
       base::BindOnce(
-          [](base::WeakPtr<EgAccountService> self, std::string current,
-             std::string next, DoneCallback callback, HttpResponse response) {
+          [](base::WeakPtr<EgAccountService> self, SecretString current,
+             SecretString next, DoneCallback callback, HttpResponse response) {
             if (!self) {
               return;
             }
@@ -790,8 +838,6 @@ void EgAccountService::ChangePassphrase(const std::string& current_passphrase,
             std::optional<KdfParams> params =
                 params_dict ? ParseKdfParams(*params_dict) : std::nullopt;
             if (!salt || salt->size() != kKdfSaltBytes || !params) {
-              ZeroString(current);
-              ZeroString(next);
               self->EndAuthCall();
               std::move(callback).Run(result.ok() ? MakeResult(Error::kServer)
                                                   : result);
@@ -844,7 +890,8 @@ void EgAccountService::ChangePassphrase(const std::string& current_passphrase,
                     },
                     self, std::move(callback)));
           },
-          weak_ptr_factory_.GetWeakPtr(), current_passphrase, new_passphrase,
+          weak_ptr_factory_.GetWeakPtr(), SecretString(current_passphrase),
+          SecretString(new_passphrase),
           std::move(callback)));
 }
 
@@ -857,7 +904,8 @@ void EgAccountService::Recover(const std::string& email,
   const std::string normalized = NormalizeEmail(email);
   std::optional<std::vector<uint8_t>> secret =
       ParseRecoveryWords(recovery_words);
-  if (!ValidEmail(normalized) || !secret || new_passphrase.empty()) {
+  if (!ValidEmail(normalized) || !secret ||
+      !IsPassphraseLongEnough(new_passphrase)) {
     if (secret) {
       crypto::SecureZeroBuffer(*secret);
     }
@@ -875,7 +923,8 @@ void EgAccountService::Recover(const std::string& email,
     return;
   }
   base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE, kKdfTaskTraits, base::BindOnce(&MakeNewKeys, new_passphrase),
+      FROM_HERE, kKdfTaskTraits,
+      base::BindOnce(&MakeNewKeys, SecretString(new_passphrase)),
       base::BindOnce(
           [](base::WeakPtr<EgAccountService> self, std::string email,
              std::string device_name, std::unique_ptr<DerivedKeys> recovery,
@@ -1033,7 +1082,7 @@ void EgAccountService::DeleteAccount(const std::string& passphrase,
   SendJson(
       "POST", "/v1/auth/prelogin", ToJson(body), /*authorized=*/false,
       base::BindOnce(
-          [](base::WeakPtr<EgAccountService> self, std::string passphrase,
+          [](base::WeakPtr<EgAccountService> self, SecretString passphrase,
              DoneCallback callback, HttpResponse response) {
             if (!self) {
               return;
@@ -1048,7 +1097,6 @@ void EgAccountService::DeleteAccount(const std::string& passphrase,
             std::optional<KdfParams> params =
                 params_dict ? ParseKdfParams(*params_dict) : std::nullopt;
             if (!salt || salt->size() != kKdfSaltBytes || !params) {
-              ZeroString(passphrase);
               self->EndAuthCall();
               std::move(callback).Run(result.ok() ? MakeResult(Error::kServer)
                                                   : result);
@@ -1096,7 +1144,8 @@ void EgAccountService::DeleteAccount(const std::string& passphrase,
                     },
                     self, std::move(callback)));
           },
-          weak_ptr_factory_.GetWeakPtr(), passphrase, std::move(callback)));
+          weak_ptr_factory_.GetWeakPtr(), SecretString(passphrase),
+          std::move(callback)));
 }
 
 void EgAccountService::ListVaults(VaultsCallback callback) {
@@ -1112,7 +1161,11 @@ void EgAccountService::ListVaults(VaultsCallback callback) {
   SendAuthorized(
       this, std::move(request), /*retried=*/false,
       base::BindOnce(
-          [](VaultsCallback callback, HttpResponse response) {
+          [](base::WeakPtr<EgAccountService> self, VaultsCallback callback,
+             HttpResponse response) {
+            if (!self) {
+              return;
+            }
             Result result = ResultFor(response);
             std::optional<base::ListValue> list =
                 result.ok() ? base::JSONReader::ReadList(response.body,
@@ -1135,14 +1188,14 @@ void EgAccountService::ListVaults(VaultsCallback callback) {
               }
               Vault vault;
               vault.uuid = *uuid;
-              vault.name = *name;
+              vault.name = self->OpenVaultName(*uuid, *name);
               vault.created_at = base::Time::FromSecondsSinceUnixEpoch(
                   dict->FindDouble("created_at").value_or(0));
               vaults.push_back(std::move(vault));
             }
             std::move(callback).Run(result, std::move(vaults));
           },
-          std::move(callback)));
+          weak_ptr_factory_.GetWeakPtr(), std::move(callback)));
 }
 
 void EgAccountService::SendVaultRequest(const void* owner,
@@ -1190,6 +1243,36 @@ std::optional<std::vector<uint8_t>> EgAccountService::UnwrapVaultKey(
     return std::nullopt;
   }
   return UnwrapKey(kek_, envelope, kVaultKeyPurposePrefix + vault_uuid);
+}
+
+std::string EgAccountService::SealVaultName(const std::string& vault_uuid,
+                                           const std::string& name) const {
+  // 4 * ceil((1 + 24 + n + 16) / 3) <= 128 bytes  =>  n <= 55.
+  constexpr size_t kMaxSealedNameBytes = 55;
+  std::string plain;
+  base::TruncateUTF8ToByteSize(name, kMaxSealedNameBytes, &plain);
+  if (kek_.empty() || plain.empty()) {
+    return kGenericVaultName;
+  }
+  std::vector<uint8_t> sealed = WrapKey(kek_, base::as_byte_span(plain),
+                                        kVaultNamePurposePrefix + vault_uuid);
+  return sealed.empty() ? std::string(kGenericVaultName)
+                        : base::Base64Encode(sealed);
+}
+
+std::string EgAccountService::OpenVaultName(const std::string& vault_uuid,
+                                           const std::string& sealed) const {
+  std::optional<std::vector<uint8_t>> envelope = base::Base64Decode(sealed);
+  if (kek_.empty() || !envelope) {
+    return kGenericVaultName;
+  }
+  std::optional<std::vector<uint8_t>> plain =
+      UnwrapKey(kek_, *envelope, kVaultNamePurposePrefix + vault_uuid);
+  if (!plain || plain->empty()) {
+    return kGenericVaultName;
+  }
+  std::string name(base::as_string_view(*plain));
+  return base::IsStringUTF8(name) ? name : std::string(kGenericVaultName);
 }
 
 void EgAccountService::SetRestoring(bool restoring) {
@@ -1256,10 +1339,11 @@ void EgAccountService::Send(const void* owner,
     it->loader->DownloadToString(url_loader_factory_.get(), std::move(done),
                                  request.max_response_bytes);
   } else {
-    // Objects reach 16 MiB, above the bounded download's 5 MiB cap; the size
-    // is checked when it arrives (the server also refuses over max_bytes).
-    it->loader->DownloadToStringOfUnboundedSizeUntilCrashAndDie(
-        url_loader_factory_.get(), std::move(done));
+    // Objects reach 16 MiB, above the bounded download's 5 MiB cap: stream
+    // with a running byte cap instead (never an unbounded download).
+    it->reader = std::make_unique<BoundedBodyReader>(
+        request.max_response_bytes, std::move(done));
+    it->loader->DownloadAsStream(url_loader_factory_.get(), it->reader.get());
   }
 }
 
@@ -1268,6 +1352,8 @@ void EgAccountService::OnSent(std::list<Pending>::iterator it,
                               std::optional<std::string> body) {
   HttpCallback callback = std::move(it->callback);
   std::unique_ptr<network::SimpleURLLoader> loader = std::move(it->loader);
+  // Why kept until the end: OnSent() may run inside the reader's own call.
+  std::unique_ptr<BoundedBodyReader> reader = std::move(it->reader);
   pending_.erase(it);
 
   HttpResponse response;
@@ -1281,9 +1367,13 @@ void EgAccountService::OnSent(std::list<Pending>::iterator it,
   }
   if (body && body->size() <= max_response_bytes) {
     response.body = std::move(*body);
-  } else if (body) {
-    // Too big for what the caller allowed: treat as no answer.
+  } else {
+    // No complete body (network error, or more than the caller allowed):
+    // treat as no answer, never as an empty body.
     response.status = 0;
+    if (response.net_error == net::OK) {
+      response.net_error = net::ERR_FILE_TOO_BIG;
+    }
   }
   if (response.net_error != net::OK && response.status == 0) {
     VLOG(1) << "EG sync: request failed, net error " << response.net_error;
@@ -1423,8 +1513,10 @@ bool EgAccountService::SaveState() {
   if (!encryptor_ || !local_state_->FindPreference(pn::kSyncState)) {
     return false;
   }
-  std::optional<std::vector<uint8_t>> kek =
-      encryptor_->EncryptString(std::string(base::as_string_view(kek_)));
+  // Why a named copy: EncryptString takes a string; wipe it at once.
+  std::string kek_copy(base::as_string_view(kek_));
+  std::optional<std::vector<uint8_t>> kek = encryptor_->EncryptString(kek_copy);
+  ZeroString(kek_copy);
   std::optional<std::vector<uint8_t>> refresh =
       encryptor_->EncryptString(refresh_token_);
   if (!kek || !refresh) {

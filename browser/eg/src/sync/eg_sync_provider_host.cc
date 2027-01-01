@@ -5,6 +5,7 @@
 #include "chrome/browser/eg/sync/eg_sync_provider_host.h"
 
 #include <algorithm>
+#include <string_view>
 #include <limits>
 #include <utility>
 
@@ -87,6 +88,18 @@ bool ValidObjectId(const std::string& id) {
          id != ".." && std::ranges::all_of(id, [](char c) {
            return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_' ||
                   c == '.';
+         });
+}
+
+// A revision (the ETag's value without quotes) that is safe to send back in
+// If-Match: 1-128 RFC 7230 token characters, so no quote, space, control
+// byte or line break can reach the header.
+bool ValidRevision(const std::string& revision) {
+  constexpr std::string_view kTokenPunctuation = "!#$%&'*+-.^_`|~";
+  return !revision.empty() && revision.size() <= 128 &&
+         std::ranges::all_of(revision, [&](char c) {
+           return base::IsAsciiAlphaNumeric(c) ||
+                  kTokenPunctuation.find(c) != std::string_view::npos;
          });
 }
 
@@ -238,7 +251,8 @@ void EgSyncProviderHost::ListVaults(const std::string& provider_id,
   request.max_response_bytes = kMaxJsonBytes;
   Send(std::move(request),
        base::BindOnce(
-           [](std::string own_uuid, HttpResponse response) -> Response {
+           [](const EgAccountService* account, std::string own_uuid,
+              HttpResponse response) -> Response {
              std::optional<base::ListValue> list = base::JSONReader::ReadList(
                  response.body, base::JSON_PARSE_RFC);
              if (!list) {
@@ -253,12 +267,14 @@ void EgSyncProviderHost::ListVaults(const std::string& provider_id,
                    dict ? dict->FindString("name") : nullptr;
                // Only this profile's own vault is offered.
                if (uuid && name && *uuid == own_uuid) {
-                 result.vaults.push_back({*uuid, *name});
+                 result.vaults.push_back(
+                     {*uuid, account->OpenVaultName(*uuid, *name)});
                }
              }
              return Success(std::move(result));
            },
-           VaultUuid()),
+           // Why unretained: EgAccountService is never destroyed.
+           base::Unretained(account_.get()), VaultUuid()),
        std::move(callback));
 }
 
@@ -271,7 +287,7 @@ void EgSyncProviderHost::CreateVault(const std::string& provider_id,
   }
   base::DictValue body;
   body.Set("uuid", vault_uuid);
-  body.Set("name", name);
+  body.Set("name", account_->SealVaultName(vault_uuid, name));
   VaultRequest request;
   request.method = "POST";
   request.path = "/v1/vaults";
@@ -301,7 +317,7 @@ void EgSyncProviderHost::ReadObject(const std::string& provider_id,
   request.max_response_bytes = limit;
   Send(std::move(request),
        base::BindOnce([](HttpResponse response) -> Response {
-         if (response.etag.empty()) {
+         if (!ValidRevision(response.etag)) {
            return base::unexpected(MakeFailure(Error::kInvalidData));
          }
          Result result;
@@ -324,7 +340,7 @@ void EgSyncProviderHost::WriteObject(
     return;
   }
   if (!ValidObjectId(object_id) || data.size() > kMaxObjectBytes ||
-      (expected_revision && expected_revision->empty()) ||
+      (expected_revision && !ValidRevision(*expected_revision)) ||
       (retention_epoch &&
        *retention_epoch >
            static_cast<uint32_t>(std::numeric_limits<int32_t>::max()))) {
@@ -352,7 +368,7 @@ void EgSyncProviderHost::WriteObject(
              base::JSONReader::ReadDict(response.body, base::JSON_PARSE_RFC);
          const std::string* revision =
              dict ? dict->FindString("revision") : nullptr;
-         if (!revision || revision->empty()) {
+         if (!revision || !ValidRevision(*revision)) {
            return base::unexpected(MakeFailure(Error::kInvalidData));
          }
          Result result;

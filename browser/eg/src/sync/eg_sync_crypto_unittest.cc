@@ -208,8 +208,21 @@ TEST(EgSyncCryptoTest, KdfParamsRejectDowngrade) {
   EXPECT_FALSE(ParseKdfParams(DefaultKdfParams().Set("t", 1)));
   EXPECT_FALSE(ParseKdfParams(DefaultKdfParams().Set("p", 0)));
   EXPECT_FALSE(ParseKdfParams(DefaultKdfParams().Set("m", 1 << 30)));
+  EXPECT_TRUE(ParseKdfParams(DefaultKdfParams().Set("m", 262144)));
+  EXPECT_FALSE(ParseKdfParams(DefaultKdfParams().Set("m", 262145)));
+  EXPECT_TRUE(ParseKdfParams(DefaultKdfParams().Set("t", 8)));
+  EXPECT_FALSE(ParseKdfParams(DefaultKdfParams().Set("t", 9)));
   EXPECT_FALSE(ParseKdfParams(DefaultKdfParams().Set("alg", "argon2i")));
   EXPECT_FALSE(ParseKdfParams(base::DictValue()));
+}
+
+TEST(EgSyncCryptoTest, PassphraseMinimumCountsCodePoints) {
+  EXPECT_FALSE(IsPassphraseLongEnough("elevenchars"));
+  EXPECT_TRUE(IsPassphraseLongEnough("twelve chars"));
+  // 11 two-byte letters: 22 bytes but only 11 code points.
+  EXPECT_FALSE(IsPassphraseLongEnough(
+      "\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9"
+      "\xc3\xa9\xc3\xa9\xc3\xa9"));
 }
 
 }  // namespace

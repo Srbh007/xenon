@@ -14,7 +14,6 @@
 #include <vector>
 
 #include "base/memory/raw_ref.h"
-#include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "base/scoped_observation.h"
 #include "chrome/browser/eg/sync/eg_account_service.h"
@@ -61,17 +60,11 @@ class EgAccountBackendAdapter final : public account::EgAccountBackend,
   // EgAccountService::Observer:
   void OnAccountChanged() override;
 
-  void OnDeviceName(std::string name);
-
   const raw_ref<EgAccountService> service_;
-  // What the devices list shows for this PC: its computer name, read off
-  // the UI thread at start; the fallback until then.
-  std::string device_name_;
   base::ObserverList<account::EgAccountBackend::Observer>::Unchecked
       observers_;
   base::ScopedObservation<EgAccountService, EgAccountService::Observer>
       observation_{this};
-  base::WeakPtrFactory<EgAccountBackendAdapter> weak_ptr_factory_{this};
 };
 
 }  // namespace eg::sync

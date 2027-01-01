@@ -46,6 +46,7 @@ class OSCryptAsync;
 namespace eg::sync {
 
 struct DerivedKeys;
+class SecretString;
 
 class EgAccountService {
  public:
@@ -241,6 +242,17 @@ class EgAccountService {
       const std::string& vault_uuid,
       const std::vector<uint8_t>& envelope) const;
 
+  // Vault names go to the server sealed with the KEK (base64 of a
+  // WrapKey() envelope, the uuid bound), so it never sees profile names.
+  // eg-sync allows 128 bytes, which fits a 55-byte name; longer names are
+  // cut. Without the KEK, or for a name that doesn't open, the generic
+  // kGenericVaultName is used.
+  static constexpr char kGenericVaultName[] = "Profile";
+  std::string SealVaultName(const std::string& vault_uuid,
+                            const std::string& name) const;
+  std::string OpenVaultName(const std::string& vault_uuid,
+                            const std::string& sealed) const;
+
   // Set by RestoreMissingProfiles() while it creates profiles and gives
   // them their vault's eg_profile_id; provider hosts wait meanwhile so no
   // new profile makes a vault under its temporary id.
@@ -292,7 +304,7 @@ class EgAccountService {
 
   // Login steps (also used after register and recover).
   void OnPrelogin(std::string email,
-                  std::string passphrase,
+                  SecretString passphrase,
                   std::string device_name,
                   DoneCallback callback,
                   HttpResponse response);

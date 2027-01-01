@@ -31,12 +31,12 @@ constexpr char kPassesKey[] = "t";
 constexpr char kLanesKey[] = "p";
 
 // Why these bounds: the floor is our own default (section 4.2: 64 MB, 3
-// passes), so a server can't talk the PC down; the ceiling (1 GiB, 16
-// passes, 4 lanes) keeps a hostile answer from freezing the PC.
+// passes), so a server can't talk the PC down; the ceiling (256 MiB, 8
+// passes, 4 lanes) keeps a hostile answer from freezing or exhausting the PC.
 constexpr uint32_t kMinMemoryKib = 65536;
-constexpr uint32_t kMaxMemoryKib = 1024 * 1024;
+constexpr uint32_t kMaxMemoryKib = 256 * 1024;
 constexpr uint32_t kMinPasses = 3;
-constexpr uint32_t kMaxPasses = 16;
+constexpr uint32_t kMaxPasses = 8;
 constexpr uint32_t kMinLanes = 1;
 constexpr uint32_t kMaxLanes = 4;
 
@@ -290,6 +290,40 @@ std::vector<std::string> RecoveryWords(base::span<const uint8_t> secret) {
     words.emplace_back(kWords[byte]);
   }
   return words;
+}
+
+SecretString::SecretString(std::string value) : value_(std::move(value)) {}
+
+// Why copy-then-wipe rather than a plain move: a short string lives inside
+// the object, and a move leaves its bytes behind in the source.
+SecretString::SecretString(SecretString&& other) : value_(other.value_) {
+  crypto::SecureZeroBuffer(base::as_writable_byte_span(other.value_));
+  other.value_.clear();
+}
+
+SecretString& SecretString::operator=(SecretString&& other) {
+  if (this != &other) {
+    crypto::SecureZeroBuffer(base::as_writable_byte_span(value_));
+    value_ = other.value_;
+    crypto::SecureZeroBuffer(base::as_writable_byte_span(other.value_));
+    other.value_.clear();
+  }
+  return *this;
+}
+
+SecretString::~SecretString() {
+  crypto::SecureZeroBuffer(base::as_writable_byte_span(value_));
+}
+
+bool IsPassphraseLongEnough(std::string_view passphrase) {
+  // Counts UTF-8 code points: every byte that is not a continuation byte.
+  size_t code_points = 0;
+  for (char c : passphrase) {
+    if ((static_cast<uint8_t>(c) & 0xC0) != 0x80) {
+      ++code_points;
+    }
+  }
+  return code_points >= kMinPassphraseCodePoints;
 }
 
 std::optional<std::vector<uint8_t>> ParseRecoveryWords(std::string_view text) {

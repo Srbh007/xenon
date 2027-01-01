@@ -142,7 +142,8 @@ Helium features we keep and have confirmed in its series: MRU tab cycling (`heli
 3. `wrapped_data_key` = XChaCha20-Poly1305(`passphrase_key`, `kek`) is stored on the server (the column keeps its name) and locally (also protected by OSCrypt/DPAPI). The `kek` answers Helium's WrapKey/UnwrapKey calls for each profile's 32-byte vault key.
 4. Changing the passphrase re-wraps only the key; no data is re-encrypted.
 5. A **recovery key** (24 words from a 256-word list: the 22-byte secret plus a 2-byte SHA-256 checksum) is shown once at sign-up for the owner to print. HKDF of it gives the `kek`, `recovery_login_key` (hashed on the server) and `recovery_kek`, which wraps the `kek` into `recovery_wrapped_data_key` (kept for the register contract). With it, `POST /v1/auth/recover` sets a new passphrase. A lost passphrase without the recovery key means the data can't be recovered, and the UI says so.
-6. Object data is encrypted by Helium's vault cryptographer with the vault key; the server only ever holds ciphertext, wrapped keys and hashes.
+6. The `kek` is fixed for the life of the account: it is derived from the 24 recovery words, which are the root key (176 bits + a 16-bit checksum). A passphrase change and a device revoke do not rotate it; key rotation is a future card. Vault names are sealed with the `kek` (the server never sees profile names), each device reports itself as "Xenon on Windows", and a new passphrase needs at least 12 characters (Unicode code points).
+7. Object data is encrypted by Helium's vault cryptographer with the vault key; the server only ever holds ciphertext, wrapped keys and hashes.
 
 ## 5. Routes
 ### 5.1 Browser pages (WebUI, TypeScript + Lit, use design/tokens.css + global.css)

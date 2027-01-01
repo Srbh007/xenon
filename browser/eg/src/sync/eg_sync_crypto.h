@@ -44,6 +44,33 @@ static_assert(kRecoverySecretBytes + kRecoveryChecksumBytes ==
 inline constexpr char kKekPurpose[] = "xenon-eg-sync:kek:v1";
 // Followed by the vault uuid.
 inline constexpr char kVaultKeyPurposePrefix[] = "xenon-eg-sync:vault-key:v1:";
+// Followed by the vault uuid. Vault names are sealed with the KEK so the
+// server never sees profile names.
+inline constexpr char kVaultNamePurposePrefix[] =
+    "xenon-eg-sync:vault-name:v1:";
+
+// The shortest passphrase the PC accepts when one is set (register, change,
+// recover), in Unicode code points.
+inline constexpr size_t kMinPassphraseCodePoints = 12;
+bool IsPassphraseLongEnough(std::string_view passphrase);
+
+// A passphrase copy that is wiped when it goes away, also when a callback
+// holding it is dropped without running (shutdown, a canceled call).
+class SecretString {
+ public:
+  explicit SecretString(std::string value);
+  SecretString(SecretString&& other);
+  SecretString& operator=(SecretString&& other);
+  SecretString(const SecretString&) = delete;
+  SecretString& operator=(const SecretString&) = delete;
+  ~SecretString();
+
+  const std::string& get() const { return value_; }
+  bool empty() const { return value_.empty(); }
+
+ private:
+  std::string value_;
+};
 
 // Argon2id cost. Memory is in KiB, as in kdf_params "m".
 struct KdfParams {

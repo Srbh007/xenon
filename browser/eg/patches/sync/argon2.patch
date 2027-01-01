@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/third_party/argon2/BUILD.gn
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,42 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -13,6 +13,13 @@
 +
 +config("argon2_config") {
 +  include_dirs = [ "include" ]
++
++  # Why A2_VISCTL (public, so every includer sees the same argon2.h): without
++  # it argon2.h marks each function __declspec(dllexport) under _MSC_VER
++  # (clang-cl too), exporting the library from chrome.dll. With it
++  # ARGON2_PUBLIC is __attribute__((visibility("default"))), which exports
++  # nothing from a Windows DLL. The vendored header stays unchanged.
++  defines = [ "A2_VISCTL" ]
 +}
 +
 +static_library("argon2") {
@@ -355,7 +362,7 @@
 +      of your accepting any such warranty or additional liability.
 --- /dev/null
 +++ b/third_party/argon2/README.chromium
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,27 @@
 +Name: Argon2 reference implementation
 +Short Name: argon2
 +URL: https://github.com/P-H-C/phc-winner-argon2
@@ -381,7 +388,8 @@
 +src/blake2/blamka-round-ref.h. BUILD.gn and this file are Xenon's.
 +
 +Local Modifications:
-+None. Built with ARGON2_NO_THREADS (single-threaded; thread.c is not built).
++None. Built with ARGON2_NO_THREADS (single-threaded; thread.c is not built)
++and A2_VISCTL (no __declspec(dllexport) on Windows).
 --- /dev/null
 +++ b/third_party/argon2/include/argon2.h
 @@ -0,0 +1,437 @@
