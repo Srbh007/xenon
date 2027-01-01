@@ -1,5 +1,7 @@
 # Purpose: run the seven audits of docs/audits.md and write one traffic-light report in audits/.
 # Usage: audit.ps1 -Level quick|full. Exit code 0 only when no audit is FAIL.
+# Audits of the built browser (4, 5, 6 and the E2E line) need EG_EXE = the built Xenon .exe; they run
+# tests/e2e in throwaway profiles. Without EG_EXE they report NOT YET.
 # Note: this file is ASCII on purpose; PowerShell 5.1 misreads emoji in a script saved without a BOM.
 param(
     [ValidateSet('quick', 'full')][string]$Level = 'quick'
@@ -120,13 +122,90 @@ function Invoke-Security {
     return $lag
 }
 
+# Why: one definition of "is there a build to test" for every audit that needs the browser.
+function Test-Build {
+    if (-not $env:EG_EXE) { return New-Result 'NOT YET' 'set EG_EXE to the built Xenon to run it' }
+    if (-not (Test-Path -LiteralPath $env:EG_EXE -PathType Leaf)) { return New-Result 'FAIL' 'EG_EXE does not name a file: point it at the built Xenon' }
+    return $null
+}
+
+# Why: audits 4 and 6 and the feature tests are all Playwright projects of tests/e2e.
+function Invoke-E2E([string[]]$Projects, [string[]]$Extra = @()) {
+    $blocked = Test-Build
+    if ($blocked) { return $blocked }
+    $dir = Join-Path $root 'tests\e2e'
+    $cli = Join-Path $dir 'node_modules\@playwright\test\cli.js'
+    if (-not (Test-Path -LiteralPath $cli)) { return New-Result 'FAIL' 'Playwright is not installed: run npm ci in tests/e2e' }
+    $ErrorActionPreference = 'Continue'
+    $playwrightArgs = @($cli, 'test') + @($Projects | ForEach-Object { "--project=$_" }) + $Extra
+    Push-Location -LiteralPath $dir
+    try { $out = @(& node @playwrightArgs 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE }
+    finally { Pop-Location }
+    $logDir = Join-Path $root 'audits\logs'
+    [void](New-Item -ItemType Directory -Force -Path $logDir)
+    $log = "e2e-$($Projects -join '-')-$(Get-Date -Format 'yyyyMMdd-HHmmss').log"
+    [IO.File]::WriteAllLines((Join-Path $logDir $log), [string[]]$out)
+    $counts = @($out | Where-Object { $_ -match '^\s+\d+ (passed|failed|flaky|skipped|did not run)' } | ForEach-Object { $_.Trim() }) -join ', '
+    $detail = "$counts (audits/logs/$log)"
+    if ($code -ne 0) { return New-Result 'FAIL' $detail }
+    # Why: a skipped test proved nothing, so it can't be green.
+    if ($counts -notmatch 'passed' -or $counts -match 'skipped|did not run|flaky') { return New-Result 'WARN' $detail }
+    return New-Result 'PASS' $detail
+}
+
+# Why: audit 4 is axe on the EG pages; the page budgets run on full only (audits.md).
+function Invoke-Light {
+    if ($Level -eq 'quick') { return Invoke-E2E @('a11y') @('--grep-invert', 'budget') }
+    return Invoke-E2E @('a11y')
+}
+
+# Why: a picture proves nothing by itself; a fresh reviewer must still judge it (design.md section 3).
+function Invoke-Design {
+    if ($Level -eq 'quick') { return New-Result 'NOT YET' 'runs on -Level full' }
+    $result = Invoke-E2E @('screens')
+    if ($result.Status -eq 'PASS') { return New-Result 'WARN' 'pictures in audits/screens: a fresh reviewer checks design.md section 3' }
+    return $result
+}
+
+# Why: audit 5 compares the harness numbers with the budgets listed in tests/ram/scenarios.json.
+function Invoke-Performance {
+    $blocked = Test-Build
+    if ($blocked) { return $blocked }
+    $harness = Join-Path $root 'tests\ram\ram-harness.ps1'
+    # Why: measuring the owner's open browser would prove nothing; only the scripted mode (P3-18) may run.
+    if (-not (Get-Command $harness).Parameters.ContainsKey('Scenario')) { return New-Result 'NOT YET' 'needs the harness scripted mode (P3-18, -Scenario)' }
+    $plan = Get-Content -LiteralPath (Join-Path $root 'tests\ram\scenarios.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $over = @(); $near = @(); $seen = @()
+    foreach ($s in @($plan.scenarios | Where-Object { $Level -eq 'full' -or $_.quick })) {
+        $outDir = Join-Path $root "audits\logs\ram-$($s.id)-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+        $totals = @()
+        $runs = if ($Level -eq 'full') { $s.runs } else { 1 }
+        for ($run = 1; $run -le $runs; $run++) {
+            $ErrorActionPreference = 'Continue'
+            $null = & powershell.exe -NoProfile -NonInteractive -File $harness -Browser eg -Exe $env:EG_EXE -Scenario $s.id -OutDir $outDir 2>&1
+            $code = $LASTEXITCODE
+            $ErrorActionPreference = 'Stop'
+            $json = Get-ChildItem -LiteralPath $outDir -Filter '*.json' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+            if ($code -ne 0 -or -not $json) { return New-Result 'FAIL' "harness failed on $($s.id) (exit $code)" }
+            $totals += (Get-Content -LiteralPath $json.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).median_total_mb
+        }
+        $median = @($totals | Sort-Object)[[int][Math]::Floor($totals.Count / 2)]
+        $seen += "$($s.id) $median MB"
+        if ($median -gt $s.limit_mb) { $over += "$($s.id) $median MB (limit $($s.limit_mb))" }
+        elseif ($median -gt $s.target_mb) { $near += "$($s.id) $median MB (target $($s.target_mb))" }
+    }
+    if ($over.Count) { return New-Result 'FAIL' ($over -join ', ') }
+    if ($near.Count) { return New-Result 'WARN' ($near -join ', ') }
+    return New-Result 'PASS' "$($seen -join ', '); startup and Speedometer checks are not written yet"
+}
+
 $audits = @(
     @{ Name = 'Static'; Run = { Invoke-Static } },
     @{ Name = 'CTO review'; Run = { New-NotYet 2 } },
     @{ Name = 'Security'; Run = { Invoke-Security } },
-    @{ Name = 'Light (axe + page speed)'; Run = { New-NotYet 2 } },
-    @{ Name = 'Performance'; Run = { New-NotYet 3 } },
-    @{ Name = 'Design'; Run = { New-NotYet 2 } },
+    @{ Name = 'Light (axe + page speed)'; Run = { Invoke-Light } },
+    @{ Name = 'Performance'; Run = { Invoke-Performance } },
+    @{ Name = 'Design'; Run = { Invoke-Design } },
     @{ Name = 'Websites work'; Run = { New-NotYet 1 } }
 )
 
@@ -139,7 +218,8 @@ try {
 } catch { }
 
 $report = New-Object Collections.Generic.List[string]
-$report.Add("Xenon not built yet (Chromium $chromium) $dot $(Get-Date -Format 'yyyy-MM-dd')")
+$product = if ($env:EG_EXE) { 'Xenon' } else { 'Xenon not built yet' }
+$report.Add("$product (Chromium $chromium) $dot $(Get-Date -Format 'yyyy-MM-dd')")
 $statuses = @()
 for ($i = 0; $i -lt $audits.Count; $i++) {
     # Why: an audit that crashes must be red in the report, never silently missing.
@@ -149,6 +229,13 @@ for ($i = 0; $i -lt $audits.Count; $i++) {
     if ($label.Length -lt 19) { $label = $label.PadRight(19, '.') + ' ' }
     $report.Add(" $($i + 1) $label$($icons[$result.Status]) $($result.Status)  $($result.Detail)")
     $statuses += $result.Status
+}
+# Why unnumbered: the feature tests (P2-18, P4-16) are a phase gate, not one of the seven audits.
+if ($Level -eq 'full') {
+    try { $e2e = Invoke-E2E @('features', 'sync') }
+    catch { $e2e = New-Result 'FAIL' "audit crashed: $($_.Exception.Message)" }
+    $report.Add(" E2E features ..... $($icons[$e2e.Status]) $($e2e.Status)  $($e2e.Detail)")
+    $statuses += $e2e.Status
 }
 if (@($statuses | Where-Object { $_ -ne 'PASS' }).Count -eq 0) { $report.Add('Release: READY') }
 else { $report.Add("Release: BLOCKED until every audit is $($icons['PASS']) ($($icons['WARN']) needs a fix or a dated exception)") }

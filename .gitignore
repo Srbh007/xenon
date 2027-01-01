@@ -12,3 +12,8 @@ windows/helium-chromium/
 
 # Downloaded build outputs (installers); never committed.
 dist/
+# End-to-end tests: packages, throwaway browser profiles and run output
+tests/e2e/node_modules/
+tests/e2e/.tmp/
+tests/e2e/test-results/
+audits/screens/

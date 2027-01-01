@@ -1,0 +1,10 @@
+{
+  "purpose": "RAM proof run (P3-19): the scenarios of docs/performance.md 1.1. Read by scripts/audit.ps1 (audit 5) and by the harness scripted mode (P3-18), which builds each one in a throwaway user-data folder. target_mb is the goal, limit_mb blocks a release.",
+  "scenarios": [
+    { "id": "one-profile", "quick": true, "profiles": 1, "live_tabs": 1, "sleeping_tabs": 0, "minutes": 2, "runs": 3, "target_mb": 250, "limit_mb": 350 },
+    { "id": "five-profiles", "quick": true, "profiles": 5, "live_tabs": 3, "sleeping_tabs": 12, "minutes": 2, "runs": 3, "target_mb": 700, "limit_mb": 900 },
+    { "id": "fifteen-profiles", "quick": false, "profiles": 15, "live_tabs": 5, "sleeping_tabs": 40, "minutes": 2, "runs": 3, "target_mb": 1024, "limit_mb": 1331 },
+    { "id": "twenty-profiles", "quick": false, "profiles": 20, "live_tabs": 5, "sleeping_tabs": 60, "minutes": 2, "runs": 3, "target_mb": 1331, "limit_mb": 1536 },
+    { "id": "budget-30-min", "quick": false, "profiles": 15, "live_tabs": 5, "sleeping_tabs": 40, "minutes": 30, "runs": 1, "target_mb": 1126, "limit_mb": 1331 }
+  ]
+}
