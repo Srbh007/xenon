@@ -7,7 +7,7 @@
 // editor. One GetPageData() call on load, then OnPageDataChanged events
 // (rule W2). Every list has loading, empty and error states (rule W3).
 
-import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 
 import {ProfilesBrowserProxy} from './browser_proxy.js';
 import type {LinkRule, ProfileInfo, ProfilesPageData} from './eg_pages.mojom-webui.js';

@@ -13,6 +13,11 @@ Source lives in `browser/eg/src/webui/<page>/` and ships to `chrome/browser/eg/w
 | `<page>/resources/BUILD.gn` | `grd_prefix = "eg_<page>"`, file lists |
 | `<page>/resources/*.ts, .html, .css` | the Lit page; `browser_proxy.ts` makes the one Mojo connection |
 
+Copy these forms exactly:
+- Inside `namespace eg::webui` call `::webui::SetupWebUIDataSource(...)` (a bare `webui::` names `eg::webui` and does not compile).
+- The config overrides `IsWebUIEnabled()` and returns false for off-the-record and guest profiles (a temporary profile is a real profile: allowed).
+- TypeScript imports Lit as `'//resources/lit/v3_0/lit.rollup.js'` in every file, as Chromium 159 pages do.
+
 Rules: the page `.html` links `eg-shared/tokens.css` and `eg-shared/global.css` (served by `AddSharedResources()`); component CSS uses `var(--eg-*)` only (W1); one `Get*()` call on load, events after (W2).
 
 ## The four one-line additions (marked `EG-PAGES` in the files)

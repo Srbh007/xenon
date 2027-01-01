@@ -548,7 +548,7 @@
 +#endif  // CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_PAGE_HANDLER_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/profiles/eg_profiles_ui.cc
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,68 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -575,13 +575,22 @@
 +EgProfilesUIConfig::EgProfilesUIConfig()
 +    : DefaultWebUIConfig(content::kChromeUIScheme, kProfilesHost) {}
 +
++bool EgProfilesUIConfig::IsWebUIEnabled(
++    content::BrowserContext* browser_context) {
++  // Why not guest or incognito: their changes would be lost or would leak
++  // into real profiles. A temporary profile is a real profile: allowed.
++  const Profile* profile = Profile::FromBrowserContext(browser_context);
++  return profile && !profile->IsOffTheRecord() && !profile->IsGuestSession();
++}
++
 +EgProfilesUI::EgProfilesUI(content::WebUI* web_ui)
 +    : ui::MojoWebUIController(web_ui) {
 +  content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
 +      Profile::FromWebUI(web_ui), kProfilesHost);
 +  // Why SetupWebUIDataSource: the Chromium default CSP with Trusted Types,
 +  // which Lit needs, and every generated file of resources/.
-+  webui::SetupWebUIDataSource(source, kEgProfilesResources,
++  // Why "::webui": inside eg::webui a bare "webui::" names this namespace.
++  ::webui::SetupWebUIDataSource(source, kEgProfilesResources,
 +                              IDR_EG_PROFILES_EG_PROFILES_HTML);
 +  AddSharedResources(source);
 +}
@@ -601,8 +610,8 @@
 +  // that profile as "This profile".
 +  Profile* profile = Profile::FromWebUI(web_ui())->GetOriginalProfile();
 +  handler_ = std::make_unique<EgProfilesPageHandler>(
-+      g_browser_process->profile_manager(), g_browser_process->local_state(), profile->GetPath(), std::move(page),
-+      std::move(handler));
++      g_browser_process->profile_manager(), g_browser_process->local_state(),
++      profile->GetPath(), std::move(page), std::move(handler));
 +}
 +
 +WEB_UI_CONTROLLER_TYPE_IMPL(EgProfilesUI)
@@ -610,7 +619,7 @@
 +}  // namespace eg::webui
 --- /dev/null
 +++ b/chrome/browser/eg/webui/profiles/eg_profiles_ui.h
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,67 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -632,6 +641,7 @@
 +#include "ui/webui/mojo_web_ui_controller.h"
 +
 +namespace content {
++class BrowserContext;
 +class WebUI;
 +}  // namespace content
 +
@@ -643,6 +653,9 @@
 +class EgProfilesUIConfig : public content::DefaultWebUIConfig<EgProfilesUI> {
 + public:
 +  EgProfilesUIConfig();
++
++  // content::WebUIConfig:
++  bool IsWebUIEnabled(content::BrowserContext* browser_context) override;
 +};
 +
 +class EgProfilesUI : public ui::MojoWebUIController,
@@ -1262,7 +1275,7 @@
 +// editor. One GetPageData() call on load, then OnPageDataChanged events
 +// (rule W2). Every list has loading, empty and error states (rule W3).
 +
-+import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
++import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 +
 +import {ProfilesBrowserProxy} from './browser_proxy.js';
 +import type {LinkRule, ProfileInfo, ProfilesPageData} from './eg_pages.mojom-webui.js';
