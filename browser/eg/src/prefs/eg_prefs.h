@@ -146,10 +146,9 @@ inline constexpr int kMemoryHoverWakeMsDefault = 300;
 inline constexpr int kMemoryProfileCacheMbDefault = 40;
 inline constexpr int kMemoryTotalCacheMbDefault = 2048;
 
-// The eg-sync placeholder host (EG_SYNC_DOMAIN, architecture section 6.3;
-// Q3 domain still open). deploy.sh refuses a *.example.com host, and the
-// real origin replaces this once the domain is chosen.
-inline constexpr char kSyncServerUrlDefault[] = "https://sync.example.com";
+// Empty until the eg-sync domain is chosen (Q3). An empty URL means "Sync
+// server not set up": the account page says so and nothing is sent.
+inline constexpr char kSyncServerUrlDefault[] = "";
 
 inline constexpr int kThemeFontScaleMin = 90;
 inline constexpr int kThemeFontScaleMax = 130;
