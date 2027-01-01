@@ -38,3 +38,12 @@ profiles/profile-color-titlebar.patch
 # profiles. startup-set's hunks sit next to link-rules' lines, so keep this order.
 profiles/link-rules.patch
 profiles/startup-set.patch
+# Build 5 lane 19 (the new Xenon look, docs/design.md v2). webui-look: design tokens and the two
+# bundled OFL fonts as chrome://resources/css/eg_tokens.css and eg_fonts.css (written by
+# scripts/gen-tokens.ps1, no network font loads). theme-mode: Local State eg.theme.mode (light,
+# dark, system) sets every profile's colour scheme. picker-ntp-look: profile picker and new tab
+# page in the Xenon look. ui/theme-tokens.patch above also changed (new tokens, window colours,
+# route table eg_routes.h).
+ui/webui-look.patch
+ui/theme-mode.patch
+ui/picker-ntp-look.patch

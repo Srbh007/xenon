@@ -1,0 +1,285 @@
+--- a/chrome/browser/resources/signin/profile_picker/profile_picker.html
++++ b/chrome/browser/resources/signin/profile_picker/profile_picker.html
+@@ -6,6 +6,9 @@
+     <meta name="color-scheme" content="light dark">
+     <link rel="stylesheet" href="chrome://resources/css/md_colors.css">
+     <link rel="stylesheet" href="chrome://resources/css/text_defaults_md.css">
++    <!-- EG (build 5): Xenon fonts (bundled, no network) and design tokens. -->
++    <link rel="stylesheet" href="chrome://resources/css/eg_fonts.css">
++    <link rel="stylesheet" href="chrome://resources/css/eg_tokens.css">
+     <title>$i18n{mainViewTitle}</title>
+   </head>
+   <body>
+@@ -22,6 +25,30 @@
+           background: var(--md-background-color);
+         }
+       }
++
++      /* EG (build 5): the Xenon look. Ambient light in the accent colours
++       * behind the picker; every value is a design token. */
++      html {
++        --md-background-color: var(--eg-bg);
++        background: var(--eg-bg);
++        color: var(--eg-text);
++        font-family: var(--eg-font-ui);
++        letter-spacing: var(--eg-tracking-2);
++        -webkit-font-smoothing: antialiased;
++      }
++
++      body {
++        background:
++          radial-gradient(760px 520px at 8% -8%,
++              color-mix(in srgb, var(--eg-accent) 28%, transparent),
++              transparent 70%),
++          radial-gradient(680px 560px at 96% 4%,
++              color-mix(in srgb, var(--eg-accent-2) 20%, transparent),
++              transparent 70%),
++          var(--eg-bg);
++        font-family: var(--eg-font-ui);
++        overflow-x: clip;
++      }
+     </style>
+     <profile-picker-app></profile-picker-app>
+     <script type="module" src="profile_picker.js"></script>
+--- a/chrome/browser/resources/signin/profile_picker/profile_picker_shared.css
++++ b/chrome/browser/resources/signin/profile_picker/profile_picker_shared.css
+@@ -120,3 +120,53 @@
+     border-top-color: var(--cr-separator-color);
+   }
+ }
++
++/* EG (build 5): the Xenon look (design/tokens.json, docs/design.md). Only
++ * token variables; they come from chrome://resources/css/eg_tokens.css on
++ * the page and inherit into this shadow root. */
++:host {
++  --cr-primary-text-color: var(--eg-text);
++  --cr-secondary-text-color: var(--eg-text-muted);
++  --cr-focus-outline-color: var(--eg-focus);
++  --cr-button-height: var(--eg-control-height);
++  --text-font-size: var(--eg-size-2);
++  --scrollbar-background: var(--eg-fill-4);
++  --footer-spacing: var(--eg-space-6);
++  --profile-card-hover-color: var(--eg-fill-2);
++  --profile-item-height: 184px;
++  --profile-item-width: 168px;
++  font-family: var(--eg-font-ui);
++}
++
++@media (prefers-color-scheme: dark) {
++  :host {
++    --scrollbar-background: var(--eg-fill-4);
++    --profile-card-hover-color: var(--eg-fill-2);
++  }
++}
++
++.title {
++  color: var(--eg-text);
++  font-size: var(--eg-size-4);
++  font-weight: var(--eg-weight-display);
++  letter-spacing: var(--eg-tracking-4);
++  line-height: var(--eg-line-height-4);
++}
++
++.subtitle {
++  color: var(--eg-text-muted);
++  line-height: var(--eg-line-height-2);
++}
++
++.profile-card-info {
++  color: var(--eg-text);
++}
++
++.profile-card-info.prominent-text {
++  font-size: var(--eg-size-2);
++  font-weight: var(--eg-weight-strong);
++}
++
++.footer.division-line {
++  border-top-color: var(--eg-border);
++}
+--- a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.css
++++ b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.css
+@@ -181,3 +181,85 @@
+     --iron-icon-stroke-color: rgb(48, 48, 50);
+   }
+ }
++
++/* EG (build 5): the Xenon look. Cards are one surface level with the
++ * radius of that level; the hover lift animates transform only. */
++:host,
++:host([is-refreshed-ui_]) {
++  --profile-item-background: var(--eg-surface);
++  --profile-item-margin: var(--eg-space-2);
++  --picker-logo-height: 48px;
++}
++
++.flex-container {
++  row-gap: var(--eg-space-6);
++}
++
++.profile-item,
++#addProfile.profile-item {
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-xl);
++  box-shadow: var(--eg-shadow-inset), var(--eg-shadow-sm);
++  transition: transform var(--eg-motion-normal) var(--eg-ease);
++}
++
++.profile-item:hover {
++  transform: translateY(-2px);
++}
++
++.profile-item:focus-visible,
++.profile-item:focus-within {
++  outline: var(--eg-focus-ring) solid var(--eg-focus);
++  outline-offset: var(--eg-focus-ring);
++}
++
++#addProfile.profile-item {
++  background-color: transparent;
++  border: 1px dashed var(--eg-border-strong);
++  box-shadow: none;
++}
++
++cr-icon[icon='profiles:add-custom'] {
++  --iron-icon-fill-color: var(--eg-fill-3);
++  --iron-icon-stroke-color: var(--eg-text-muted);
++}
++
++#browseAsGuestButton {
++  border: 1px solid var(--eg-border-strong);
++  border-radius: var(--eg-radius-full);
++  color: var(--eg-text);
++  font-weight: var(--eg-weight-strong);
++  min-height: var(--eg-control-height);
++  padding-inline: var(--eg-space-5);
++}
++
++#ask-on-startup-container {
++  color: var(--eg-text-muted);
++  font-size: var(--eg-size-1);
++}
++
++@media (prefers-color-scheme: dark) {
++  .profile-item {
++    border-color: var(--eg-border);
++  }
++
++  #addProfile.profile-item {
++    border-color: var(--eg-border-strong);
++  }
++
++  cr-icon[icon='profiles:add-custom'] {
++    --iron-icon-fill-color: var(--eg-fill-3);
++    --iron-icon-stroke-color: var(--eg-text-muted);
++  }
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .profile-item,
++  #addProfile.profile-item {
++    transition: none;
++  }
++
++  .profile-item:hover {
++    transform: none;
++  }
++}
+--- a/chrome/browser/resources/signin/profile_picker/profile_card.css
++++ b/chrome/browser/resources/signin/profile_picker/profile_card.css
+@@ -136,3 +136,33 @@
+     border-color: var(--google-grey-700);
+   }
+ }
++
++/* EG (build 5): the Xenon look; token colours only. */
++#iconContainer {
++  background-color: var(--eg-surface);
++  border-color: var(--eg-surface);
++  box-shadow: var(--eg-shadow-sm);
++}
++
++cr-icon {
++  --iron-icon-fill-color: var(--eg-text-muted);
++}
++
++#hoverUnderline {
++  border-bottom-color: var(--eg-border-strong);
++}
++
++@media (prefers-color-scheme: dark) {
++  #iconContainer {
++    background-color: var(--eg-surface);
++    box-shadow: var(--eg-shadow-sm);
++  }
++
++  cr-icon {
++    --iron-icon-fill-color: var(--eg-text-muted);
++  }
++
++  #hoverUnderline {
++    border-color: var(--eg-border-strong);
++  }
++}
+--- a/chrome/browser/resources/new_tab_page/new_tab_page.html
++++ b/chrome/browser/resources/new_tab_page/new_tab_page.html
+@@ -39,5 +39,9 @@
+     <link rel="stylesheet" href="chrome://resources/css/text_defaults_md.css">
+     <link rel="stylesheet" href="chrome://theme/colors.css?sets=ui,chrome">
+     <link rel="stylesheet" href="shared_vars.css">
++    <!-- EG (build 5): Xenon fonts (bundled, no network) and design tokens;
++         after colors.css so app.css can map Chromium's colours to tokens. -->
++    <link rel="stylesheet" href="chrome://resources/css/eg_fonts.css">
++    <link rel="stylesheet" href="chrome://resources/css/eg_tokens.css">
+   </body>
+ </html>
+--- a/chrome/browser/resources/new_tab_page/app.css
++++ b/chrome/browser/resources/new_tab_page/app.css
+@@ -609,3 +609,47 @@
+ :host(:not([show-background-image_])) #rhsContent {
+   background-color: var(--color-new-tab-page-background);
+ }
++
++/* EG (build 5): the Xenon look (design/tokens.json, docs/design.md). Maps
++ * the NTP's colour variables to the Xenon tokens, which come from
++ * chrome://resources/css/eg_tokens.css on the page. A user's background
++ * image or installed theme keeps its own colours. */
++:host(:not([show-background-image_])) {
++  --color-new-tab-page-background: var(--eg-bg);
++  --color-new-tab-page-most-visited-foreground: var(--eg-text);
++  --color-new-tab-page-secondary-foreground: var(--eg-text-muted);
++  --color-new-tab-page-add-shortcut-background: var(--eg-surface);
++  --color-new-tab-page-add-shortcut-foreground: var(--eg-text);
++  --color-new-tab-page-add-shortcut-background-hovered: var(--eg-fill-3);
++  --color-new-tab-page-focus-ring: var(--eg-focus);
++  --color-searchbox-background: var(--eg-surface);
++  --color-searchbox-background-hovered: var(--eg-surface);
++  --color-searchbox-foreground: var(--eg-text);
++  --color-searchbox-placeholder: var(--eg-text-subtle);
++  --color-searchbox-shadow: var(--eg-fill-4);
++}
++
++:host {
++  --cr-searchbox-height: var(--eg-control-height-lg);
++  --ntp-module-border-radius: var(--eg-radius-xl);
++  --ntp-module-item-border-radius: var(--eg-radius-lg);
++  color: var(--eg-text);
++  font-family: var(--eg-font-ui);
++  letter-spacing: var(--eg-tracking-2);
++}
++
++:host(:not([show-background-image_])) #rhsContent {
++  background:
++    radial-gradient(760px 520px at 8% -8%,
++        color-mix(in srgb, var(--eg-accent) 24%, transparent),
++        transparent 70%),
++    radial-gradient(680px 560px at 96% 4%,
++        color-mix(in srgb, var(--eg-accent-2) 16%, transparent),
++        transparent 70%),
++    var(--eg-bg);
++}
++
++#searchboxContainer {
++  --cr-focus-outline-color: var(--eg-focus);
++  margin-bottom: var(--eg-space-6);
++}
