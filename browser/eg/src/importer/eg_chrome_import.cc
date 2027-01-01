@@ -24,14 +24,18 @@
 #include "base/task/thread_pool.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "chrome/browser/autofill/personal_data_manager_factory.h"
+#include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/eg/importer/eg_chrome_addresses.h"
+#include "chrome/browser/eg/importer/eg_chrome_import_meta.h"
 #include "chrome/browser/eg/importer/eg_chrome_passwords.h"
+#include "chrome/browser/eg/prefs/eg_prefs.h"
 #include "chrome/browser/importer/brave_external_process_importer_host.h"
 #include "chrome/browser/importer/importer_progress_observer.h"
 #include "chrome/browser/importer/profile_writer.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
+#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -45,7 +49,9 @@
 #include "components/password_manager/core/common/password_manager_pref_names.h"
 #include "components/password_manager/services/csv_password/csv_password_parser_service.h"
 #include "components/password_manager/services/csv_password/public/mojom/csv_password_parser.mojom.h"
+#include "components/bookmarks/browser/bookmark_model.h"
 #include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "components/user_data_importer/common/importer_data_types.h"
 #include "components/user_data_importer/common/importer_type.h"
 #include "content/public/browser/browser_thread.h"
@@ -184,22 +190,104 @@ class ChromeImportJob : public ::importer::ImporterProgressObserver {
     }
     ReportProgress(0);
     ProfileManager* profile_manager = g_browser_process->profile_manager();
-    if (!profile_manager) {
+    PrefService* local_state = g_browser_process->local_state();
+    if (!profile_manager || !local_state) {
+      Finish(/*success=*/false);
+      return;
+    }
+    ProfileAttributesStorage& storage =
+        profile_manager->GetProfileAttributesStorage();
+    const base::DictValue& meta = local_state->GetDict(pref_names::kProfiles);
+
+    // 1. A re-run: merge into the profile this Chrome profile went to before.
+    std::vector<std::string> live_ids;
+    base::FilePath merge_path;
+    for (ProfileAttributesEntry* entry : storage.GetAllProfilesAttributes()) {
+      if (IsProfileDirectoryMarkedForDeletion(entry->GetPath())) {
+        continue;
+      }
+      live_ids.push_back(entry->GetEgProfileId());
+    }
+    const std::string merge_id = importer::FindProfileImportedFrom(
+        meta, current_.source.source_id, live_ids);
+    if (!merge_id.empty()) {
+      for (ProfileAttributesEntry* entry : storage.GetAllProfilesAttributes()) {
+        if (entry->GetEgProfileId() == merge_id) {
+          merge_path = entry->GetPath();
+        }
+      }
+    }
+    if (!merge_path.empty()) {
+      result_.merged = true;
+      // Loads the profile if it isn't loaded; never creates a new one here
+      // because the folder exists.
+      profile_manager->CreateProfileAsync(
+          merge_path, base::BindOnce(&ChromeImportJob::OnProfileReady,
+                                     weak_factory_.GetWeakPtr()));
+      return;
+    }
+
+    // 2. The first import on a fresh install: use the empty first-run
+    // profile, so no unused extra profile is left behind.
+    if (Profile* fresh = FindUntouchedFirstRunProfile(storage, meta)) {
+      ProfileAttributesEntry* entry =
+          storage.GetProfileAttributesWithPath(fresh->GetPath());
+      entry->SetLocalProfileName(base::UTF8ToUTF16(current_.source.name),
+                                 /*is_default_name=*/false);
+      result_.reused_first_run_profile = true;
+      OnProfileReady(fresh);
+      return;
+    }
+
+    // 3. A new profile, unless the cap is reached.
+    if (storage.GetNumberOfProfiles() >= importer::kMaxProfiles) {
+      LOG(WARNING) << "EG Chrome import: profile cap reached, skipped";
+      result_.skipped_profile_cap = true;
       Finish(/*success=*/false);
       return;
     }
     ProfileManager::CreateMultiProfileAsync(
         base::UTF8ToUTF16(current_.source.name),
-        profile_manager->GetProfileAttributesStorage()
-            .ChooseAvatarIconIndexForNewProfile(),
+        storage.ChooseAvatarIconIndexForNewProfile(),
         /*is_hidden=*/false,
-        base::BindOnce(&ChromeImportJob::OnProfileCreated,
+        base::BindOnce(&ChromeImportJob::OnProfileReady,
                        weak_factory_.GetWeakPtr()));
   }
 
-  void OnProfileCreated(Profile* profile) {
+  // Returns the only profile when it is the untouched first-run one: made in
+  // this browser session (IsNewProfile), still on its default name, never
+  // imported into, and with no bookmarks. Else nullptr. Why so strict: a
+  // profile the user already uses must never be renamed.
+  static Profile* FindUntouchedFirstRunProfile(
+      ProfileAttributesStorage& storage,
+      const base::DictValue& meta) {
+    std::vector<ProfileAttributesEntry*> entries =
+        storage.GetAllProfilesAttributes();
+    if (entries.size() != 1) {
+      return nullptr;
+    }
+    ProfileAttributesEntry* entry = entries[0];
+    if (!entry->IsUsingDefaultName() ||
+        importer::WasImported(meta, entry->GetEgProfileId())) {
+      return nullptr;
+    }
+    Profile* profile =
+        g_browser_process->profile_manager()->GetProfileByPath(
+            entry->GetPath());
+    if (!profile || !profile->IsNewProfile()) {
+      return nullptr;
+    }
+    bookmarks::BookmarkModel* bookmarks =
+        BookmarkModelFactory::GetForBrowserContext(profile);
+    if (!bookmarks || !bookmarks->loaded() || bookmarks->HasBookmarks()) {
+      return nullptr;
+    }
+    return profile;
+  }
+
+  void OnProfileReady(Profile* profile) {
     if (!profile) {
-      LOG(WARNING) << "EG Chrome import: could not create the profile";
+      LOG(WARNING) << "EG Chrome import: no profile to import into";
       Finish(/*success=*/false);
       return;
     }
@@ -216,6 +304,14 @@ class ChromeImportJob : public ::importer::ImporterProgressObserver {
             .GetProfileAttributesWithPath(profile->GetPath());
     if (entry) {
       result_.eg_profile_id = entry->GetEgProfileId();
+    }
+    // Why now, before the data: if the import stops half way, a re-run
+    // still merges into this profile instead of making another.
+    if (!result_.eg_profile_id.empty()) {
+      ScopedDictPrefUpdate update(g_browser_process->local_state(),
+                                  pref_names::kProfiles);
+      update->EnsureDict(result_.eg_profile_id)
+          ->Set(importer::kImportedFromKey, current_.source.source_id);
     }
     StepDone();
     StartBrowserDataImport();
@@ -327,8 +423,9 @@ class ChromeImportJob : public ::importer::ImporterProgressObserver {
     }
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE, kBlockingTraits,
-        base::BindOnce(&importer::ReadChromeAddresses,
-                       current_.source.path.Append(importer::kChromeWebDataFile)),
+        base::BindOnce(
+            &importer::ReadChromeAddresses,
+            current_.source.path.Append(importer::kChromeWebDataFile)),
         base::BindOnce(&ChromeImportJob::OnAddressesRead,
                        weak_factory_.GetWeakPtr()));
   }
@@ -337,13 +434,26 @@ class ChromeImportJob : public ::importer::ImporterProgressObserver {
     autofill::PersonalDataManager* pdm =
         autofill::PersonalDataManagerFactory::GetForBrowserContext(profile_);
     if (pdm && pdm->address_data_manager().IsAutofillProfileEnabled()) {
+      autofill::AddressDataManager& adm = pdm->address_data_manager();
+      // Why: on a merge the saved list is needed to skip addresses already
+      // there; until it has loaded they can't be compared, so none are added
+      // (a later re-run adds them).
+      if (result_.merged && !adm.has_initial_load_finished()) {
+        LOG(WARNING) << "EG Chrome import: addresses not loaded, skipped";
+        addresses.clear();
+      }
+      std::vector<const autofill::AutofillProfile*> saved = adm.GetProfiles();
       const std::string& locale = g_browser_process->GetApplicationLocale();
       for (const autofill::AutofillProfile& address : addresses) {
         // Why: AddProfile() drops an empty address; count only real ones.
-        if (address.IsEmpty(locale)) {
+        if (address.IsEmpty(locale) ||
+            std::ranges::any_of(saved,
+                                [&address](const autofill::AutofillProfile* p) {
+                                  return p->Compare(address) == 0;
+                                })) {
           continue;
         }
-        pdm->address_data_manager().AddProfile(address);
+        adm.AddProfile(address);
         ++result_.addresses_imported;
       }
     }

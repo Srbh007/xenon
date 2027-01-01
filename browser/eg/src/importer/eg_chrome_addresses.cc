@@ -53,8 +53,9 @@ std::vector<TypeToken> ReadTypeTokens(sql::Database& db,
     }
     std::optional<autofill::VerificationStatus> status =
         autofill::ToSafeVerificationStatus(s.ColumnInt(2));
-    tokens.push_back({*type, s.ColumnString16(1),
-                      status.value_or(autofill::VerificationStatus::kNoStatus)});
+    tokens.push_back(
+        {*type, s.ColumnString16(1),
+         status.value_or(autofill::VerificationStatus::kNoStatus)});
   }
   return tokens;
 }

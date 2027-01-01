@@ -10,6 +10,8 @@ source_set("readers") {
   sources = [
     "eg_chrome_addresses.cc",
     "eg_chrome_addresses.h",
+    "eg_chrome_import_meta.cc",
+    "eg_chrome_import_meta.h",
     "eg_chrome_passwords.cc",
     "eg_chrome_passwords.h",
     "eg_chrome_sources.cc",
@@ -46,6 +48,8 @@ source_set("importer") {
   deps = [
     "//chrome/browser:browser_process",
     "//chrome/browser/autofill",
+    "//chrome/browser/bookmarks",
+    "//chrome/browser/eg/prefs",
     "//chrome/browser/importer",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
@@ -53,6 +57,7 @@ source_set("importer") {
     "//chrome/browser/profiles/keep_alive",
     "//chrome/common/importer",
     "//components/autofill/core/browser",
+    "//components/bookmarks/browser",
     "//components/password_manager/core/browser:password_form",
     "//components/password_manager/core/browser/import:csv",
     "//components/password_manager/core/common",

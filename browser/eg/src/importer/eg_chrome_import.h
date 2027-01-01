@@ -3,11 +3,16 @@
 // found in the LICENSE file.
 
 // Xenon (EG) Chrome import (P2-12, F30): imports every Google Chrome profile
-// on this PC in one go. For each Chrome profile in Chrome's Local State a new
-// Xenon profile with the same name is created (it gets its own
-// eg_profile_id), then bookmarks and history come over through Helium's Brave
-// importer (utility process), passwords from the profile's CSV export when
-// the caller gives one, and saved addresses from Chrome's Web Data.
+// on this PC in one go. For each Chrome profile in Chrome's Local State a
+// Xenon profile with the same name is used: the one it was imported into
+// before (EgProfileMeta imported_from, so a re-run merges), else the untouched
+// first-run profile for the first import, else a new one (own eg_profile_id;
+// none past the 50-profile cap). Then bookmarks and history come over
+// through Helium's Brave importer (utility process), passwords from the
+// profile's CSV export when the caller gives one, and saved addresses from
+// Chrome's Web Data. On a merge, bookmarks land in a "Google Chrome" folder
+// (Chromium's ProfileWriter), history and passwords dedupe, and addresses
+// already saved are not added again.
 // Profiles are imported one after another, so only one importer process runs
 // at a time. The one entry point for chrome://eg-welcome (lane P2-15) and
 // chrome://eg-profiles (P2-14). UI thread only.
@@ -42,8 +47,9 @@ struct ChromeImportResult {
   ~ChromeImportResult();
 
   std::string source_id;
-  // False when the Xenon profile could not be created, the source id was not
-  // found, or the importer process brought nothing back. Passwords and
+  // False when the Xenon profile could not be created (or the 50-profile cap
+  // was reached), the source id was not found, or the importer process
+  // brought nothing back. Passwords and
   // addresses that fail do not make it false; their counts stay 0.
   bool success = false;
   // The new Xenon profile (empty when it was not created).
@@ -51,6 +57,12 @@ struct ChromeImportResult {
   base::FilePath profile_path;
   size_t passwords_imported = 0;
   size_t addresses_imported = 0;
+  // True when the data went into the profile an earlier import made.
+  bool merged = false;
+  // True when the untouched first-run profile was renamed and used.
+  bool reused_first_run_profile = false;
+  // True when this Chrome profile was skipped: 50 Xenon profiles exist.
+  bool skipped_profile_cap = false;
 };
 
 using FindChromeProfilesCallback =

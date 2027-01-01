@@ -14,7 +14,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/importer/BUILD.gn
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,88 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -27,6 +27,8 @@
 +  sources = [
 +    "eg_chrome_addresses.cc",
 +    "eg_chrome_addresses.h",
++    "eg_chrome_import_meta.cc",
++    "eg_chrome_import_meta.h",
 +    "eg_chrome_passwords.cc",
 +    "eg_chrome_passwords.h",
 +    "eg_chrome_sources.cc",
@@ -63,6 +65,8 @@
 +  deps = [
 +    "//chrome/browser:browser_process",
 +    "//chrome/browser/autofill",
++    "//chrome/browser/bookmarks",
++    "//chrome/browser/eg/prefs",
 +    "//chrome/browser/importer",
 +    "//chrome/browser/profiles:profile",
 +    "//chrome/browser/profiles:profile_manager",
@@ -70,6 +74,7 @@
 +    "//chrome/browser/profiles/keep_alive",
 +    "//chrome/common/importer",
 +    "//components/autofill/core/browser",
++    "//components/bookmarks/browser",
 +    "//components/password_manager/core/browser:password_form",
 +    "//components/password_manager/core/browser/import:csv",
 +    "//components/password_manager/core/common",
@@ -100,7 +105,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/importer/eg_chrome_addresses.cc
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,141 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -156,8 +161,9 @@
 +    }
 +    std::optional<autofill::VerificationStatus> status =
 +        autofill::ToSafeVerificationStatus(s.ColumnInt(2));
-+    tokens.push_back({*type, s.ColumnString16(1),
-+                      status.value_or(autofill::VerificationStatus::kNoStatus)});
++    tokens.push_back(
++        {*type, s.ColumnString16(1),
++         status.value_or(autofill::VerificationStatus::kNoStatus)});
 +  }
 +  return tokens;
 +}
@@ -285,7 +291,7 @@
 +#endif  // CHROME_BROWSER_EG_IMPORTER_EG_CHROME_ADDRESSES_H_
 --- /dev/null
 +++ b/chrome/browser/eg/importer/eg_chrome_import.cc
-@@ -0,0 +1,457 @@
+@@ -0,0 +1,567 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -312,14 +318,18 @@
 +#include "base/task/thread_pool.h"
 +#include "base/threading/scoped_blocking_call.h"
 +#include "chrome/browser/autofill/personal_data_manager_factory.h"
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/eg/importer/eg_chrome_addresses.h"
++#include "chrome/browser/eg/importer/eg_chrome_import_meta.h"
 +#include "chrome/browser/eg/importer/eg_chrome_passwords.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
 +#include "chrome/browser/importer/brave_external_process_importer_host.h"
 +#include "chrome/browser/importer/importer_progress_observer.h"
 +#include "chrome/browser/importer/profile_writer.h"
 +#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 +#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
++#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_attributes_entry.h"
 +#include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -333,7 +343,9 @@
 +#include "components/password_manager/core/common/password_manager_pref_names.h"
 +#include "components/password_manager/services/csv_password/csv_password_parser_service.h"
 +#include "components/password_manager/services/csv_password/public/mojom/csv_password_parser.mojom.h"
++#include "components/bookmarks/browser/bookmark_model.h"
 +#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
 +#include "components/user_data_importer/common/importer_data_types.h"
 +#include "components/user_data_importer/common/importer_type.h"
 +#include "content/public/browser/browser_thread.h"
@@ -472,22 +484,104 @@
 +    }
 +    ReportProgress(0);
 +    ProfileManager* profile_manager = g_browser_process->profile_manager();
-+    if (!profile_manager) {
++    PrefService* local_state = g_browser_process->local_state();
++    if (!profile_manager || !local_state) {
++      Finish(/*success=*/false);
++      return;
++    }
++    ProfileAttributesStorage& storage =
++        profile_manager->GetProfileAttributesStorage();
++    const base::DictValue& meta = local_state->GetDict(pref_names::kProfiles);
++
++    // 1. A re-run: merge into the profile this Chrome profile went to before.
++    std::vector<std::string> live_ids;
++    base::FilePath merge_path;
++    for (ProfileAttributesEntry* entry : storage.GetAllProfilesAttributes()) {
++      if (IsProfileDirectoryMarkedForDeletion(entry->GetPath())) {
++        continue;
++      }
++      live_ids.push_back(entry->GetEgProfileId());
++    }
++    const std::string merge_id = importer::FindProfileImportedFrom(
++        meta, current_.source.source_id, live_ids);
++    if (!merge_id.empty()) {
++      for (ProfileAttributesEntry* entry : storage.GetAllProfilesAttributes()) {
++        if (entry->GetEgProfileId() == merge_id) {
++          merge_path = entry->GetPath();
++        }
++      }
++    }
++    if (!merge_path.empty()) {
++      result_.merged = true;
++      // Loads the profile if it isn't loaded; never creates a new one here
++      // because the folder exists.
++      profile_manager->CreateProfileAsync(
++          merge_path, base::BindOnce(&ChromeImportJob::OnProfileReady,
++                                     weak_factory_.GetWeakPtr()));
++      return;
++    }
++
++    // 2. The first import on a fresh install: use the empty first-run
++    // profile, so no unused extra profile is left behind.
++    if (Profile* fresh = FindUntouchedFirstRunProfile(storage, meta)) {
++      ProfileAttributesEntry* entry =
++          storage.GetProfileAttributesWithPath(fresh->GetPath());
++      entry->SetLocalProfileName(base::UTF8ToUTF16(current_.source.name),
++                                 /*is_default_name=*/false);
++      result_.reused_first_run_profile = true;
++      OnProfileReady(fresh);
++      return;
++    }
++
++    // 3. A new profile, unless the cap is reached.
++    if (storage.GetNumberOfProfiles() >= importer::kMaxProfiles) {
++      LOG(WARNING) << "EG Chrome import: profile cap reached, skipped";
++      result_.skipped_profile_cap = true;
 +      Finish(/*success=*/false);
 +      return;
 +    }
 +    ProfileManager::CreateMultiProfileAsync(
 +        base::UTF8ToUTF16(current_.source.name),
-+        profile_manager->GetProfileAttributesStorage()
-+            .ChooseAvatarIconIndexForNewProfile(),
++        storage.ChooseAvatarIconIndexForNewProfile(),
 +        /*is_hidden=*/false,
-+        base::BindOnce(&ChromeImportJob::OnProfileCreated,
++        base::BindOnce(&ChromeImportJob::OnProfileReady,
 +                       weak_factory_.GetWeakPtr()));
 +  }
 +
-+  void OnProfileCreated(Profile* profile) {
++  // Returns the only profile when it is the untouched first-run one: made in
++  // this browser session (IsNewProfile), still on its default name, never
++  // imported into, and with no bookmarks. Else nullptr. Why so strict: a
++  // profile the user already uses must never be renamed.
++  static Profile* FindUntouchedFirstRunProfile(
++      ProfileAttributesStorage& storage,
++      const base::DictValue& meta) {
++    std::vector<ProfileAttributesEntry*> entries =
++        storage.GetAllProfilesAttributes();
++    if (entries.size() != 1) {
++      return nullptr;
++    }
++    ProfileAttributesEntry* entry = entries[0];
++    if (!entry->IsUsingDefaultName() ||
++        importer::WasImported(meta, entry->GetEgProfileId())) {
++      return nullptr;
++    }
++    Profile* profile =
++        g_browser_process->profile_manager()->GetProfileByPath(
++            entry->GetPath());
++    if (!profile || !profile->IsNewProfile()) {
++      return nullptr;
++    }
++    bookmarks::BookmarkModel* bookmarks =
++        BookmarkModelFactory::GetForBrowserContext(profile);
++    if (!bookmarks || !bookmarks->loaded() || bookmarks->HasBookmarks()) {
++      return nullptr;
++    }
++    return profile;
++  }
++
++  void OnProfileReady(Profile* profile) {
 +    if (!profile) {
-+      LOG(WARNING) << "EG Chrome import: could not create the profile";
++      LOG(WARNING) << "EG Chrome import: no profile to import into";
 +      Finish(/*success=*/false);
 +      return;
 +    }
@@ -504,6 +598,14 @@
 +            .GetProfileAttributesWithPath(profile->GetPath());
 +    if (entry) {
 +      result_.eg_profile_id = entry->GetEgProfileId();
++    }
++    // Why now, before the data: if the import stops half way, a re-run
++    // still merges into this profile instead of making another.
++    if (!result_.eg_profile_id.empty()) {
++      ScopedDictPrefUpdate update(g_browser_process->local_state(),
++                                  pref_names::kProfiles);
++      update->EnsureDict(result_.eg_profile_id)
++          ->Set(importer::kImportedFromKey, current_.source.source_id);
 +    }
 +    StepDone();
 +    StartBrowserDataImport();
@@ -615,8 +717,9 @@
 +    }
 +    base::ThreadPool::PostTaskAndReplyWithResult(
 +        FROM_HERE, kBlockingTraits,
-+        base::BindOnce(&importer::ReadChromeAddresses,
-+                       current_.source.path.Append(importer::kChromeWebDataFile)),
++        base::BindOnce(
++            &importer::ReadChromeAddresses,
++            current_.source.path.Append(importer::kChromeWebDataFile)),
 +        base::BindOnce(&ChromeImportJob::OnAddressesRead,
 +                       weak_factory_.GetWeakPtr()));
 +  }
@@ -625,13 +728,26 @@
 +    autofill::PersonalDataManager* pdm =
 +        autofill::PersonalDataManagerFactory::GetForBrowserContext(profile_);
 +    if (pdm && pdm->address_data_manager().IsAutofillProfileEnabled()) {
++      autofill::AddressDataManager& adm = pdm->address_data_manager();
++      // Why: on a merge the saved list is needed to skip addresses already
++      // there; until it has loaded they can't be compared, so none are added
++      // (a later re-run adds them).
++      if (result_.merged && !adm.has_initial_load_finished()) {
++        LOG(WARNING) << "EG Chrome import: addresses not loaded, skipped";
++        addresses.clear();
++      }
++      std::vector<const autofill::AutofillProfile*> saved = adm.GetProfiles();
 +      const std::string& locale = g_browser_process->GetApplicationLocale();
 +      for (const autofill::AutofillProfile& address : addresses) {
 +        // Why: AddProfile() drops an empty address; count only real ones.
-+        if (address.IsEmpty(locale)) {
++        if (address.IsEmpty(locale) ||
++            std::ranges::any_of(saved,
++                                [&address](const autofill::AutofillProfile* p) {
++                                  return p->Compare(address) == 0;
++                                })) {
 +          continue;
 +        }
-+        pdm->address_data_manager().AddProfile(address);
++        adm.AddProfile(address);
 +        ++result_.addresses_imported;
 +      }
 +    }
@@ -745,17 +861,22 @@
 +}  // namespace eg
 --- /dev/null
 +++ b/chrome/browser/eg/importer/eg_chrome_import.h
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,101 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +// Xenon (EG) Chrome import (P2-12, F30): imports every Google Chrome profile
-+// on this PC in one go. For each Chrome profile in Chrome's Local State a new
-+// Xenon profile with the same name is created (it gets its own
-+// eg_profile_id), then bookmarks and history come over through Helium's Brave
-+// importer (utility process), passwords from the profile's CSV export when
-+// the caller gives one, and saved addresses from Chrome's Web Data.
++// on this PC in one go. For each Chrome profile in Chrome's Local State a
++// Xenon profile with the same name is used: the one it was imported into
++// before (EgProfileMeta imported_from, so a re-run merges), else the untouched
++// first-run profile for the first import, else a new one (own eg_profile_id;
++// none past the 50-profile cap). Then bookmarks and history come over
++// through Helium's Brave importer (utility process), passwords from the
++// profile's CSV export when the caller gives one, and saved addresses from
++// Chrome's Web Data. On a merge, bookmarks land in a "Google Chrome" folder
++// (Chromium's ProfileWriter), history and passwords dedupe, and addresses
++// already saved are not added again.
 +// Profiles are imported one after another, so only one importer process runs
 +// at a time. The one entry point for chrome://eg-welcome (lane P2-15) and
 +// chrome://eg-profiles (P2-14). UI thread only.
@@ -790,8 +911,9 @@
 +  ~ChromeImportResult();
 +
 +  std::string source_id;
-+  // False when the Xenon profile could not be created, the source id was not
-+  // found, or the importer process brought nothing back. Passwords and
++  // False when the Xenon profile could not be created (or the 50-profile cap
++  // was reached), the source id was not found, or the importer process
++  // brought nothing back. Passwords and
 +  // addresses that fail do not make it false; their counts stay 0.
 +  bool success = false;
 +  // The new Xenon profile (empty when it was not created).
@@ -799,6 +921,12 @@
 +  base::FilePath profile_path;
 +  size_t passwords_imported = 0;
 +  size_t addresses_imported = 0;
++  // True when the data went into the profile an earlier import made.
++  bool merged = false;
++  // True when the untouched first-run profile was renamed and used.
++  bool reused_first_run_profile = false;
++  // True when this Chrome profile was skipped: 50 Xenon profiles exist.
++  bool skipped_profile_cap = false;
 +};
 +
 +using FindChromeProfilesCallback =
@@ -836,8 +964,92 @@
 +
 +#endif  // CHROME_BROWSER_EG_IMPORTER_EG_CHROME_IMPORT_H_
 --- /dev/null
++++ b/chrome/browser/eg/importer/eg_chrome_import_meta.cc
+@@ -0,0 +1,34 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/importer/eg_chrome_import_meta.h"
++
++namespace eg::importer {
++
++std::string FindProfileImportedFrom(const base::DictValue& profiles_meta,
++                                    std::string_view source_id,
++                                    const std::vector<std::string>& live_ids) {
++  if (source_id.empty()) {
++    return std::string();
++  }
++  for (const std::string& id : live_ids) {
++    const base::DictValue* meta = profiles_meta.FindDict(id);
++    if (!meta) {
++      continue;
++    }
++    const std::string* imported_from = meta->FindString(kImportedFromKey);
++    if (imported_from && *imported_from == source_id) {
++      return id;
++    }
++  }
++  return std::string();
++}
++
++bool WasImported(const base::DictValue& profiles_meta,
++                 std::string_view eg_profile_id) {
++  const base::DictValue* meta = profiles_meta.FindDict(eg_profile_id);
++  return meta && meta->FindString(kImportedFromKey);
++}
++
++}  // namespace eg::importer
+--- /dev/null
++++ b/chrome/browser/eg/importer/eg_chrome_import_meta.h
+@@ -0,0 +1,44 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) Chrome import (P2-12): which Xenon profile a Chrome profile was
++// imported into. Kept as "imported_from" (the Chrome source_id) in the
++// profile's EgProfileMeta dict (Local State eg.profiles.<eg_profile_id>,
++// architecture section 4.1), so importing again merges into that profile
++// instead of making a second one. Pure logic, no browser services.
++
++#ifndef CHROME_BROWSER_EG_IMPORTER_EG_CHROME_IMPORT_META_H_
++#define CHROME_BROWSER_EG_IMPORTER_EG_CHROME_IMPORT_META_H_
++
++#include <stddef.h>
++
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/values.h"
++
++namespace eg::importer {
++
++// EgProfileMeta key: the Chrome source_id this profile was imported from.
++inline constexpr char kImportedFromKey[] = "imported_from";
++
++// Architecture section 4.1 soft cap: the import creates no profile past it.
++inline constexpr size_t kMaxProfiles = 50;
++
++// Returns the eg_profile_id among `live_ids` (profiles that exist now) whose
++// EgProfileMeta in `profiles_meta` (the eg.profiles dict) has
++// imported_from == `source_id`, or an empty string. Why `live_ids`: the meta
++// of a deleted profile may linger and must not catch the import.
++std::string FindProfileImportedFrom(const base::DictValue& profiles_meta,
++                                    std::string_view source_id,
++                                    const std::vector<std::string>& live_ids);
++
++// True if the EgProfileMeta of `eg_profile_id` has any imported_from.
++bool WasImported(const base::DictValue& profiles_meta,
++                 std::string_view eg_profile_id);
++
++}  // namespace eg::importer
++
++#endif  // CHROME_BROWSER_EG_IMPORTER_EG_CHROME_IMPORT_META_H_
+--- /dev/null
 +++ b/chrome/browser/eg/importer/eg_chrome_import_unittest.cc
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,233 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -854,7 +1066,9 @@
 +#include "base/files/file_util.h"
 +#include "base/files/scoped_temp_dir.h"
 +#include "base/strings/string_number_conversions.h"
++#include "base/values.h"
 +#include "chrome/browser/eg/importer/eg_chrome_addresses.h"
++#include "chrome/browser/eg/importer/eg_chrome_import_meta.h"
 +#include "chrome/browser/eg/importer/eg_chrome_passwords.h"
 +#include "chrome/browser/eg/importer/eg_chrome_sources.h"
 +#include "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
@@ -1046,6 +1260,26 @@
 +  EXPECT_FALSE(ToImportedPasswordForm(CSVPassword(
 +      GURL("https://login.test/"), "user", std::string(1001, 'x'), "",
 +      CSVPassword::Status::kOK)));
++}
++
++TEST(EgChromeImportMetaTest, FindsTheProfileAnEarlierImportMade) {
++  base::DictValue meta;
++  meta.Set("id-work", base::DictValue().Set(kImportedFromKey, "Default"));
++  meta.Set("id-home", base::DictValue().Set(kImportedFromKey, "Profile 1"));
++  meta.Set("id-gone", base::DictValue().Set(kImportedFromKey, "Profile 2"));
++  meta.Set("id-plain", base::DictValue().Set("color", "#336699"));
++  const std::vector<std::string> live = {"id-work", "id-home", "id-plain"};
++
++  EXPECT_EQ("id-home", FindProfileImportedFrom(meta, "Profile 1", live));
++  EXPECT_EQ("id-work", FindProfileImportedFrom(meta, "Default", live));
++  // The profile it went to was deleted: a new import, not a merge.
++  EXPECT_EQ("", FindProfileImportedFrom(meta, "Profile 2", live));
++  EXPECT_EQ("", FindProfileImportedFrom(meta, "Profile 9", live));
++  EXPECT_EQ("", FindProfileImportedFrom(meta, "", live));
++
++  EXPECT_TRUE(WasImported(meta, "id-work"));
++  EXPECT_FALSE(WasImported(meta, "id-plain"));
++  EXPECT_FALSE(WasImported(meta, "id-missing"));
 +}
 +
 +}  // namespace eg::importer

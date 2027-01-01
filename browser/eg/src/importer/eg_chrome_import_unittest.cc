@@ -14,7 +14,9 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/values.h"
 #include "chrome/browser/eg/importer/eg_chrome_addresses.h"
+#include "chrome/browser/eg/importer/eg_chrome_import_meta.h"
 #include "chrome/browser/eg/importer/eg_chrome_passwords.h"
 #include "chrome/browser/eg/importer/eg_chrome_sources.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
@@ -206,6 +208,26 @@ TEST(EgChromePasswordsTest, SkipsBadRows) {
   EXPECT_FALSE(ToImportedPasswordForm(CSVPassword(
       GURL("https://login.test/"), "user", std::string(1001, 'x'), "",
       CSVPassword::Status::kOK)));
+}
+
+TEST(EgChromeImportMetaTest, FindsTheProfileAnEarlierImportMade) {
+  base::DictValue meta;
+  meta.Set("id-work", base::DictValue().Set(kImportedFromKey, "Default"));
+  meta.Set("id-home", base::DictValue().Set(kImportedFromKey, "Profile 1"));
+  meta.Set("id-gone", base::DictValue().Set(kImportedFromKey, "Profile 2"));
+  meta.Set("id-plain", base::DictValue().Set("color", "#336699"));
+  const std::vector<std::string> live = {"id-work", "id-home", "id-plain"};
+
+  EXPECT_EQ("id-home", FindProfileImportedFrom(meta, "Profile 1", live));
+  EXPECT_EQ("id-work", FindProfileImportedFrom(meta, "Default", live));
+  // The profile it went to was deleted: a new import, not a merge.
+  EXPECT_EQ("", FindProfileImportedFrom(meta, "Profile 2", live));
+  EXPECT_EQ("", FindProfileImportedFrom(meta, "Profile 9", live));
+  EXPECT_EQ("", FindProfileImportedFrom(meta, "", live));
+
+  EXPECT_TRUE(WasImported(meta, "id-work"));
+  EXPECT_FALSE(WasImported(meta, "id-plain"));
+  EXPECT_FALSE(WasImported(meta, "id-missing"));
 }
 
 }  // namespace eg::importer
