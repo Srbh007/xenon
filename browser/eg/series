@@ -44,5 +44,7 @@ profiles/startup-set.patch
 # Chromium 159's own vertical tab strip in place of 159's vertical_tabs.enabled pref.
 # P5-08: "Full-page screenshot" in the page context menu (next to Save as and Print) captures the
 # whole page through DevTools' Page.captureScreenshot (captureBeyondViewport) and saves a PNG to
-# the download folder, then shows it in Explorer.
+# the download folder, then shows it in Explorer. It shrinks the image (to half size at most) and
+# then cuts the page so the PNG stays within 16384 px a side and 64 MP at any display scaling,
+# tells the user in a small dialog on failure or a cut, and is off when DevTools is off by policy.
 tabs/full-page-screenshot.patch

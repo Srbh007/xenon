@@ -23,10 +23,12 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
+#include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/download/download_prefs.h"
 #include "chrome/browser/eg/capture/eg_capture_plan.h"
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/simple_message_box.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/devtools_agent_host_client.h"
 #include "content/public/browser/web_contents.h"
@@ -78,13 +80,40 @@ base::FilePath WriteScreenshot(const base::FilePath& dir,
   return path;
 }
 
-// Back on the UI thread: shows the saved file so the user sees where it is.
-void OnScreenshotWritten(base::WeakPtr<Profile> profile,
-                         const base::FilePath& path) {
-  if (path.empty() || !profile) {
+// Tells the user, in a small non-blocking dialog over the page's window.
+// Why a message box, not an infobar: 159 only lets allowlisted classes
+// create infobars (ConfirmInfoBarCreationAllowlist), and adding us there
+// means another Chromium file. Nothing is shown if the tab has closed.
+void TellUser(base::WeakPtr<content::WebContents> web_contents,
+              const std::u16string& message) {
+  if (!web_contents) {
     return;
   }
-  platform_util::ShowItemInFolder(profile.get(), path);
+  chrome::ShowWarningMessageBoxAsync(web_contents->GetTopLevelNativeWindow(),
+                                     GetFullPageScreenshotLabel(), message);
+}
+
+void TellUserFailed(base::WeakPtr<content::WebContents> web_contents) {
+  TellUser(web_contents, u"Couldn't take a full-page screenshot.");
+}
+
+// Back on the UI thread: shows the saved file so the user sees where it is,
+// and says so when the page was too large and got cut.
+void OnScreenshotWritten(base::WeakPtr<content::WebContents> web_contents,
+                         base::WeakPtr<Profile> profile,
+                         bool truncated,
+                         const base::FilePath& path) {
+  if (path.empty()) {
+    TellUserFailed(web_contents);
+    return;
+  }
+  if (profile) {
+    platform_util::ShowItemInFolder(profile.get(), path);
+  }
+  if (truncated) {
+    TellUser(web_contents,
+             u"The page is too large, so the screenshot was cut short.");
+  }
 }
 
 // One capture. It owns itself: created by CaptureFullPage(), deleted (on a
@@ -154,7 +183,8 @@ class FullPageCapture : public content::DevToolsAgentHostClient,
          base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
         base::BindOnce(&WriteScreenshot, download_dir_, file_name_,
                        std::move(json)),
-        base::BindOnce(&OnScreenshotWritten, profile_));
+        base::BindOnce(&OnScreenshotWritten, web_contents()->GetWeakPtr(),
+                       profile_, truncated_));
     Finish(std::string());
   }
 
@@ -164,7 +194,11 @@ class FullPageCapture : public content::DevToolsAgentHostClient,
   }
 
   // content::WebContentsObserver:
-  void WebContentsDestroyed() override { Finish("tab closed"); }
+  void WebContentsDestroyed() override {
+    // Why Observe first: nobody is left to tell, so Finish() stays quiet.
+    Observe(nullptr);
+    Finish("tab closed");
+  }
 
   // Reads the layout size and asks for the screenshot of the whole page.
   void OnLayoutMetricsMessage(const std::string& json) {
@@ -185,9 +219,10 @@ class FullPageCapture : public content::DevToolsAgentHostClient,
       return;
     }
     if (clip->truncated) {
-      LOG(WARNING) << "Full-page screenshot: page cut at " << kMaxCaptureSide
-                   << " px";
+      LOG(WARNING) << "Full-page screenshot: page cut to " << clip->width
+                   << "x" << clip->height << " CSS px";
     }
+    truncated_ = clip->truncated;
     sent_screenshot_ = true;
     Send(BuildScreenshotRequest(*clip));
   }
@@ -206,6 +241,9 @@ class FullPageCapture : public content::DevToolsAgentHostClient,
     timeout_.Stop();
     if (!error.empty()) {
       LOG(ERROR) << "Full-page screenshot: " << error;
+      if (web_contents()) {
+        TellUserFailed(web_contents()->GetWeakPtr());
+      }
     }
     Observe(nullptr);
     base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE,
@@ -217,6 +255,7 @@ class FullPageCapture : public content::DevToolsAgentHostClient,
   base::FilePath download_dir_;
   std::string file_name_;
   bool sent_screenshot_ = false;
+  bool truncated_ = false;
   bool finished_ = false;
   base::OneShotTimer timeout_;
   base::WeakPtrFactory<FullPageCapture> weak_factory_{this};
@@ -235,7 +274,14 @@ bool CanCaptureFullPage(content::WebContents* web_contents) {
   // Why only these: DevTools may not attach to WebUI pages as an untrusted
   // client, and other schemes have nothing worth a screenshot.
   const GURL& url = web_contents->GetLastCommittedURL();
-  return url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile();
+  if (!url.SchemeIsHTTPOrHTTPS() && !url.SchemeIsFile()) {
+    return false;
+  }
+  // Why: the capture goes through DevTools, so it obeys the
+  // DeveloperToolsAvailability policy (and its per-extension rules).
+  return DevToolsWindow::AllowDevToolsFor(
+      Profile::FromBrowserContext(web_contents->GetBrowserContext()),
+      web_contents);
 }
 
 void CaptureFullPage(content::WebContents* web_contents) {

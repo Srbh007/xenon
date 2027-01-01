@@ -6,6 +6,8 @@
 
 #include "chrome/browser/eg/capture/eg_capture_plan.h"
 
+#include <stdint.h>
+
 #include <optional>
 #include <string>
 #include <utility>
@@ -30,13 +32,30 @@ base::Time::Exploded NewYear() {
   return t;
 }
 
-base::DictValue Metrics(double width, double height) {
-  base::DictValue size;
-  size.Set("width", width);
-  size.Set("height", height);
+base::DictValue Metrics(double css_width,
+                        double css_height,
+                        double device_factor) {
+  base::DictValue css;
+  css.Set("width", css_width);
+  css.Set("height", css_height);
+  base::DictValue physical;
+  physical.Set("width", css_width * device_factor);
+  physical.Set("height", css_height * device_factor);
   base::DictValue result;
-  result.Set("cssContentSize", std::move(size));
+  result.Set("cssContentSize", std::move(css));
+  result.Set("contentSize", std::move(physical));
   return result;
+}
+
+// Every clip must stay inside the physical limits.
+void ExpectInsideLimits(const CaptureClip& clip, double factor) {
+  const int w = PhysicalSide(clip.width, factor, clip.scale);
+  const int h = PhysicalSide(clip.height, factor, clip.scale);
+  EXPECT_LE(w, kMaxCaptureSide);
+  EXPECT_LE(h, kMaxCaptureSide);
+  EXPECT_LE(static_cast<int64_t>(w) * h, kMaxCapturePixels);
+  EXPECT_GE(clip.scale, kMinCaptureScale);
+  EXPECT_LE(clip.scale, 1.0);
 }
 
 }  // namespace
@@ -54,20 +73,65 @@ TEST(EgCapturePlanTest, FileName) {
             BuildFileName(long_host, NewYear()));
 }
 
-TEST(EgCapturePlanTest, ClipFromMetrics) {
-  std::optional<CaptureClip> clip = ClipFromLayoutMetrics(Metrics(1280.4, 5000));
+TEST(EgCapturePlanTest, ClipFromMetricsSmallPage) {
+  std::optional<CaptureClip> clip =
+      ClipFromLayoutMetrics(Metrics(1280.4, 5000, 1));
   ASSERT_TRUE(clip);
   EXPECT_EQ(1281, clip->width);
   EXPECT_EQ(5000, clip->height);
+  EXPECT_EQ(1.0, clip->scale);
   EXPECT_FALSE(clip->truncated);
 
-  clip = ClipFromLayoutMetrics(Metrics(1280, 90000));
-  ASSERT_TRUE(clip);
-  EXPECT_EQ(kMaxCaptureSide, clip->height);
-  EXPECT_TRUE(clip->truncated);
-
-  EXPECT_FALSE(ClipFromLayoutMetrics(Metrics(0, 100)));
+  EXPECT_FALSE(ClipFromLayoutMetrics(Metrics(0, 100, 1)));
   EXPECT_FALSE(ClipFromLayoutMetrics(base::DictValue()));
+}
+
+// At 200% Windows scaling a 12000 CSS px page is 24000 physical px tall:
+// it must shrink, not exceed the texture side.
+TEST(EgCapturePlanTest, ClipShrinksForHighDpi) {
+  std::optional<CaptureClip> clip =
+      ClipFromLayoutMetrics(Metrics(1280, 12000, 2));
+  ASSERT_TRUE(clip);
+  EXPECT_EQ(12000, clip->height);
+  EXPECT_LT(clip->scale, 1.0);
+  EXPECT_FALSE(clip->truncated);
+  ExpectInsideLimits(*clip, 2);
+}
+
+// At 125% a very long page is cut once half size is reached.
+TEST(EgCapturePlanTest, ClipCutsVeryLongPage) {
+  std::optional<CaptureClip> clip =
+      ClipFromLayoutMetrics(Metrics(1280, 90000, 1.25));
+  ASSERT_TRUE(clip);
+  EXPECT_EQ(kMinCaptureScale, clip->scale);
+  EXPECT_TRUE(clip->truncated);
+  EXPECT_LT(clip->height, 90000);
+  ExpectInsideLimits(*clip, 1.25);
+}
+
+// A wide and tall page hits the area limit before either side limit.
+TEST(EgCapturePlanTest, ClipKeepsAreaLimit) {
+  std::optional<CaptureClip> clip = FitClip(8000, 16000, 1);
+  ASSERT_TRUE(clip);
+  EXPECT_LT(clip->scale, 1.0);
+  ExpectInsideLimits(*clip, 1);
+
+  clip = FitClip(16000, 16000, 3);
+  ASSERT_TRUE(clip);
+  EXPECT_TRUE(clip->truncated);
+  ExpectInsideLimits(*clip, 3);
+}
+
+// Page zoom below 100% must not hide the real device scale.
+TEST(EgCapturePlanTest, ClipUsesLargerFactorUnderZoom) {
+  base::DictValue metrics = Metrics(1000, 15000, 1);
+  base::DictValue viewport;
+  viewport.Set("zoom", 0.5);
+  metrics.Set("cssVisualViewport", std::move(viewport));
+  std::optional<CaptureClip> clip = ClipFromLayoutMetrics(metrics);
+  ASSERT_TRUE(clip);
+  EXPECT_LT(clip->scale, 1.0);
+  ExpectInsideLimits(*clip, 2);
 }
 
 TEST(EgCapturePlanTest, ParseResponse) {
@@ -115,6 +179,7 @@ TEST(EgCapturePlanTest, Requests) {
   ASSERT_TRUE(shot->FindStringByDottedPath("params.format"));
   EXPECT_EQ("png", *shot->FindStringByDottedPath("params.format"));
   EXPECT_EQ(3000, shot->FindIntByDottedPath("params.clip.height"));
+  EXPECT_EQ(1.0, shot->FindDoubleByDottedPath("params.clip.scale"));
   EXPECT_EQ(true, shot->FindBoolByDottedPath("params.captureBeyondViewport"));
 }
 

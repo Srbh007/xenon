@@ -23,18 +23,23 @@ namespace eg::capture {
 
 // Command id of the page context menu item. Why this value: Chromium and
 // Helium (chrome_command_ids.h) use nothing in 56900-56999, and keeping it
-// here means no edit to chrome_command_ids.h.
+// here means no edit to chrome_command_ids.h. Re-check that range on each
+// Chromium or Helium rebase; a clash fails the build as a duplicate case in
+// render_view_context_menu.cc's switches.
 inline constexpr int kCommandIdFullPageScreenshot = 56900;
 
 // The menu item's label. Why not a grd string: generated_resources.grd is
 // shared by every UI change; an English label keeps this patch small.
 std::u16string GetFullPageScreenshotLabel();
 
-// True for a live web page (http, https or file) that can be captured.
+// True for a live web page (http, https or file) that can be captured, and
+// only while DevTools is allowed by policy.
 bool CanCaptureFullPage(content::WebContents* web_contents);
 
 // Starts one capture of `web_contents`; it runs on its own and cleans up
-// when done, on error, after a 30 s timeout, or when the tab closes.
+// when done, on error, after a 30 s timeout, or when the tab closes. The
+// user is told (a small dialog) on failure, timeout, or when the page was
+// cut.
 void CaptureFullPage(content::WebContents* web_contents);
 
 }  // namespace eg::capture

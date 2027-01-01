@@ -26,16 +26,24 @@ std::string ToJson(const base::DictValue& dict) {
   return base::WriteJson(dict).value_or(std::string());
 }
 
-// Rounds a CSS size up to whole pixels and caps it; 0 when it is unusable.
-int ToSide(std::optional<double> value, bool* truncated) {
-  if (!value || !std::isfinite(*value) || *value < 1.0) {
-    return 0;
-  }
-  if (*value > kMaxCaptureSide) {
-    *truncated = true;
-    return kMaxCaptureSide;
-  }
-  return static_cast<int>(std::ceil(*value));
+// Why a cap before the int cast: a broken reply must not overflow int.
+constexpr double kMaxCssSide = 1e7;
+
+// Why: device factors outside this range are not real screens.
+constexpr double kMinDeviceFactor = 0.25;
+constexpr double kMaxDeviceFactor = 8.0;
+
+// Why 0.999: rounding each side up adds a few thousand pixels; aiming just
+// under the limit keeps a fitting page from being cut for that.
+constexpr double kAreaTarget = kMaxCapturePixels * 0.999;
+
+bool Usable(double value) {
+  return std::isfinite(value) && value >= 1.0;
+}
+
+int64_t PhysicalArea(int width, int height, double factor, double scale) {
+  return static_cast<int64_t>(PhysicalSide(width, factor, scale)) *
+         PhysicalSide(height, factor, scale);
 }
 
 }  // namespace
@@ -53,11 +61,13 @@ std::string BuildScreenshotRequest(const CaptureClip& clip) {
   clip_dict.Set("y", 0);
   clip_dict.Set("width", clip.width);
   clip_dict.Set("height", clip.height);
-  clip_dict.Set("scale", 1);
+  clip_dict.Set("scale", clip.scale);
 
   base::DictValue params;
   params.Set("format", "png");
-  // Why: without it only the visible viewport is painted.
+  // Why: without it only the visible viewport is painted. Side effect: the
+  // page's view is resized to the clip while it paints, so the page may see
+  // a resize (and reflow) for a moment, then it is put back.
   params.Set("captureBeyondViewport", true);
   params.Set("fromSurface", true);
   params.Set("clip", std::move(clip_dict));
@@ -108,24 +118,91 @@ ResponseKind ParseResponse(std::string_view json,
   return ResponseKind::kResult;
 }
 
-std::optional<CaptureClip> ClipFromLayoutMetrics(
-    const base::DictValue& result) {
-  // Why the fallback: cssContentSize is in CSS pixels (what clip wants);
-  // older replies only had contentSize.
-  const base::DictValue* size = result.FindDict("cssContentSize");
-  if (!size) {
-    size = result.FindDict("contentSize");
-  }
-  if (!size) {
+int PhysicalSide(int css_side, double device_factor, double scale) {
+  return static_cast<int>(std::ceil(css_side * device_factor * scale));
+}
+
+std::optional<CaptureClip> FitClip(double css_width,
+                                   double css_height,
+                                   double device_factor) {
+  if (!Usable(css_width) || !Usable(css_height)) {
     return std::nullopt;
   }
+  const double factor =
+      std::isfinite(device_factor)
+          ? std::clamp(device_factor, kMinDeviceFactor, kMaxDeviceFactor)
+          : 1.0;
   CaptureClip clip;
-  clip.width = ToSide(size->FindDouble("width"), &clip.truncated);
-  clip.height = ToSide(size->FindDouble("height"), &clip.truncated);
-  if (clip.width == 0 || clip.height == 0) {
-    return std::nullopt;
+  clip.width = static_cast<int>(std::ceil(std::min(css_width, kMaxCssSide)));
+  clip.height =
+      static_cast<int>(std::ceil(std::min(css_height, kMaxCssSide)));
+
+  // Why kMaxCaptureSide - 1: rounding up in PhysicalSide() must not step
+  // past the limit.
+  const double side_limit = kMaxCaptureSide - 1;
+  const double physical_w = clip.width * factor;
+  const double physical_h = clip.height * factor;
+  double scale = std::min({1.0, side_limit / physical_w,
+                           side_limit / physical_h,
+                           std::sqrt(kAreaTarget / (physical_w * physical_h))});
+  clip.scale = std::max(scale, kMinCaptureScale);
+
+  // Still too big at the smallest scale: cut the page (right, then bottom).
+  const double per_css = factor * clip.scale;
+  // Why the epsilon: side_limit / per_css is often a whole number that
+  // floating point lands just under.
+  const int max_css_side =
+      static_cast<int>(std::floor(side_limit / per_css + 1e-6));
+  if (clip.width > max_css_side) {
+    clip.width = max_css_side;
+    clip.truncated = true;
+  }
+  if (clip.height > max_css_side) {
+    clip.height = max_css_side;
+    clip.truncated = true;
+  }
+  if (PhysicalArea(clip.width, clip.height, factor, clip.scale) >
+      kMaxCapturePixels) {
+    const int physical_width = PhysicalSide(clip.width, factor, clip.scale);
+    clip.height = static_cast<int>(std::floor(
+        static_cast<double>(kMaxCapturePixels / physical_width) / per_css));
+    clip.truncated = true;
+    // Why a loop: rounding up may still leave it a row over.
+    while (clip.height > 1 &&
+           PhysicalArea(clip.width, clip.height, factor, clip.scale) >
+               kMaxCapturePixels) {
+      --clip.height;
+    }
   }
   return clip;
+}
+
+std::optional<CaptureClip> ClipFromLayoutMetrics(
+    const base::DictValue& result) {
+  const base::DictValue* css_size = result.FindDict("cssContentSize");
+  if (!css_size) {
+    return std::nullopt;
+  }
+  const double css_width = css_size->FindDouble("width").value_or(0);
+  const double css_height = css_size->FindDouble("height").value_or(0);
+
+  // contentSize is in physical pixels (159 inspector_page_agent.cc,
+  // getLayoutMetrics), so its ratio to cssContentSize is device scale x page
+  // zoom. page_handler.cc scales by the device scale alone; taking the
+  // larger of the two readings never underestimates the bitmap.
+  double factor = 1.0;
+  const base::DictValue* physical_size = result.FindDict("contentSize");
+  const double physical_width =
+      physical_size ? physical_size->FindDouble("width").value_or(0) : 0;
+  if (Usable(physical_width) && Usable(css_width)) {
+    factor = physical_width / css_width;
+    const double zoom =
+        result.FindDoubleByDottedPath("cssVisualViewport.zoom").value_or(1.0);
+    if (std::isfinite(zoom) && zoom > 0) {
+      factor = std::max(factor, factor / zoom);
+    }
+  }
+  return FitClip(css_width, css_height, factor);
 }
 
 std::string BuildFileName(std::string_view host,
