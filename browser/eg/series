@@ -38,3 +38,12 @@ profiles/profile-color-titlebar.patch
 # profiles. startup-set's hunks sit next to link-rules' lines, so keep this order.
 profiles/link-rules.patch
 profiles/startup-set.patch
+# Build 5 lane 11 (P3-11..P3-14). memory-budget: EgMemoryPolicy in the Performance Manager graph
+# (passed in by TabManager::Start) sleeps idle and over-budget tabs in every profile through
+# Chromium's discard, with its never-sleep rules; battery mode (P3-13) is its shorter idle time on
+# battery, so there is no battery-mode.patch. hover-wake: TabHoverCardController reports the
+# hovered tab. cache-cap: ProfileNetworkContextService caps each profile's HTTP cache.
+# hover-wake and cache-cap use targets from memory-budget's BUILD.gn, so keep this order.
+memory/memory-budget.patch
+memory/hover-wake.patch
+memory/cache-cap.patch
