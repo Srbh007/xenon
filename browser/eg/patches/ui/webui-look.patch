@@ -246,7 +246,7 @@
 +  /* Why: hover is derived, so a user-chosen accent always gets a matching hover */
 +  --eg-accent-hover: color-mix(in srgb, var(--eg-accent) 85%, black);
 +  --eg-on-accent: #FFFFFF;
-+  --eg-focus: #7C3AED;
++  --eg-focus: #1C0A40;
 +  --eg-success: #0D6B63;
 +  --eg-warning: #9A4A07;
 +  --eg-danger: #BE123C;
@@ -357,7 +357,7 @@
 +    --eg-accent-text: #C4B5FD;
 +    --eg-accent-hover: color-mix(in srgb, var(--eg-accent) 85%, black);
 +    --eg-on-accent: #FFFFFF;
-+    --eg-focus: #C4B5FD;
++    --eg-focus: #DDD6FE;
 +    --eg-success: #5EEAD4;
 +    --eg-warning: #FBBF24;
 +    --eg-danger: #FB7185;
@@ -391,7 +391,7 @@
 +  --eg-accent-text: #C4B5FD;
 +  --eg-accent-hover: color-mix(in srgb, var(--eg-accent) 85%, black);
 +  --eg-on-accent: #FFFFFF;
-+  --eg-focus: #C4B5FD;
++  --eg-focus: #DDD6FE;
 +  --eg-success: #5EEAD4;
 +  --eg-warning: #FBBF24;
 +  --eg-danger: #FB7185;

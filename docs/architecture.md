@@ -104,7 +104,7 @@ eg chrome/
 |---|---|
 | helium/core/disable-password-manager.patch | We want the built-in password manager (D4) |
 | helium/core/ublock-setup-sources.patch, ublock-install-as-component.patch, ublock-reconfigure-defaults.patch, ublock-helium-services.patch, ublock-dns-uncloaking.patch, ublock-selector-tokens.patch | Replaced by the native blocker, which saves about 50–80 MB per profile (D5) |
-| helium/core/onboarding-page.patch | Replaced by chrome://eg-welcome |
+| helium/core/onboarding-page.patch | Replaced by chrome://eg-welcome as the first-run page. Helium's chrome://setup stays registered but is no longer shown at first run |
 
 Each removal is switched on only in the phase that replaces it (P2 onboarding together with eg-welcome, P2 password manager, P3 uBlock), because later Helium patches build on them. The uBlock removal must also rebase these dependents into `eg/`: `helium/ui/ublock-show-in-settings.patch`, `helium/core/fixups-component-setup.patch`, `helium/core/web-push-service.patch`, `helium/core/connectivity-check.patch`, `helium/settings/web-push-settings.patch` (P0-2 symbol search; an apply run over the composed series is the final check).
 
@@ -114,14 +114,14 @@ Helium features we keep and have confirmed in its series: MRU tab cycling (`heli
 ### 4.1 In the browser
 | Object | Fields (type) | Stored in | Rules |
 |---|---|---|---|
-| **EgProfileMeta** (added to Chromium's profile entry) | `eg_profile_id` (uuid, never changes), `color` (hex), `group` (string ≤ 32), `icon` (enum of 40), `lock_with_hello` (bool), `open_at_startup` (bool), `default_search` (engine id), `imported_from` (string, optional: the Chrome `source_id` this profile was imported from, so a re-import merges instead of duplicating) | Local State → `eg.profiles.<eg_profile_id>` | ≤ 50 profiles (soft cap, warning above); the colour must reach 3:1 against the frame text. On restore, a profile is matched by `eg_profile_id`, never by its folder name |
+| **EgProfileMeta** (added to Chromium's profile entry) | `eg_profile_id` (uuid, never changes), `color` (hex), `group` (string ≤ 32), `icon` (enum of 40), `lock_with_hello` (bool), `open_at_startup` (bool), `default_search` (engine id), `imported_from` (string, optional: the Chrome `source_id` this profile was imported from, so a re-import merges instead of duplicating), `bookmarks_imported` (bool) and `history_imported` (bool) (set once Chrome bookmarks / history reached the profile, so a re-import merge skips them) | Local State → `eg.profiles.<eg_profile_id>` | ≤ 50 profiles (soft cap, warning above); the colour must reach 3:1 against the frame text. On restore, a profile is matched by `eg_profile_id`, never by its folder name |
 | **LinkRule** | `id` (uuid), `pattern` (string, e.g. `*.electroglobal.in`), `eg_profile_id` (uuid), `enabled` (bool), `created_at` (time) | Local State → `eg.link_rules` | The most specific pattern wins; at most 200 rules |
 | **TabSleepState** (memory only) | `tab_id`, `eg_profile_id`, `last_active`, `pinned`, `audible`, `in_call`, `has_form_input`, `keep_awake`, `est_mb` | RAM only | Never sleeps if any of the flags is true |
 | **ShieldsSiteSetting** | `origin`, `mode` (standard, strict, off), `updated_at` | Profile prefs → `eg.shields.sites` | Default: standard |
 | **FilterList** | `id`, `url` (https, eg-services only), `enabled`, `sha256`, `last_updated`, `size_kb` | Local State → `eg.filters.lists` | A wrong sha256 keeps the old list |
 | **SyncState** (local) | `account_id`, `device_id`, `wrapped_kek` (OSCrypt/DPAPI-encrypted), `refresh_token` (OSCrypt) | Local State → `eg.sync.state` | Never stored in plain text. Rollback/fork detection uses Helium's per-profile checkpoint pref (`helium.private_sync.checkpoint`) |
 | PasswordForm | Chromium's own | Login Data (Windows-encrypted) | Unchanged except defaults (§3) |
-| **ThemeSettings** | `mode` (system, light, dark), `density` (comfortable, compact), `radius` (normal, ...), `font_scale` (int %, 100), `accent` (hex) | Local State → `eg.theme.*` (mode, density, radius, font_scale); profile prefs → `eg.theme.accent`, `eg.toolbar.buttons` | Enum values stored as strings. Colours come from design/tokens.json through `eg::AddEgColorMixer` (`kColorEg*` ids); the runtime accent reaches the mixer in P2-16. `mode` is applied by `eg::WatchThemeMode` from `ThemeService::Init()` (ui/theme-mode.patch): it sets each profile's browser colour scheme, so Settings → Appearance writes `eg.theme.mode`, not Chromium's own scheme pref |
+| **ThemeSettings** | `mode` (system, light, dark), `density` (comfortable, compact), `radius` (normal, ...), `font_scale` (int %, 100), `accent` (hex) | Local State → `eg.theme.*` (mode, density, radius, font_scale); profile prefs → `eg.theme.accent`, `eg.toolbar.buttons` | Enum values stored as strings. Colours come from design/tokens.json through `eg::AddEgColorMixer` (`kColorEg*` ids); the profile's accent reaches the native mixer through `ColorProviderKey::eg_accent` (done, `ui/theme-mode.patch`; writes must be debounced, see design.md §6). WebUI pages still use the static token `--eg-accent`; follow-up card: pass the profile accent to chrome:// pages as a CSS variable. `mode` is applied by `eg::WatchThemeMode` from `ThemeService::Init()` (ui/theme-mode.patch): it sets each profile's browser colour scheme, so Settings → Appearance writes `eg.theme.mode`, not Chromium's own scheme pref |
 
 `eg_profile_id` lives in the profile attributes in Local State (`eg_profile_id`, set once in `ProfileAttributesEntry::Initialize` when missing or invalid). Copying a profile folder to another PC doesn't carry it: on a new PC the id comes back through sync (P4-12) or the .egbak restore (P4-15).
 
@@ -286,6 +286,8 @@ Besides the sites the user opens, the browser may contact only these:
 | `edgedl.me.gvt1.com`, `dl.google.com`, `www.google.com/dl/release2/chrome_component/` (this path only) | Widevine download URLs that our component server hands out (D14) | only after the user agrees to DRM |
 | our crash host (`EG_CRASH_HOST`) | crash reports (F63) | only if the user turns them on |
 Must never appear: `update.googleapis.com`, `*.helium.computer`, `services.helium.imput.net`, Mozilla hosts. Anything else seen in a 10-minute idle netlog fails audit 3. (Source: docs/research/p0-drm-hosts.md.)
+
+chrome://eg-welcome Done writes helium.completed_onboarding=true and helium.services.user_consented=<"Use Xenon's online services" switch, default on> to this profile and each imported profile; helium.services.enabled is untouched.
 
 ## 9. Cache table (TTL first; no Redis anywhere)
 | What | Method | Where | TTL | Cleared by |

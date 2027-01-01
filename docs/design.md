@@ -41,7 +41,7 @@ Safety rule for user colours: if a chosen accent has less than 4.5:1 contrast ag
 | `border` / `border-strong` | #D6D3E1 / #8882A1 | #2B2934 / #68666F | Hairlines / control borders (3:1) |
 | `text` / `text-muted` / `text-subtle` | #17132B / #423B5E / #5F5880 | #F5F3FF / #CFC9EA / #A8A1C8 | Body / secondary / hints |
 | `accent` / `accent-2` / `accent-text` | #7C3AED / #A21CAF / #6D28D9 | #7C3AED / #A21CAF / #C4B5FD | Fills / gradient partner / links and accent text |
-| `focus` | #7C3AED | #C4B5FD | 2px focus ring |
+| `focus` | #1C0A40 | #DDD6FE | 2px focus ring; 3:1 on bg, surface and the accent fill |
 | `success` / `warning` / `danger` | #0D6B63 / #9A4A07 / #BE123C | #5EEAD4 / #FBBF24 / #FB7185 | Status (always with a text label) |
 | `fill-1..4`, `well`, `glass-1..3`, `scrim`, `highlight` | translucent | translucent | Hover fills, inputs, glass layers, overlays |
 
@@ -105,7 +105,7 @@ Also: 44px minimum click target for primary controls, 4.5:1 text contrast, every
 - The toolbar and tab colours come from the same tokens through `eg_color_tokens.h` and `eg::AddEgColorMixer` (patch `ui/theme-tokens.patch`): `kColorEg*` ids for EG views, and, when the window has no profile colour, no installed theme and no high-contrast mode, the Xenon look for the frame (`bg`), toolbar and active tab (`surface`), tab text (`text`, `text-muted`), toolbar icons, separator and address bar (`surface-2`).
 - The profile colour tints the frame (DM3); it seeds Chromium's Material palette, so the Xenon frame colours step aside for it.
 - Light, dark or Match Windows follows `eg.theme.mode` (§1): every profile applies it when it loads (once the user has chosen a mode) and again on every change (`eg::WatchThemeMode`, `ui/theme-mode.patch`). A mode picked on Chromium's own Appearance page or in Customize Chrome is written back to `eg.theme.mode` (`eg::SaveThemeMode` in `ThemeService::SetBrowserColorScheme`), so the two never disagree.
-- The profile's accent (`eg.theme.accent`) reaches the native colours through `ColorProviderKey::eg_accent`, filled by ThemeService and repainted on every change (`eg::WatchThemeAccent`). The mixer applies the safety rule: the fill is darkened until white text on it is 4.5:1, and accent text and the focus ring are moved until they are 4.5:1 on `surface-2`. A chosen accent is one flat colour (no gradient partner). Incognito keeps the token accent. It is not Chromium's user colour, so the Xenon look stays on.
+- The profile's accent (`eg.theme.accent`) reaches the native colours through `ColorProviderKey::eg_accent`, filled by ThemeService and repainted on every change (`eg::WatchThemeAccent`). The mixer applies the safety rule: the fill is darkened until white text on it is 4.5:1, and accent text are moved until they are 4.5:1 on `surface-2`, and the focus ring until it is 3:1 against the fill. The Settings accent control must debounce writes to `eg.theme.accent` (each accent makes a new colour provider that is cached for the session). A chosen accent is one flat colour (no gradient partner). Incognito keeps the token accent. It is not Chromium's user colour, so the Xenon look stays on.
 - Also steps the Xenon frame aside: Windows' "follow system theme colours" (Chromium fills the user colour from the Windows accent) and, with "accent colour on title bars" on, Windows tints the frame itself.
 - A sleeping tab's icon fades to 60% opacity; its title keeps full contrast (DM12).
 - The RAM meter button shows a number ("0.9 GB"). It turns `warning` above 90% of the budget and `danger` above 100%.

@@ -92,8 +92,15 @@ constexpr Palette kDark = {
 // Puts the profile's own accent (eg.theme.accent, carried by
 // ColorProviderKey::eg_accent from ThemeService) into `p`. Why the blends:
 // design.md section 1's safety rule. The fill is darkened until on-accent
-// text reaches 4.5:1, and accent text and the focus ring are moved until they
-// reach 4.5:1 on surface-2, the lowest-contrast background of either theme.
+// text reaches 4.5:1, accent text is moved until it reaches 4.5:1 on
+// surface-2 (the lowest-contrast background of either theme), and the focus
+// ring is moved until it reaches 3:1 (non-text) against the new fill, so a
+// focused primary button stays visible.
+// Live updates: every distinct accent makes a new ColorProviderKey, and
+// ColorProviderManager caches one provider per key and never evicts. An
+// accent slider or colour picker must therefore debounce and write
+// eg.theme.accent only when the user settles (or on release), never on every
+// drag step.
 void ApplyUserAccent(SkColor accent, Palette& p) {
   const SkColor fill =
       color_utils::BlendForMinContrast(accent, p.on_accent, std::nullopt, 4.5f)
@@ -106,7 +113,9 @@ void ApplyUserAccent(SkColor accent, Palette& p) {
   // chosen accent stays one flat colour.
   p.accent2 = fill;
   p.accent_text = text;
-  p.focus = text;
+  p.focus =
+      color_utils::BlendForMinContrast(p.focus, fill, std::nullopt, 3.0f)
+          .color;
 }
 
 }  // namespace

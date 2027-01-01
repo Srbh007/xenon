@@ -120,7 +120,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/ui/eg_color_mixer.cc
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,199 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -215,8 +215,15 @@
 +// Puts the profile's own accent (eg.theme.accent, carried by
 +// ColorProviderKey::eg_accent from ThemeService) into `p`. Why the blends:
 +// design.md section 1's safety rule. The fill is darkened until on-accent
-+// text reaches 4.5:1, and accent text and the focus ring are moved until they
-+// reach 4.5:1 on surface-2, the lowest-contrast background of either theme.
++// text reaches 4.5:1, accent text is moved until it reaches 4.5:1 on
++// surface-2 (the lowest-contrast background of either theme), and the focus
++// ring is moved until it reaches 3:1 (non-text) against the new fill, so a
++// focused primary button stays visible.
++// Live updates: every distinct accent makes a new ColorProviderKey, and
++// ColorProviderManager caches one provider per key and never evicts. An
++// accent slider or colour picker must therefore debounce and write
++// eg.theme.accent only when the user settles (or on release), never on every
++// drag step.
 +void ApplyUserAccent(SkColor accent, Palette& p) {
 +  const SkColor fill =
 +      color_utils::BlendForMinContrast(accent, p.on_accent, std::nullopt, 4.5f)
@@ -229,7 +236,9 @@
 +  // chosen accent stays one flat colour.
 +  p.accent2 = fill;
 +  p.accent_text = text;
-+  p.focus = text;
++  p.focus =
++      color_utils::BlendForMinContrast(p.focus, fill, std::nullopt, 3.0f)
++          .color;
 +}
 +
 +}  // namespace
@@ -368,7 +377,7 @@
 +inline constexpr SkColor kLightAccent2 = SkColorSetRGB(0xA2, 0x1C, 0xAF);
 +inline constexpr SkColor kLightAccentText = SkColorSetRGB(0x6D, 0x28, 0xD9);
 +inline constexpr SkColor kLightOnAccent = SkColorSetRGB(0xFF, 0xFF, 0xFF);
-+inline constexpr SkColor kLightFocus = SkColorSetRGB(0x7C, 0x3A, 0xED);
++inline constexpr SkColor kLightFocus = SkColorSetRGB(0x1C, 0x0A, 0x40);
 +inline constexpr SkColor kLightSuccess = SkColorSetRGB(0x0D, 0x6B, 0x63);
 +inline constexpr SkColor kLightWarning = SkColorSetRGB(0x9A, 0x4A, 0x07);
 +inline constexpr SkColor kLightDanger = SkColorSetRGB(0xBE, 0x12, 0x3C);
@@ -396,7 +405,7 @@
 +inline constexpr SkColor kDarkAccent2 = SkColorSetRGB(0xA2, 0x1C, 0xAF);
 +inline constexpr SkColor kDarkAccentText = SkColorSetRGB(0xC4, 0xB5, 0xFD);
 +inline constexpr SkColor kDarkOnAccent = SkColorSetRGB(0xFF, 0xFF, 0xFF);
-+inline constexpr SkColor kDarkFocus = SkColorSetRGB(0xC4, 0xB5, 0xFD);
++inline constexpr SkColor kDarkFocus = SkColorSetRGB(0xDD, 0xD6, 0xFE);
 +inline constexpr SkColor kDarkSuccess = SkColorSetRGB(0x5E, 0xEA, 0xD4);
 +inline constexpr SkColor kDarkWarning = SkColorSetRGB(0xFB, 0xBF, 0x24);
 +inline constexpr SkColor kDarkDanger = SkColorSetRGB(0xFB, 0x71, 0x85);
