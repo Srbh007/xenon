@@ -1,0 +1,71 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# chrome://eg-memory (P3-17): the C++ controller and handler, and the page
+# (TypeScript + Lit) built by build_webui into eg_memory_resources.pak.
+# Why one BUILD.gn: chrome/chrome_paks.gni names ":resources", which loads
+# this file, so the C++ target is in the build graph before the WebUI
+# registry links it.
+
+import("//ui/webui/resources/tools/build_webui.gni")
+
+source_set("memory") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_memory_page_handler.cc",
+    "eg_memory_page_handler.h",
+    "eg_memory_source.cc",
+    "eg_memory_source.h",
+    "eg_memory_ui.cc",
+    "eg_memory_ui.h",
+  ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/eg/webui:mojo_bindings",
+    "//content/public/browser",
+    "//content/public/common",
+    "//mojo/public/cpp/bindings",
+    "//ui/webui",
+  ]
+  deps = [
+    ":resources",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_util",
+    "//chrome/browser/resource_coordinator",
+    "//chrome/browser/resource_coordinator:mojo_bindings",
+    "//chrome/browser/ui/tab_contents",
+    "//components/prefs",
+    "//components/tabs:public",
+    "//services/resource_coordinator/public/cpp/memory_instrumentation",
+    "//url",
+  ]
+}
+
+build_webui("build") {
+  grd_prefix = "eg_memory"
+  static_files = [
+    "eg_memory.html",
+    "eg_tokens.css",
+    "eg_global.css",
+  ]
+  ts_files = [
+    "app.html.ts",
+    "app.ts",
+    "browser_proxy.ts",
+  ]
+  ts_composite = true
+  ts_deps = [
+    "//third_party/lit/v3_0:build_ts",
+    "//ui/webui/resources/js:build_ts",
+    "//ui/webui/resources/mojo:build_ts",
+  ]
+  webui_context_type = "trusted"
+  mojo_files_deps = [ "//chrome/browser/eg/webui:mojo_bindings_ts__generator" ]
+  mojo_files =
+      [ "$root_gen_dir/chrome/browser/eg/webui/eg_pages.mojom-webui.ts" ]
+}

@@ -1,0 +1,1172 @@
+--- /dev/null
++++ b/chrome/browser/eg/webui/memory/BUILD.gn
+@@ -0,0 +1,71 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# chrome://eg-memory (P3-17): the C++ controller and handler, and the page
++# (TypeScript + Lit) built by build_webui into eg_memory_resources.pak.
++# Why one BUILD.gn: chrome/chrome_paks.gni names ":resources", which loads
++# this file, so the C++ target is in the build graph before the WebUI
++# registry links it.
++
++import("//ui/webui/resources/tools/build_webui.gni")
++
++source_set("memory") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_memory_page_handler.cc",
++    "eg_memory_page_handler.h",
++    "eg_memory_source.cc",
++    "eg_memory_source.h",
++    "eg_memory_ui.cc",
++    "eg_memory_ui.h",
++  ]
++  public_deps = [
++    "//base",
++    "//chrome/browser/eg/webui:mojo_bindings",
++    "//content/public/browser",
++    "//content/public/common",
++    "//mojo/public/cpp/bindings",
++    "//ui/webui",
++  ]
++  deps = [
++    ":resources",
++    "//chrome/browser:browser_process",
++    "//chrome/browser/eg/prefs",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/profiles:profile_util",
++    "//chrome/browser/resource_coordinator",
++    "//chrome/browser/resource_coordinator:mojo_bindings",
++    "//chrome/browser/ui/tab_contents",
++    "//components/prefs",
++    "//components/tabs:public",
++    "//services/resource_coordinator/public/cpp/memory_instrumentation",
++    "//url",
++  ]
++}
++
++build_webui("build") {
++  grd_prefix = "eg_memory"
++  static_files = [
++    "eg_memory.html",
++    "eg_tokens.css",
++    "eg_global.css",
++  ]
++  ts_files = [
++    "app.html.ts",
++    "app.ts",
++    "browser_proxy.ts",
++  ]
++  ts_composite = true
++  ts_deps = [
++    "//third_party/lit/v3_0:build_ts",
++    "//ui/webui/resources/js:build_ts",
++    "//ui/webui/resources/mojo:build_ts",
++  ]
++  webui_context_type = "trusted"
++  mojo_files_deps = [ "//chrome/browser/eg/webui:mojo_bindings_ts__generator" ]
++  mojo_files =
++      [ "$root_gen_dir/chrome/browser/eg/webui/eg_pages.mojom-webui.ts" ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/memory/app.html.ts
+@@ -0,0 +1,94 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Markup of chrome://eg-memory (P3-17). Every list has loading, empty and
++// error states (rule W3); every control has a name (rule W4).
++
++import {html} from '//resources/lit/v3_0/lit.rollup.js';
++
++import type {EgMemoryAppElement} from './app.js';
++import type {ProfileMemory, SleepingTab} from './eg_pages.mojom-webui.js';
++
++export function getHtml(this: EgMemoryAppElement) {
++  const data = this.data_;
++  // clang-format off
++  return html`
++<main class="eg-page eg-stack" aria-busy="${this.loadState_ === 'loading'}">
++  <header class="eg-row">
++    <h1>Memory</h1>
++    <button class="eg-btn eg-btn--primary" id="free"
++        @click="${this.onFreeMemoryClick_}"
++        ?disabled="${this.loadState_ !== 'ready'}"
++        aria-busy="${this.freeing_}">
++      ${this.freeing_ ? 'Freeing memory…' : 'Free memory now'}
++    </button>
++  </header>
++  <p class="eg-muted" role="status" aria-live="polite">${this.status_}</p>
++
++  ${this.loadState_ === 'loading' ? html`
++    <p class="eg-loading">Loading memory use…</p>` : ''}
++  ${this.loadState_ === 'failed' ? html`
++    <p class="eg-failed" role="alert">
++      Memory use could not be read. Reload the page to try again.
++    </p>` : ''}
++
++  ${data ? html`
++  <section class="eg-panel eg-stack" aria-labelledby="total-title">
++    <h2 id="total-title">Total</h2>
++    ${data.metricsAvailable ? html`
++      <p>
++        <strong>${data.totalMb} MB</strong>
++        ${data.budgetMb && data.budgetEnabled ?
++            html`<span class="eg-muted"> of ${data.budgetMb} MB budget</span>` :
++            ''}
++      </p>
++      ${data.budgetMb && data.budgetEnabled ? html`
++        <div class="eg-meter" role="meter" aria-label="Memory against budget"
++            aria-valuemin="0" aria-valuemax="${data.budgetMb}"
++            aria-valuenow="${Math.min(data.totalMb, data.budgetMb)}"
++            data-level="${this.meterLevel_()}">
++          <span style="transform: ${this.meterScale_()}"></span>
++        </div>` : ''}` : html`
++      <p class="eg-muted">Memory numbers are not available right now.</p>`}
++  </section>
++
++  <section class="eg-stack" aria-labelledby="profiles-title">
++    <h2 id="profiles-title">Profiles</h2>
++    ${data.profiles.length ? html`
++      <ul class="eg-list">
++        ${data.profiles.map((p: ProfileMemory) => html`
++          <li>
++            <span class="eg-profile-dot" style="${this.dotStyle_(p.color)}"
++                aria-hidden="true"></span>
++            <span>${p.name}${p.isCurrent ?
++                html` <span class="eg-muted">(this profile)</span>` : ''}</span>
++            <span class="eg-muted">
++              ${p.tabCount} ${p.tabCount === 1 ? 'tab' : 'tabs'},
++              ${p.sleepingTabCount} sleeping
++            </span>
++            <strong>${data.metricsAvailable ? `${p.memoryMb} MB` : ''}</strong>
++          </li>`)}
++      </ul>` : html`
++      <p class="eg-empty">No profiles are open.</p>`}
++  </section>
++
++  <section class="eg-stack" aria-labelledby="sleeping-title">
++    <h2 id="sleeping-title">Sleeping tabs</h2>
++    ${data.sleepingTabs.length ? html`
++      <ul class="eg-list">
++        ${data.sleepingTabs.map((t: SleepingTab) => html`
++          <li class="eg-sleeping">
++            <span>${t.title || t.host}</span>
++            <span class="eg-muted">${t.host}</span>
++            <span class="eg-muted">${this.profileName_(t.egProfileId)}</span>
++          </li>`)}
++      </ul>` : html`
++      <p class="eg-empty">
++        No tabs are sleeping. Tabs you have not used for a while sleep on
++        their own and wake when you open them.
++      </p>`}
++  </section>` : ''}
++</main>`;
++  // clang-format on
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/memory/app.ts
+@@ -0,0 +1,131 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-memory page (P3-17): memory per profile, sleeping tabs and the
++// main action "Free memory now". One GetPageData() on load (rule W2); new
++// numbers arrive on OnPageDataChanged, pushed by the browser.
++
++import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
++
++import {getHtml} from './app.html.js';
++import {MemoryBrowserProxy} from './browser_proxy.js';
++import type {MemoryPageData, ProfileMemory} from './eg_pages.mojom-webui.js';
++
++export type LoadState = 'loading'|'ready'|'failed';
++
++export class EgMemoryAppElement extends CrLitElement {
++  static get is() {
++    return 'eg-memory-app';
++  }
++
++  static override get properties() {
++    return {
++      data_: {type: Object},
++      loadState_: {type: String},
++      freeing_: {type: Boolean},
++      status_: {type: String},
++    };
++  }
++
++  protected accessor data_: MemoryPageData|null = null;
++  protected accessor loadState_: LoadState = 'loading';
++  protected accessor freeing_: boolean = false;
++  protected accessor status_: string = '';
++  private listenerId_: number|null = null;
++
++  // Why light DOM: the shared classes of design/global.css (eg-btn, eg-list,
++  // eg-panel ...) must reach the page's markup (rule B7: tokens + global.css
++  // only, no page-local colours).
++  override createRenderRoot() {
++    return this;
++  }
++
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  override connectedCallback() {
++    super.connectedCallback();
++    const proxy = MemoryBrowserProxy.getInstance();
++    this.listenerId_ = proxy.callbackRouter.onPageDataChanged.addListener(
++        (data: MemoryPageData) => this.onData_(data));
++    proxy.handler.getPageData().then(
++        ({data}) => this.onData_(data), () => {
++          this.loadState_ = 'failed';
++        });
++  }
++
++  override disconnectedCallback() {
++    super.disconnectedCallback();
++    if (this.listenerId_ !== null) {
++      MemoryBrowserProxy.getInstance().callbackRouter.removeListener(
++          this.listenerId_);
++      this.listenerId_ = null;
++    }
++  }
++
++  private onData_(data: MemoryPageData) {
++    this.data_ = data;
++    this.loadState_ = 'ready';
++  }
++
++  protected async onFreeMemoryClick_() {
++    if (this.freeing_) {
++      return;
++    }
++    this.freeing_ = true;
++    this.status_ = '';
++    try {
++      const {tabsSlept} =
++          await MemoryBrowserProxy.getInstance().handler.freeMemoryNow();
++      this.status_ = tabsSlept === 0 ?
++          'No tabs could sleep right now.' :
++          `${tabsSlept} ${tabsSlept === 1 ? 'tab is' : 'tabs are'} now ` +
++              'sleeping. New numbers follow in a moment.';
++    } catch (e) {
++      this.status_ = 'Could not free memory. Try again.';
++    } finally {
++      this.freeing_ = false;
++    }
++  }
++
++  // "high" from 80% of the budget, "over" above it (global.css eg-meter).
++  protected meterLevel_(): string {
++    const data = this.data_;
++    if (!data || !data.budgetMb) {
++      return '';
++    }
++    const ratio = data.totalMb / data.budgetMb;
++    return ratio > 1 ? 'over' : ratio >= 0.8 ? 'high' : '';
++  }
++
++  protected meterScale_(): string {
++    const data = this.data_;
++    if (!data || !data.budgetMb) {
++      return 'scaleX(0)';
++    }
++    return `scaleX(${Math.min(1, data.totalMb / data.budgetMb)})`;
++  }
++
++  protected profileName_(egProfileId: string): string {
++    const profile = this.data_?.profiles.find(
++        (p: ProfileMemory) => p.egProfileId === egProfileId);
++    return profile ? profile.name : '';
++  }
++
++  // Why a custom property: the dot colour comes from the profile, and
++  // global.css reads it through --eg-profile-color.
++  protected dotStyle_(color: string): string {
++    return /^#[0-9a-fA-F]{6}$/.test(color) ? `--eg-profile-color: ${color}` :
++                                            '';
++  }
++}
++
++declare global {
++  interface HTMLElementTagNameMap {
++    'eg-memory-app': EgMemoryAppElement;
++  }
++}
++
++customElements.define(EgMemoryAppElement.is, EgMemoryAppElement);
+--- /dev/null
++++ b/chrome/browser/eg/webui/memory/browser_proxy.ts
+@@ -0,0 +1,39 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Mojo connection of chrome://eg-memory (P3-17): one factory call makes the
++// handler and the page receiver. Tests swap the instance with setInstance().
++
++import {MemoryPageCallbackRouter, MemoryPageHandlerFactory, MemoryPageHandlerRemote} from './eg_pages.mojom-webui.js';
++import type {MemoryPageHandlerInterface} from './eg_pages.mojom-webui.js';
++
++export class MemoryBrowserProxy {
++  handler: MemoryPageHandlerInterface;
++  callbackRouter: MemoryPageCallbackRouter;
++
++  constructor(
++      handler: MemoryPageHandlerInterface,
++      callbackRouter: MemoryPageCallbackRouter) {
++    this.handler = handler;
++    this.callbackRouter = callbackRouter;
++  }
++
++  static getInstance(): MemoryBrowserProxy {
++    if (!instance) {
++      const handler = new MemoryPageHandlerRemote();
++      const callbackRouter = new MemoryPageCallbackRouter();
++      MemoryPageHandlerFactory.getRemote().createMemoryPageHandler(
++          callbackRouter.$.bindNewPipeAndPassRemote(),
++          handler.$.bindNewPipeAndPassReceiver());
++      instance = new MemoryBrowserProxy(handler, callbackRouter);
++    }
++    return instance;
++  }
++
++  static setInstance(proxy: MemoryBrowserProxy) {
++    instance = proxy;
++  }
++}
++
++let instance: MemoryBrowserProxy|null = null;
+--- /dev/null
++++ b/chrome/browser/eg/webui/memory/eg_global.css
+@@ -0,0 +1,93 @@
++/* Xenon shared classes for every EG page (chrome://eg-*).
++   Purpose: one look for all pages. Uses only variables from tokens.css (design rule 1: tokens only).
++   Why: pages stay consistent, and a token change restyles everything. */
++
++/* Base */
++html, body { overflow-x: clip; } /* Why: design rule 3, no sideways scroll */
++body {
++  margin: 0;
++  background: var(--eg-bg);
++  color: var(--eg-text);
++  font-family: var(--eg-font-ui);
++  font-size: var(--eg-size-md);
++  line-height: var(--eg-line-height);
++}
++*, *::before, *::after { box-sizing: border-box; }
++h1, h2, h3 { font-weight: var(--eg-weight-strong); color: var(--eg-text); margin: 0 0 var(--eg-space-3); overflow-wrap: anywhere; }
++h1 { font-size: var(--eg-size-xl); }
++h2 { font-size: var(--eg-size-lg); }
++h3 { font-size: var(--eg-size-md); }
++
++/* Layout: one container width (design rule 8 and 10) */
++.eg-page { max-width: var(--eg-page-max); margin: 0 auto; padding: var(--eg-space-6) var(--eg-space-5); }
++.eg-stack > * + * { margin-top: var(--eg-space-4); }
++.eg-row { display: flex; align-items: center; gap: var(--eg-space-3); min-height: var(--eg-row-height); }
++.eg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--eg-size-grid-min)), 1fr)); gap: var(--eg-space-4); }
++
++/* Panel: the one surface style (no cards inside cards, design rule 13) */
++.eg-panel {
++  background: var(--eg-surface);
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-lg);
++  padding: var(--eg-space-5);
++}
++.eg-muted { color: var(--eg-text-muted); font-size: var(--eg-size-sm); }
++
++/* Buttons: one primary style (design rule 10); every state (design rule 11) */
++.eg-btn {
++  display: inline-flex; align-items: center; justify-content: center; gap: var(--eg-space-2);
++  min-height: var(--eg-control-height); min-width: var(--eg-touch-min);
++  padding: 0 var(--eg-space-4);
++  border: 1px solid var(--eg-border); border-radius: var(--eg-radius-md);
++  background: var(--eg-surface-2); color: var(--eg-text);
++  font: inherit; font-size: var(--eg-size-sm); font-weight: var(--eg-weight-strong);
++  cursor: pointer;
++  transition: transform var(--eg-motion-fast) var(--eg-ease), opacity var(--eg-motion-fast) var(--eg-ease); /* Why: design rule 2, only transform and opacity animate */
++}
++.eg-btn:hover { background: var(--eg-border); }
++.eg-btn:active { transform: scale(.98); }
++.eg-btn--primary { background: var(--eg-accent); border-color: var(--eg-accent); color: var(--eg-on-accent); }
++.eg-btn--primary:hover { background: var(--eg-accent-hover); }
++.eg-btn--danger { color: var(--eg-danger); }
++.eg-btn:disabled, .eg-btn[aria-disabled="true"] { opacity: .5; cursor: not-allowed; transform: none; }
++.eg-btn[aria-busy="true"] { cursor: progress; opacity: .8; }
++
++/* Focus: always visible (design rule 4) */
++:focus-visible { outline: var(--eg-focus-ring) solid var(--eg-focus); outline-offset: var(--eg-focus-ring); }
++
++/* Inputs: labelled; error state */
++.eg-field { display: grid; gap: var(--eg-space-1); }
++.eg-label { font-size: var(--eg-size-sm); font-weight: var(--eg-weight-strong); }
++.eg-input {
++  min-height: var(--eg-control-height);
++  padding: 0 var(--eg-space-3);
++  border: 1px solid var(--eg-border); border-radius: var(--eg-radius-md);
++  background: var(--eg-bg); color: var(--eg-text); font: inherit;
++}
++.eg-input[aria-invalid="true"] { border-color: var(--eg-danger); }
++.eg-error { color: var(--eg-danger); font-size: var(--eg-size-sm); }
++
++/* Lists: rows with loading, empty and error states (design.md list rule) */
++.eg-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--eg-border); border-radius: var(--eg-radius-lg); }
++.eg-list > li { display: flex; align-items: center; gap: var(--eg-space-3); min-height: var(--eg-row-height); padding: 0 var(--eg-space-4); }
++.eg-list > li + li { border-top: 1px solid var(--eg-border); }
++.eg-empty, .eg-loading, .eg-failed { padding: var(--eg-space-6); text-align: center; color: var(--eg-text-muted); }
++.eg-failed { color: var(--eg-danger); }
++
++/* Profile dot: the profile's colour (DM3) */
++.eg-profile-dot { inline-size: var(--eg-size-dot); block-size: var(--eg-size-dot); border-radius: var(--eg-radius-full); background: var(--eg-profile-color, var(--eg-accent)); flex: none; }
++
++/* Sleeping state (DM12): only the icon fades; text keeps full contrast (4.5:1) */
++.eg-sleeping { color: var(--eg-sleeping); }
++.eg-sleeping .eg-icon, .eg-sleeping img { opacity: .6; }
++
++/* Meter: RAM use against budget (DM5) */
++.eg-meter { block-size: var(--eg-size-meter); background: var(--eg-surface-2); border-radius: var(--eg-radius-sm); overflow: hidden; }
++.eg-meter > span { display: block; block-size: 100%; background: var(--eg-accent); transform-origin: left; transition: transform var(--eg-motion-normal) var(--eg-ease); }
++.eg-meter[data-level="high"] > span { background: var(--eg-warning); }
++.eg-meter[data-level="over"] > span { background: var(--eg-danger); }
++
++/* Reduced motion (design rule 5) */
++@media (prefers-reduced-motion: reduce) {
++  *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/memory/eg_memory.html
+@@ -0,0 +1,15 @@
++<!doctype html>
++<html dir="ltr" lang="en">
++  <head>
++    <meta charset="utf-8">
++    <meta name="color-scheme" content="light dark">
++    <meta name="viewport" content="width=device-width, initial-scale=1.0">
++    <title>Memory</title>
++    <link rel="stylesheet" href="eg_tokens.css">
++    <link rel="stylesheet" href="eg_global.css">
++  </head>
++  <body>
++    <eg-memory-app></eg-memory-app>
++    <script type="module" src="app.js"></script>
++  </body>
++</html>
+--- /dev/null
++++ b/chrome/browser/eg/webui/memory/eg_memory_page_handler.cc
+@@ -0,0 +1,68 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-memory handler (P3-17). See eg_memory_page_handler.h.
++
++#include "chrome/browser/eg/webui/memory/eg_memory_page_handler.h"
++
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/time/time.h"
++#include "chrome/browser/eg/webui/memory/eg_memory_source.h"
++
++namespace eg {
++
++namespace {
++
++// Why 10 s: memory moves slowly, a memory dump costs a little CPU in every
++// process, and the page only needs a glance-level number.
++constexpr base::TimeDelta kPushInterval = base::Seconds(10);
++// Why 2 s: discarded tabs give their memory back over a second or so.
++constexpr base::TimeDelta kAfterFreeDelay = base::Seconds(2);
++
++}  // namespace
++
++EgMemoryPageHandler::EgMemoryPageHandler(
++    mojo::PendingReceiver<mojom::MemoryPageHandler> receiver,
++    mojo::PendingRemote<mojom::MemoryPage> page,
++    Profile* profile,
++    std::unique_ptr<EgMemorySource> source)
++    : receiver_(this, std::move(receiver)),
++      page_(std::move(page)),
++      profile_(profile),
++      source_(std::move(source)) {
++  push_timer_.Start(FROM_HERE, kPushInterval,
++                    base::BindRepeating(&EgMemoryPageHandler::PushPageData,
++                                        base::Unretained(this)));
++}
++
++EgMemoryPageHandler::~EgMemoryPageHandler() = default;
++
++void EgMemoryPageHandler::GetPageData(GetPageDataCallback callback) {
++  source_->GetSnapshot(profile_, std::move(callback));
++}
++
++void EgMemoryPageHandler::FreeMemoryNow(FreeMemoryNowCallback callback) {
++  std::move(callback).Run(source_->SleepBackgroundTabs());
++  after_free_timer_.Start(FROM_HERE, kAfterFreeDelay,
++                          base::BindOnce(&EgMemoryPageHandler::PushPageData,
++                                         base::Unretained(this)));
++}
++
++void EgMemoryPageHandler::PushPageData() {
++  // Why a weak pointer: the dump answers asynchronously and the page may
++  // have closed by then.
++  source_->GetSnapshot(profile_,
++                       base::BindOnce(&EgMemoryPageHandler::OnPushSnapshot,
++                                      weak_factory_.GetWeakPtr()));
++}
++
++void EgMemoryPageHandler::OnPushSnapshot(mojom::MemoryPageDataPtr data) {
++  if (page_.is_bound()) {
++    page_->OnPageDataChanged(std::move(data));
++  }
++}
++
++}  // namespace eg
+--- /dev/null
++++ b/chrome/browser/eg/webui/memory/eg_memory_page_handler.h
+@@ -0,0 +1,62 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Browser side of chrome://eg-memory (P3-17): eg.mojom.MemoryPageHandler.
++// One GetPageData() on load (rule W2); afterwards the browser pushes new
++// numbers to the page at most every 10 s, so the page never polls.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_PAGE_HANDLER_H_
++#define CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_PAGE_HANDLER_H_
++
++#include <cstdint>
++#include <memory>
++
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/timer/timer.h"
++#include "chrome/browser/eg/webui/eg_pages.mojom.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "mojo/public/cpp/bindings/remote.h"
++
++class Profile;
++
++namespace eg {
++
++class EgMemorySource;
++
++class EgMemoryPageHandler : public mojom::MemoryPageHandler {
++ public:
++  EgMemoryPageHandler(mojo::PendingReceiver<mojom::MemoryPageHandler> receiver,
++                      mojo::PendingRemote<mojom::MemoryPage> page,
++                      Profile* profile,
++                      std::unique_ptr<EgMemorySource> source);
++  EgMemoryPageHandler(const EgMemoryPageHandler&) = delete;
++  EgMemoryPageHandler& operator=(const EgMemoryPageHandler&) = delete;
++  ~EgMemoryPageHandler() override;
++
++  // mojom::MemoryPageHandler:
++  void GetPageData(GetPageDataCallback callback) override;
++  void FreeMemoryNow(FreeMemoryNowCallback callback) override;
++
++ private:
++  // Sends a fresh snapshot to the page (timer and after FreeMemoryNow).
++  void PushPageData();
++  void OnPushSnapshot(mojom::MemoryPageDataPtr data);
++
++  mojo::Receiver<mojom::MemoryPageHandler> receiver_;
++  mojo::Remote<mojom::MemoryPage> page_;
++  const raw_ptr<Profile> profile_;
++  std::unique_ptr<EgMemorySource> source_;
++  // Why a timer owned here: it stops when the tab closes (the handler goes
++  // away with the WebUI), so the push can never outlive the page (R7).
++  base::RepeatingTimer push_timer_;
++  base::OneShotTimer after_free_timer_;
++  base::WeakPtrFactory<EgMemoryPageHandler> weak_factory_{this};
++};
++
++}  // namespace eg
++
++#endif  // CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_PAGE_HANDLER_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/memory/eg_memory_source.cc
+@@ -0,0 +1,271 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Default EgMemorySource (P3-17): Chromium's memory metrics and tab
++// lifecycle, read on the UI thread. See eg_memory_source.h.
++
++#include "chrome/browser/eg/webui/memory/eg_memory_source.h"
++
++#include <algorithm>
++#include <map>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/functional/callback.h"
++#include "base/process/process.h"
++#include "base/process/process_handle.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/values.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h"
++#include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
++#include "chrome/browser/ui/tab_contents/tab_contents_iterator.h"
++#include "components/prefs/pref_service.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/render_process_host.h"
++#include "content/public/browser/web_contents.h"
++#include "services/resource_coordinator/public/cpp/memory_instrumentation/global_memory_dump.h"
++#include "services/resource_coordinator/public/cpp/memory_instrumentation/memory_instrumentation.h"
++#include "url/gurl.h"
++
++namespace eg {
++
++namespace {
++
++namespace pn = pref_names;
++
++// Why the original profile: an incognito window's memory and tabs belong to
++// the profile it was opened from, which is what the owner recognises.
++Profile* OriginalOf(content::BrowserContext* context) {
++  Profile* profile = Profile::FromBrowserContext(context);
++  return profile ? profile->GetOriginalProfile() : nullptr;
++}
++
++uint32_t KbToMb(uint64_t kb) {
++  return static_cast<uint32_t>((kb + 512) / 1024);
++}
++
++// Why FindPreference first: reading an unregistered pref crashes; a build
++// without the memory prefs (or a test) still gets a page, just no budget.
++int LocalStateInt(const PrefService* local_state, const char* path, int def) {
++  if (!local_state || !local_state->FindPreference(path)) {
++    return def;
++  }
++  return local_state->GetInteger(path);
++}
++
++bool LocalStateBool(const PrefService* local_state,
++                    const char* path,
++                    bool def) {
++  if (!local_state || !local_state->FindPreference(path)) {
++    return def;
++  }
++  return local_state->GetBoolean(path);
++}
++
++class DefaultMemorySource : public EgMemorySource {
++ public:
++  DefaultMemorySource() = default;
++  DefaultMemorySource(const DefaultMemorySource&) = delete;
++  DefaultMemorySource& operator=(const DefaultMemorySource&) = delete;
++  ~DefaultMemorySource() override = default;
++
++  void GetSnapshot(Profile* current, SnapshotCallback callback) override {
++    auto* instrumentation =
++        memory_instrumentation::MemoryInstrumentation::GetInstance();
++    if (!instrumentation) {
++      // Why: unit tests and early startup have no coordinator; the page
++      // still lists profiles and tabs.
++      std::move(callback).Run(Build(
++          current ? current->GetOriginalProfile() : nullptr, nullptr));
++      return;
++    }
++    // Why a raw pointer is safe: `current` is only compared, never
++    // dereferenced, after the dump (the profile may be gone by then).
++    instrumentation->RequestPrivateMemoryFootprint(
++        base::kNullProcessId,
++        base::BindOnce(
++            [](const void* current_key, SnapshotCallback callback,
++               memory_instrumentation::mojom::RequestOutcome outcome,
++               std::unique_ptr<memory_instrumentation::GlobalMemoryDump>
++                   dump) {
++              const bool ok =
++                  outcome ==
++                      memory_instrumentation::mojom::RequestOutcome::kSuccess &&
++                  dump;
++              std::move(callback).Run(
++                  Build(current_key, ok ? dump.get() : nullptr));
++            },
++            static_cast<const void*>(current ? current->GetOriginalProfile()
++                                             : nullptr),
++            std::move(callback)));
++  }
++
++  uint32_t SleepBackgroundTabs() override {
++    const bool keep_pinned =
++        LocalStateBool(g_browser_process ? g_browser_process->local_state()
++                                         : nullptr,
++                       pn::kMemoryNeverSleepPinned, true);
++    // Why collect first: a discard swaps the tab's WebContents, so the tab
++    // list is not walked while tabs change.
++    std::vector<content::WebContents*> candidates;
++    tabs::ForEachTabInterface([&](tabs::TabInterface* tab) {
++      content::WebContents* contents = tab->GetContents();
++      if (!contents || tab->IsActivated() || tab->IsVisible() ||
++          (keep_pinned && tab->IsPinned()) || contents->WasDiscarded() ||
++          contents->IsCurrentlyAudible()) {
++        return true;
++      }
++      candidates.push_back(contents);
++      return true;
++    });
++    uint32_t slept = 0;
++    for (content::WebContents* contents : candidates) {
++      auto* unit =
++          resource_coordinator::TabLifecycleUnitExternal::FromWebContents(
++              contents);
++      // Why URGENT: it keeps Chromium's protections (capturing, form input,
++      // recent audio, PDF...), which match TabSleepState's "never sleeps".
++      if (unit &&
++          unit->DiscardTab(::mojom::LifecycleUnitDiscardReason::URGENT)) {
++        ++slept;
++      }
++    }
++    return slept;
++  }
++
++ private:
++  // `dump` may be null: then no MB numbers are filled in.
++  static mojom::MemoryPageDataPtr Build(
++      const void* current_key,
++      const memory_instrumentation::GlobalMemoryDump* dump) {
++    auto data = mojom::MemoryPageData::New();
++    PrefService* local_state =
++        g_browser_process ? g_browser_process->local_state() : nullptr;
++    data->budget_mb = static_cast<uint32_t>(
++        std::max(0, LocalStateInt(local_state, pn::kMemoryBudgetMb, 0)));
++    data->budget_enabled =
++        LocalStateBool(local_state, pn::kMemoryBudgetEnabled, false);
++    data->metrics_available = dump != nullptr;
++
++    std::map<base::ProcessId, uint64_t> kb_by_pid;
++    if (dump) {
++      uint64_t total_kb = 0;
++      for (const auto& process : dump->process_dumps()) {
++        const uint64_t kb = process.os_dump().private_footprint_kb;
++        kb_by_pid[process.pid()] = kb;
++        total_kb += kb;
++      }
++      data->total_mb = KbToMb(total_kb);
++    }
++
++    // Renderer memory per profile.
++    std::map<const Profile*, uint64_t> kb_by_profile;
++    for (auto it = content::RenderProcessHost::AllHostsIterator();
++         !it.IsAtEnd(); it.Advance()) {
++      content::RenderProcessHost* host = it.GetCurrentValue();
++      if (!host || !host->IsInitializedAndNotDead() ||
++          !host->GetProcess().IsValid()) {
++        continue;
++      }
++      const auto found = kb_by_pid.find(host->GetProcess().Pid());
++      if (found == kb_by_pid.end()) {
++        continue;
++      }
++      if (const Profile* profile = OriginalOf(host->GetBrowserContext())) {
++        kb_by_profile[profile] += found->second;
++      }
++    }
++
++    // Tabs per profile, and the sleeping ones.
++    struct TabCounts {
++      uint32_t tabs = 0;
++      uint32_t sleeping = 0;
++    };
++    std::map<const Profile*, TabCounts> tabs_by_profile;
++    std::vector<std::pair<const Profile*, mojom::SleepingTabPtr>> sleeping;
++    tabs::ForEachTabInterface([&](tabs::TabInterface* tab) {
++      content::WebContents* contents = tab->GetContents();
++      if (!contents) {
++        return true;
++      }
++      const Profile* profile = OriginalOf(contents->GetBrowserContext());
++      TabCounts& counts = tabs_by_profile[profile];
++      ++counts.tabs;
++      if (contents->WasDiscarded()) {
++        ++counts.sleeping;
++        auto entry = mojom::SleepingTab::New();
++        entry->title = base::UTF16ToUTF8(contents->GetTitle());
++        entry->host = std::string(contents->GetLastCommittedURL().host());
++        sleeping.emplace_back(profile, std::move(entry));
++      }
++      return true;
++    });
++
++    ProfileManager* manager =
++        g_browser_process ? g_browser_process->profile_manager() : nullptr;
++    if (!manager) {
++      return data;
++    }
++    const base::DictValue* metas =
++        local_state ? &local_state->GetDict(pn::kProfiles) : nullptr;
++    std::map<const Profile*, std::string> id_by_profile;
++    for (Profile* profile : manager->GetLoadedProfiles()) {
++      if (!profile || profile->IsOffTheRecord() || profile->IsGuestSession() ||
++          profile->IsSystemProfile()) {
++        continue;
++      }
++      const ProfileAttributesEntry* entry =
++          manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(
++              profile->GetPath());
++      if (!entry) {
++        continue;
++      }
++      auto row = mojom::ProfileMemory::New();
++      row->eg_profile_id = entry->GetEgProfileId();
++      row->name = base::UTF16ToUTF8(entry->GetLocalProfileName());
++      if (metas) {
++        if (const base::DictValue* meta = metas->FindDict(row->eg_profile_id)) {
++          if (const std::string* color = meta->FindString("color")) {
++            row->color = *color;
++          }
++        }
++      }
++      const auto kb = kb_by_profile.find(profile);
++      row->memory_mb = kb == kb_by_profile.end() ? 0 : KbToMb(kb->second);
++      const auto counts = tabs_by_profile.find(profile);
++      if (counts != tabs_by_profile.end()) {
++        row->tab_count = counts->second.tabs;
++        row->sleeping_tab_count = counts->second.sleeping;
++      }
++      row->is_current = static_cast<const void*>(profile) == current_key;
++      id_by_profile[profile] = row->eg_profile_id;
++      data->profiles.push_back(std::move(row));
++    }
++    for (auto& [profile, tab] : sleeping) {
++      const auto id = id_by_profile.find(profile);
++      if (id == id_by_profile.end()) {
++        continue;  // Why: guest and system profiles are not listed.
++      }
++      tab->eg_profile_id = id->second;
++      data->sleeping_tabs.push_back(std::move(tab));
++    }
++    return data;
++  }
++};
++
++}  // namespace
++
++std::unique_ptr<EgMemorySource> CreateDefaultMemorySource() {
++  return std::make_unique<DefaultMemorySource>();
++}
++
++}  // namespace eg
+--- /dev/null
++++ b/chrome/browser/eg/webui/memory/eg_memory_source.h
+@@ -0,0 +1,46 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Where chrome://eg-memory gets its numbers (P3-17). The page handler talks
++// only to this small interface, so the tab sleeping service of P3-11 can
++// replace the default source without touching the page.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_SOURCE_H_
++#define CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_SOURCE_H_
++
++#include <cstdint>
++#include <memory>
++
++#include "base/functional/callback_forward.h"
++#include "chrome/browser/eg/webui/eg_pages.mojom.h"
++
++class Profile;
++
++namespace eg {
++
++class EgMemorySource {
++ public:
++  using SnapshotCallback = base::OnceCallback<void(mojom::MemoryPageDataPtr)>;
++
++  virtual ~EgMemorySource() = default;
++
++  // Builds the page data. `current` is the profile that owns the page; its
++  // entry gets is_current. Runs `callback` on the calling sequence, possibly
++  // later (the memory dump is asynchronous).
++  virtual void GetSnapshot(Profile* current, SnapshotCallback callback) = 0;
++
++  // Puts every background tab that may sleep to sleep and returns how many
++  // slept. Never the active, pinned (while eg.memory.never_sleep_pinned is
++  // on), audible or already sleeping tab.
++  virtual uint32_t SleepBackgroundTabs() = 0;
++};
++
++// Chromium's own numbers: the memory_instrumentation private footprint per
++// process, renderers mapped to profiles, and discards through the tab
++// lifecycle units.
++std::unique_ptr<EgMemorySource> CreateDefaultMemorySource();
++
++}  // namespace eg
++
++#endif  // CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_SOURCE_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/memory/eg_memory_ui.cc
+@@ -0,0 +1,51 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-memory controller (P3-17). See eg_memory_ui.h.
++
++#include "chrome/browser/eg/webui/memory/eg_memory_ui.h"
++
++#include <utility>
++
++#include "chrome/browser/eg/webui/memory/eg_memory_page_handler.h"
++#include "chrome/browser/eg/webui/memory/eg_memory_source.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/grit/eg_memory_resources.h"
++#include "chrome/grit/eg_memory_resources_map.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/web_ui_data_source.h"
++#include "ui/webui/webui_util.h"
++
++namespace eg {
++
++EgMemoryUI::EgMemoryUI(content::WebUI* web_ui)
++    : ui::MojoWebUIController(web_ui) {
++  // Why SetupWebUIDataSource: Chromium's default CSP (trusted types, no
++  // inline script) for every EG page (rule B7).
++  content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
++      Profile::FromWebUI(web_ui), kEgMemoryHost);
++  webui::SetupWebUIDataSource(source, kEgMemoryResources,
++                              IDR_EG_MEMORY_EG_MEMORY_HTML);
++}
++
++EgMemoryUI::~EgMemoryUI() = default;
++
++WEB_UI_CONTROLLER_TYPE_IMPL(EgMemoryUI)
++
++void EgMemoryUI::BindInterface(
++    mojo::PendingReceiver<mojom::MemoryPageHandlerFactory> receiver) {
++  // Why reset: a reload binds again on the same controller.
++  factory_receiver_.reset();
++  factory_receiver_.Bind(std::move(receiver));
++}
++
++void EgMemoryUI::CreateMemoryPageHandler(
++    mojo::PendingRemote<mojom::MemoryPage> page,
++    mojo::PendingReceiver<mojom::MemoryPageHandler> handler) {
++  page_handler_ = std::make_unique<EgMemoryPageHandler>(
++      std::move(handler), std::move(page),
++      Profile::FromWebUI(web_ui()), CreateDefaultMemorySource());
++}
++
++}  // namespace eg
+--- /dev/null
++++ b/chrome/browser/eg/webui/memory/eg_memory_ui.h
+@@ -0,0 +1,66 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-memory (P3-17): memory per profile, sleeping tabs and "Free
++// memory now". The config is added to the EG WebUI registry (lane 2,
++// eg_webui_configs.cc) and the factory binder to Chromium's WebUI binders:
++//   RegisterWebUIControllerInterfaceBinder<
++//       eg::mojom::MemoryPageHandlerFactory, eg::EgMemoryUI>(map);
++
++#ifndef CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_UI_H_
++#define CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_UI_H_
++
++#include <memory>
++
++#include "chrome/browser/eg/webui/eg_pages.mojom.h"
++#include "content/public/browser/webui_config.h"
++#include "content/public/common/url_constants.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "ui/webui/mojo_web_ui_controller.h"
++
++namespace content {
++class WebUI;
++}  // namespace content
++
++namespace eg {
++
++class EgMemoryPageHandler;
++class EgMemoryUI;
++
++inline constexpr char kEgMemoryHost[] = "eg-memory";
++
++class EgMemoryUIConfig : public content::DefaultWebUIConfig<EgMemoryUI> {
++ public:
++  EgMemoryUIConfig()
++      : DefaultWebUIConfig(content::kChromeUIScheme, kEgMemoryHost) {}
++};
++
++class EgMemoryUI : public ui::MojoWebUIController,
++                   public mojom::MemoryPageHandlerFactory {
++ public:
++  explicit EgMemoryUI(content::WebUI* web_ui);
++  EgMemoryUI(const EgMemoryUI&) = delete;
++  EgMemoryUI& operator=(const EgMemoryUI&) = delete;
++  ~EgMemoryUI() override;
++
++  void BindInterface(
++      mojo::PendingReceiver<mojom::MemoryPageHandlerFactory> receiver);
++
++ private:
++  // mojom::MemoryPageHandlerFactory:
++  void CreateMemoryPageHandler(
++      mojo::PendingRemote<mojom::MemoryPage> page,
++      mojo::PendingReceiver<mojom::MemoryPageHandler> handler) override;
++
++  std::unique_ptr<EgMemoryPageHandler> page_handler_;
++  mojo::Receiver<mojom::MemoryPageHandlerFactory> factory_receiver_{this};
++
++  WEB_UI_CONTROLLER_TYPE_DECL();
++};
++
++}  // namespace eg
++
++#endif  // CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_UI_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/memory/eg_tokens.css
+@@ -0,0 +1,126 @@
++/* Xenon design tokens.
++   Purpose: the only place colours, fonts, sizes, radius, shadows and motion live for every EG page.
++   GENERATED from design/tokens.json by scripts/gen-tokens.ps1. Do not edit; edit tokens.json.
++   Why: one change (or a Settings > Appearance choice at runtime) restyles every page and the toolbar. */
++
++:root {
++  /* Colours: light (default) */
++  --eg-bg: #FFFFFF;
++  --eg-surface: #F6F7F9;
++  --eg-surface-2: #ECEEF2;
++  --eg-border: #D9DDE3;
++  --eg-text: #14171C;
++  --eg-text-muted: #5B6470;
++  --eg-accent: #0E7C66;
++  /* Why: hover is derived, so a user-chosen accent always gets a matching hover */
++  --eg-accent-hover: color-mix(in srgb, var(--eg-accent) 85%, black);
++  --eg-on-accent: #FFFFFF;
++  --eg-focus: #1A73E8;
++  --eg-success: #1E7B34;
++  --eg-warning: #9A5B00;
++  --eg-danger: #B3261E;
++  --eg-sleeping: #6B7280;
++  --eg-shadow-sm: 0 1px 2px rgba(20, 23, 28, .08);
++  --eg-shadow-md: 0 4px 16px rgba(20, 23, 28, .12);
++
++  /* Type */
++  --eg-font-ui: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
++  --eg-font-mono: "Cascadia Mono", Consolas, monospace;
++  --eg-font-scale: 1; /* Why: eg.theme.font_scale sets this (100% = 1) */
++  --eg-size-xs: calc(12px * var(--eg-font-scale));
++  --eg-size-sm: calc(14px * var(--eg-font-scale));
++  --eg-size-md: calc(16px * var(--eg-font-scale));
++  --eg-size-lg: calc(20px * var(--eg-font-scale));
++  --eg-size-xl: calc(28px * var(--eg-font-scale));
++  --eg-weight-regular: 400;
++  --eg-weight-strong: 600;
++  --eg-line-height: 1.5;
++
++  /* Space */
++  --eg-space-1: 4px;
++  --eg-space-2: 8px;
++  --eg-space-3: 12px;
++  --eg-space-4: 16px;
++  --eg-space-5: 24px;
++  --eg-space-6: 32px;
++  --eg-space-7: 48px;
++
++  /* Density: comfortable (default) */
++  --eg-control-height: 40px;
++  --eg-row-height: 48px;
++
++  /* Radius: normal (default) */
++  --eg-radius-sm: 4px;
++  --eg-radius-md: 8px;
++  --eg-radius-lg: 12px;
++
++  --eg-radius-full: 999px;
++
++  /* Fixed sizes */
++  --eg-size-dot: 12px;
++  --eg-size-meter: 8px;
++  --eg-size-grid-min: 260px;
++  --eg-focus-ring: 2px;
++
++  /* Profile palette (the 10 profile colours offered in the picker) */
++  --eg-profile-1: #0E7C66; --eg-profile-2: #1A73E8; --eg-profile-3: #C2410C; --eg-profile-4: #9333EA; --eg-profile-5: #B91C1C;
++  --eg-profile-6: #0369A1; --eg-profile-7: #A16207; --eg-profile-8: #15803D; --eg-profile-9: #BE185D; --eg-profile-10: #4B5563;
++
++  /* Motion and layout */
++  --eg-motion-fast: 120ms;
++  --eg-motion-normal: 200ms;
++  --eg-ease: cubic-bezier(.2, 0, 0, 1);
++  --eg-page-max: 1120px;
++  --eg-touch-min: 44px;
++
++  color-scheme: light dark;
++}
++
++/* Dark mode: system choice, unless the user picked a mode (eg.theme.mode sets data-eg-mode) */
++@media (prefers-color-scheme: dark) {
++  :root:not([data-eg-mode="light"]) {
++    --eg-bg: #121417;
++    --eg-surface: #1B1E23;
++    --eg-surface-2: #252A31;
++    --eg-border: #343A43;
++    --eg-text: #ECEEF1;
++    --eg-text-muted: #A3ABB6;
++    --eg-accent: #3FBF9F;
++    --eg-accent-hover: color-mix(in srgb, var(--eg-accent) 80%, white);
++    --eg-on-accent: #0B1512;
++    --eg-focus: #8AB4F8;
++    --eg-success: #6CCB83;
++    --eg-warning: #F0B25A;
++    --eg-danger: #F2857D;
++    --eg-sleeping: #8B929C;
++    --eg-shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
++    --eg-shadow-md: 0 4px 16px rgba(0, 0, 0, .5);
++  }
++}
++:root[data-eg-mode="dark"] {
++  --eg-bg: #121417;
++  --eg-surface: #1B1E23;
++  --eg-surface-2: #252A31;
++  --eg-border: #343A43;
++  --eg-text: #ECEEF1;
++  --eg-text-muted: #A3ABB6;
++  --eg-accent: #3FBF9F;
++  --eg-accent-hover: color-mix(in srgb, var(--eg-accent) 80%, white);
++  --eg-on-accent: #0B1512;
++  --eg-focus: #8AB4F8;
++  --eg-success: #6CCB83;
++  --eg-warning: #F0B25A;
++  --eg-danger: #F2857D;
++  --eg-sleeping: #8B929C;
++  --eg-shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
++  --eg-shadow-md: 0 4px 16px rgba(0, 0, 0, .5);
++}
++
++/* Density and radius choices (eg.theme.density, eg.theme.radius set these attributes) */
++:root[data-eg-density="compact"] { --eg-control-height: 32px; --eg-row-height: 36px; }
++:root[data-eg-radius="sharp"] { --eg-radius-sm: 2px; --eg-radius-md: 4px; --eg-radius-lg: 6px; }
++:root[data-eg-radius="round"] { --eg-radius-sm: 8px; --eg-radius-md: 14px; --eg-radius-lg: 20px; }
++
++/* Accent: the browser writes the user's or profile's accent inline on :root (style="--eg-accent: ...")
++   at page load, so no rebuild is needed when the user changes it. Hover follows through color-mix().
++   In dark mode the browser writes the lighter shade of the chosen accent (contrast checked, design.md §1). */

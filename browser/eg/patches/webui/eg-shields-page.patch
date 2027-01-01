@@ -1,0 +1,1100 @@
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/BUILD.gn
+@@ -0,0 +1,64 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# chrome://eg-shields (P3-17): the C++ controller and handler, and the page
++# (TypeScript + Lit) built by build_webui into eg_shields_resources.pak.
++# Why one BUILD.gn: chrome/chrome_paks.gni names ":resources", which loads
++# this file, so the C++ target is in the build graph before the WebUI
++# registry links it.
++
++import("//ui/webui/resources/tools/build_webui.gni")
++
++source_set("shields") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_shields_page_handler.cc",
++    "eg_shields_page_handler.h",
++    "eg_shields_stats.cc",
++    "eg_shields_stats.h",
++    "eg_shields_ui.cc",
++    "eg_shields_ui.h",
++  ]
++  public_deps = [
++    "//base",
++    "//chrome/browser/eg/webui:mojo_bindings",
++    "//components/prefs",
++    "//content/public/browser",
++    "//content/public/common",
++    "//mojo/public/cpp/bindings",
++    "//ui/webui",
++  ]
++  deps = [
++    ":resources",
++    "//chrome/browser:browser_process",
++    "//chrome/browser/eg/prefs",
++    "//chrome/browser/profiles:profile",
++    "//url",
++  ]
++}
++
++build_webui("build") {
++  grd_prefix = "eg_shields"
++  static_files = [
++    "eg_shields.html",
++    "eg_tokens.css",
++    "eg_global.css",
++  ]
++  ts_files = [
++    "app.html.ts",
++    "app.ts",
++    "browser_proxy.ts",
++  ]
++  ts_composite = true
++  ts_deps = [
++    "//third_party/lit/v3_0:build_ts",
++    "//ui/webui/resources/js:build_ts",
++    "//ui/webui/resources/mojo:build_ts",
++  ]
++  webui_context_type = "trusted"
++  mojo_files_deps = [ "//chrome/browser/eg/webui:mojo_bindings_ts__generator" ]
++  mojo_files =
++      [ "$root_gen_dir/chrome/browser/eg/webui/eg_pages.mojom-webui.ts" ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/app.html.ts
+@@ -0,0 +1,102 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Markup of chrome://eg-shields (P3-17). Every list has loading, empty and
++// error states (rule W3); every control has a name (rule W4).
++
++import {html} from '//resources/lit/v3_0/lit.rollup.js';
++
++import type {EgShieldsAppElement} from './app.js';
++import {ShieldsMode} from './eg_pages.mojom-webui.js';
++import type {FilterListInfo, ShieldsSite} from './eg_pages.mojom-webui.js';
++
++export function getHtml(this: EgShieldsAppElement) {
++  const data = this.data_;
++  // clang-format off
++  return html`
++<main class="eg-page eg-stack" aria-busy="${this.loadState_ === 'loading'}">
++  <h1>Shields</h1>
++  <p class="eg-muted" role="status" aria-live="polite">${this.status_}</p>
++
++  ${this.loadState_ === 'loading' ? html`
++    <p class="eg-loading">Loading Shields…</p>` : ''}
++  ${this.loadState_ === 'failed' ? html`
++    <p class="eg-failed" role="alert">
++      Shields settings could not be read. Reload the page to try again.
++    </p>` : ''}
++
++  ${data ? html`
++  <section class="eg-panel eg-stack" aria-labelledby="all-title">
++    <h2 id="all-title">This profile</h2>
++    <label class="eg-row">
++      <input type="checkbox" role="switch" .checked="${data.enabled}"
++          @change="${this.onEnabledChange_}">
++      <span>Block ads and trackers</span>
++    </label>
++    <p class="eg-muted">
++      ${data.countsAvailable ?
++          `${data.blockedTotal} requests blocked since the browser started.` :
++          'Blocked counts appear once the blocker is running.'}
++    </p>
++  </section>
++
++  <section class="eg-stack" aria-labelledby="sites-title">
++    <h2 id="sites-title">Sites</h2>
++    <form class="eg-row" @submit="${this.onAddSiteSubmit_}">
++      <div class="eg-field">
++        <label class="eg-label" for="new-site">Turn Shields off for a site</label>
++        <input class="eg-input" id="new-site" type="text" inputmode="url"
++            autocomplete="off" spellcheck="false"
++            .value="${this.newSite_}" @input="${this.onNewSiteInput_}"
++            aria-invalid="${this.newSiteError_ !== ''}"
++            aria-describedby="new-site-error">
++        <span class="eg-error" id="new-site-error">${this.newSiteError_}</span>
++      </div>
++      <button class="eg-btn eg-btn--primary" type="submit">Turn off</button>
++    </form>
++    ${data.sites.length ? html`
++      <ul class="eg-list">
++        ${data.sites.map((site: ShieldsSite) => html`
++          <li>
++            <label class="eg-row">
++              <input type="checkbox" role="switch"
++                  .checked="${site.mode !== ShieldsMode.kOff}"
++                  aria-label="Shields for ${site.origin}"
++                  @change="${(e: Event) => this.onSiteToggle_(site, e)}">
++              <span>${site.origin}</span>
++            </label>
++            <span class="eg-muted">${this.modeLabel_(site.mode)}</span>
++            <span class="eg-muted">
++              ${data.countsAvailable ? `${site.blockedCount} blocked` : ''}
++            </span>
++          </li>`)}
++      </ul>` : html`
++      <p class="eg-empty">
++        Every site uses standard Shields. Sites you change show here.
++      </p>`}
++  </section>
++
++  <section class="eg-stack" aria-labelledby="lists-title">
++    <h2 id="lists-title">Filter lists</h2>
++    <p class="eg-muted">
++      Last update: ${this.dateLabel_(this.lastUpdate_())}.
++      Lists update every ${data.updateHours} hours.
++    </p>
++    ${data.filterLists.length ? html`
++      <ul class="eg-list">
++        ${data.filterLists.map((list: FilterListInfo) => html`
++          <li>
++            <span>${list.id}</span>
++            <span class="eg-muted">${list.enabled ? 'On' : 'Off'}</span>
++            <span class="eg-muted">
++              ${list.sizeKb ? `${list.sizeKb} KB` : 'Not downloaded yet'}
++            </span>
++            <span class="eg-muted">${this.dateLabel_(list.lastUpdatedMs)}</span>
++          </li>`)}
++      </ul>` : html`
++      <p class="eg-empty">No filter lists are set up.</p>`}
++  </section>` : ''}
++</main>`;
++  // clang-format on
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/app.ts
+@@ -0,0 +1,153 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-shields page (P3-17): Shields on or off per site (the main
++// action), blocked counts, filter lists and their last update. One
++// GetPageData() on load (rule W2); pref changes arrive on OnPageDataChanged.
++
++import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
++
++import {getHtml} from './app.html.js';
++import {ShieldsBrowserProxy} from './browser_proxy.js';
++import {ShieldsMode} from './eg_pages.mojom-webui.js';
++import type {ShieldsPageData, ShieldsSite} from './eg_pages.mojom-webui.js';
++
++export type LoadState = 'loading'|'ready'|'failed';
++
++export class EgShieldsAppElement extends CrLitElement {
++  static get is() {
++    return 'eg-shields-app';
++  }
++
++  static override get properties() {
++    return {
++      data_: {type: Object},
++      loadState_: {type: String},
++      newSite_: {type: String},
++      newSiteError_: {type: String},
++      status_: {type: String},
++    };
++  }
++
++  protected accessor data_: ShieldsPageData|null = null;
++  protected accessor loadState_: LoadState = 'loading';
++  protected accessor newSite_: string = '';
++  protected accessor newSiteError_: string = '';
++  protected accessor status_: string = '';
++  private listenerId_: number|null = null;
++
++  // Why light DOM: the shared classes of design/global.css must reach the
++  // page's markup (rule B7).
++  override createRenderRoot() {
++    return this;
++  }
++
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  override connectedCallback() {
++    super.connectedCallback();
++    const proxy = ShieldsBrowserProxy.getInstance();
++    this.listenerId_ = proxy.callbackRouter.onPageDataChanged.addListener(
++        (data: ShieldsPageData) => this.onData_(data));
++    proxy.handler.getPageData().then(
++        ({data}) => this.onData_(data), () => {
++          this.loadState_ = 'failed';
++        });
++  }
++
++  override disconnectedCallback() {
++    super.disconnectedCallback();
++    if (this.listenerId_ !== null) {
++      ShieldsBrowserProxy.getInstance().callbackRouter.removeListener(
++          this.listenerId_);
++      this.listenerId_ = null;
++    }
++  }
++
++  private onData_(data: ShieldsPageData) {
++    this.data_ = data;
++    this.loadState_ = 'ready';
++  }
++
++  protected onEnabledChange_(e: Event) {
++    const enabled = (e.target as HTMLInputElement).checked;
++    ShieldsBrowserProxy.getInstance().handler.setShieldsEnabled(enabled);
++  }
++
++  // A site's switch: on = standard, off = Shields off for that site.
++  protected async onSiteToggle_(site: ShieldsSite, e: Event) {
++    const on = (e.target as HTMLInputElement).checked;
++    await this.setMode_(
++        site.origin, on ? ShieldsMode.kStandard : ShieldsMode.kOff);
++  }
++
++  protected onNewSiteInput_(e: Event) {
++    this.newSite_ = (e.target as HTMLInputElement).value;
++    this.newSiteError_ = '';
++  }
++
++  // Main action: turn Shields off for a site typed by the owner. A bare host
++  // gets https:// in front; the browser checks the origin again.
++  protected async onAddSiteSubmit_(e: Event) {
++    e.preventDefault();
++    const text = this.newSite_.trim();
++    if (!text) {
++      this.newSiteError_ = 'Type a site, for example electroglobal.in.';
++      return;
++    }
++    const origin = /^https?:\/\//i.test(text) ? text : `https://${text}`;
++    if (await this.setMode_(origin, ShieldsMode.kOff)) {
++      this.newSite_ = '';
++    } else {
++      this.newSiteError_ = 'That is not a web address (http or https).';
++    }
++  }
++
++  private async setMode_(origin: string, mode: ShieldsMode): Promise<boolean> {
++    try {
++      const {success} =
++          await ShieldsBrowserProxy.getInstance().handler.setSiteMode(
++              origin, mode);
++      this.status_ = success ?
++          (mode === ShieldsMode.kOff ? `Shields are off for ${origin}.` :
++                                       `Shields are on for ${origin}.`) :
++          '';
++      return success;
++    } catch (e) {
++      this.status_ = 'Could not save. Try again.';
++      return false;
++    }
++  }
++
++  protected modeLabel_(mode: ShieldsMode): string {
++    switch (mode) {
++      case ShieldsMode.kStrict:
++        return 'Strict';
++      case ShieldsMode.kOff:
++        return 'Off';
++      default:
++        return 'Standard';
++    }
++  }
++
++  protected dateLabel_(ms: number): string {
++    return ms ? new Date(ms).toLocaleString() : 'Never';
++  }
++
++  // The newest list update, as the page's "last update" line.
++  protected lastUpdate_(): number {
++    const lists = this.data_ ? this.data_.filterLists : [];
++    return lists.reduce((newest, l) => Math.max(newest, l.lastUpdatedMs), 0);
++  }
++}
++
++declare global {
++  interface HTMLElementTagNameMap {
++    'eg-shields-app': EgShieldsAppElement;
++  }
++}
++
++customElements.define(EgShieldsAppElement.is, EgShieldsAppElement);
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/browser_proxy.ts
+@@ -0,0 +1,39 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Mojo connection of chrome://eg-shields (P3-17): one factory call makes the
++// handler and the page receiver. Tests swap the instance with setInstance().
++
++import {ShieldsPageCallbackRouter, ShieldsPageHandlerFactory, ShieldsPageHandlerRemote} from './eg_pages.mojom-webui.js';
++import type {ShieldsPageHandlerInterface} from './eg_pages.mojom-webui.js';
++
++export class ShieldsBrowserProxy {
++  handler: ShieldsPageHandlerInterface;
++  callbackRouter: ShieldsPageCallbackRouter;
++
++  constructor(
++      handler: ShieldsPageHandlerInterface,
++      callbackRouter: ShieldsPageCallbackRouter) {
++    this.handler = handler;
++    this.callbackRouter = callbackRouter;
++  }
++
++  static getInstance(): ShieldsBrowserProxy {
++    if (!instance) {
++      const handler = new ShieldsPageHandlerRemote();
++      const callbackRouter = new ShieldsPageCallbackRouter();
++      ShieldsPageHandlerFactory.getRemote().createShieldsPageHandler(
++          callbackRouter.$.bindNewPipeAndPassRemote(),
++          handler.$.bindNewPipeAndPassReceiver());
++      instance = new ShieldsBrowserProxy(handler, callbackRouter);
++    }
++    return instance;
++  }
++
++  static setInstance(proxy: ShieldsBrowserProxy) {
++    instance = proxy;
++  }
++}
++
++let instance: ShieldsBrowserProxy|null = null;
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/eg_global.css
+@@ -0,0 +1,93 @@
++/* Xenon shared classes for every EG page (chrome://eg-*).
++   Purpose: one look for all pages. Uses only variables from tokens.css (design rule 1: tokens only).
++   Why: pages stay consistent, and a token change restyles everything. */
++
++/* Base */
++html, body { overflow-x: clip; } /* Why: design rule 3, no sideways scroll */
++body {
++  margin: 0;
++  background: var(--eg-bg);
++  color: var(--eg-text);
++  font-family: var(--eg-font-ui);
++  font-size: var(--eg-size-md);
++  line-height: var(--eg-line-height);
++}
++*, *::before, *::after { box-sizing: border-box; }
++h1, h2, h3 { font-weight: var(--eg-weight-strong); color: var(--eg-text); margin: 0 0 var(--eg-space-3); overflow-wrap: anywhere; }
++h1 { font-size: var(--eg-size-xl); }
++h2 { font-size: var(--eg-size-lg); }
++h3 { font-size: var(--eg-size-md); }
++
++/* Layout: one container width (design rule 8 and 10) */
++.eg-page { max-width: var(--eg-page-max); margin: 0 auto; padding: var(--eg-space-6) var(--eg-space-5); }
++.eg-stack > * + * { margin-top: var(--eg-space-4); }
++.eg-row { display: flex; align-items: center; gap: var(--eg-space-3); min-height: var(--eg-row-height); }
++.eg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--eg-size-grid-min)), 1fr)); gap: var(--eg-space-4); }
++
++/* Panel: the one surface style (no cards inside cards, design rule 13) */
++.eg-panel {
++  background: var(--eg-surface);
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-lg);
++  padding: var(--eg-space-5);
++}
++.eg-muted { color: var(--eg-text-muted); font-size: var(--eg-size-sm); }
++
++/* Buttons: one primary style (design rule 10); every state (design rule 11) */
++.eg-btn {
++  display: inline-flex; align-items: center; justify-content: center; gap: var(--eg-space-2);
++  min-height: var(--eg-control-height); min-width: var(--eg-touch-min);
++  padding: 0 var(--eg-space-4);
++  border: 1px solid var(--eg-border); border-radius: var(--eg-radius-md);
++  background: var(--eg-surface-2); color: var(--eg-text);
++  font: inherit; font-size: var(--eg-size-sm); font-weight: var(--eg-weight-strong);
++  cursor: pointer;
++  transition: transform var(--eg-motion-fast) var(--eg-ease), opacity var(--eg-motion-fast) var(--eg-ease); /* Why: design rule 2, only transform and opacity animate */
++}
++.eg-btn:hover { background: var(--eg-border); }
++.eg-btn:active { transform: scale(.98); }
++.eg-btn--primary { background: var(--eg-accent); border-color: var(--eg-accent); color: var(--eg-on-accent); }
++.eg-btn--primary:hover { background: var(--eg-accent-hover); }
++.eg-btn--danger { color: var(--eg-danger); }
++.eg-btn:disabled, .eg-btn[aria-disabled="true"] { opacity: .5; cursor: not-allowed; transform: none; }
++.eg-btn[aria-busy="true"] { cursor: progress; opacity: .8; }
++
++/* Focus: always visible (design rule 4) */
++:focus-visible { outline: var(--eg-focus-ring) solid var(--eg-focus); outline-offset: var(--eg-focus-ring); }
++
++/* Inputs: labelled; error state */
++.eg-field { display: grid; gap: var(--eg-space-1); }
++.eg-label { font-size: var(--eg-size-sm); font-weight: var(--eg-weight-strong); }
++.eg-input {
++  min-height: var(--eg-control-height);
++  padding: 0 var(--eg-space-3);
++  border: 1px solid var(--eg-border); border-radius: var(--eg-radius-md);
++  background: var(--eg-bg); color: var(--eg-text); font: inherit;
++}
++.eg-input[aria-invalid="true"] { border-color: var(--eg-danger); }
++.eg-error { color: var(--eg-danger); font-size: var(--eg-size-sm); }
++
++/* Lists: rows with loading, empty and error states (design.md list rule) */
++.eg-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--eg-border); border-radius: var(--eg-radius-lg); }
++.eg-list > li { display: flex; align-items: center; gap: var(--eg-space-3); min-height: var(--eg-row-height); padding: 0 var(--eg-space-4); }
++.eg-list > li + li { border-top: 1px solid var(--eg-border); }
++.eg-empty, .eg-loading, .eg-failed { padding: var(--eg-space-6); text-align: center; color: var(--eg-text-muted); }
++.eg-failed { color: var(--eg-danger); }
++
++/* Profile dot: the profile's colour (DM3) */
++.eg-profile-dot { inline-size: var(--eg-size-dot); block-size: var(--eg-size-dot); border-radius: var(--eg-radius-full); background: var(--eg-profile-color, var(--eg-accent)); flex: none; }
++
++/* Sleeping state (DM12): only the icon fades; text keeps full contrast (4.5:1) */
++.eg-sleeping { color: var(--eg-sleeping); }
++.eg-sleeping .eg-icon, .eg-sleeping img { opacity: .6; }
++
++/* Meter: RAM use against budget (DM5) */
++.eg-meter { block-size: var(--eg-size-meter); background: var(--eg-surface-2); border-radius: var(--eg-radius-sm); overflow: hidden; }
++.eg-meter > span { display: block; block-size: 100%; background: var(--eg-accent); transform-origin: left; transition: transform var(--eg-motion-normal) var(--eg-ease); }
++.eg-meter[data-level="high"] > span { background: var(--eg-warning); }
++.eg-meter[data-level="over"] > span { background: var(--eg-danger); }
++
++/* Reduced motion (design rule 5) */
++@media (prefers-reduced-motion: reduce) {
++  *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/eg_shields.html
+@@ -0,0 +1,15 @@
++<!doctype html>
++<html dir="ltr" lang="en">
++  <head>
++    <meta charset="utf-8">
++    <meta name="color-scheme" content="light dark">
++    <meta name="viewport" content="width=device-width, initial-scale=1.0">
++    <title>Shields</title>
++    <link rel="stylesheet" href="eg_tokens.css">
++    <link rel="stylesheet" href="eg_global.css">
++  </head>
++  <body>
++    <eg-shields-app></eg-shields-app>
++    <script type="module" src="app.js"></script>
++  </body>
++</html>
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/eg_shields_page_handler.cc
+@@ -0,0 +1,205 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-shields handler (P3-17). See eg_shields_page_handler.h.
++
++#include "chrome/browser/eg/webui/shields/eg_shields_page_handler.h"
++
++#include <algorithm>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/json/values_util.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/eg/webui/shields/eg_shields_stats.h"
++#include "chrome/browser/profiles/profile.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++#include "url/gurl.h"
++#include "url/origin.h"
++
++namespace eg {
++
++namespace {
++
++namespace pn = pref_names;
++
++// ShieldsSiteSetting dict keys (architecture section 4.1).
++constexpr char kSiteMode[] = "mode";
++constexpr char kSiteUpdatedAt[] = "updated_at";
++
++// Why a cap: the dict lives in the profile prefs file, which is read on
++// every start; a runaway script on this page must not bloat it.
++constexpr size_t kMaxSites = 5000;
++
++std::optional<mojom::ShieldsMode> ModeFromPref(std::string_view value) {
++  if (value == pn::kShieldsModeStandard) {
++    return mojom::ShieldsMode::kStandard;
++  }
++  if (value == pn::kShieldsModeStrict) {
++    return mojom::ShieldsMode::kStrict;
++  }
++  if (value == pn::kShieldsModeOff) {
++    return mojom::ShieldsMode::kOff;
++  }
++  return std::nullopt;
++}
++
++const char* ModeToPref(mojom::ShieldsMode mode) {
++  switch (mode) {
++    case mojom::ShieldsMode::kStrict:
++      return pn::kShieldsModeStrict;
++    case mojom::ShieldsMode::kOff:
++      return pn::kShieldsModeOff;
++    case mojom::ShieldsMode::kStandard:
++      return pn::kShieldsModeStandard;
++  }
++  return pn::kShieldsModeStandard;
++}
++
++double ToJsMs(std::optional<base::Time> time) {
++  if (!time || time->is_null()) {
++    return 0;
++  }
++  return time->InMillisecondsFSinceUnixEpochIgnoringNull();
++}
++
++}  // namespace
++
++EgShieldsPageHandler::EgShieldsPageHandler(
++    mojo::PendingReceiver<mojom::ShieldsPageHandler> receiver,
++    mojo::PendingRemote<mojom::ShieldsPage> page,
++    Profile* profile,
++    PrefService* local_state,
++    std::unique_ptr<EgShieldsStats> stats)
++    : receiver_(this, std::move(receiver)),
++      page_(std::move(page)),
++      profile_(profile),
++      prefs_(profile->GetPrefs()),
++      local_state_(local_state),
++      stats_(std::move(stats)) {
++  // Why base::Unretained: the registrars are members, so they stop
++  // calling back before this object is gone.
++  const auto changed = base::BindRepeating(
++      &EgShieldsPageHandler::OnPrefsChanged, base::Unretained(this));
++  profile_registrar_.Init(prefs_);
++  profile_registrar_.Add(pn::kShieldsEnabled, changed);
++  profile_registrar_.Add(pn::kShieldsSites, changed);
++  if (local_state_) {
++    local_state_registrar_.Init(local_state_);
++    local_state_registrar_.Add(pn::kFilterLists, changed);
++    local_state_registrar_.Add(pn::kFilterUpdateHours, changed);
++  }
++}
++
++EgShieldsPageHandler::~EgShieldsPageHandler() = default;
++
++// static
++std::optional<std::string> EgShieldsPageHandler::NormalizeOrigin(
++    std::string_view input) {
++  const GURL url(input);
++  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.host().empty()) {
++    return std::nullopt;
++  }
++  const url::Origin origin = url::Origin::Create(url);
++  if (origin.opaque()) {
++    return std::nullopt;
++  }
++  return origin.Serialize();
++}
++
++void EgShieldsPageHandler::GetPageData(GetPageDataCallback callback) {
++  std::move(callback).Run(BuildPageData());
++}
++
++void EgShieldsPageHandler::SetSiteMode(const std::string& origin,
++                                       mojom::ShieldsMode mode,
++                                       SetSiteModeCallback callback) {
++  const std::optional<std::string> key = NormalizeOrigin(origin);
++  if (!key) {
++    std::move(callback).Run(false);
++    return;
++  }
++  ScopedDictPrefUpdate update(prefs_, pn::kShieldsSites);
++  if (mode == mojom::ShieldsMode::kStandard) {
++    // Why remove: a missing origin means standard (eg_prefs.h), so the
++    // dict only holds sites the owner changed.
++    update->Remove(*key);
++  } else {
++    if (!update->Find(*key) && update->size() >= kMaxSites) {
++      std::move(callback).Run(false);
++      return;
++    }
++    base::DictValue site;
++    site.Set(kSiteMode, ModeToPref(mode));
++    site.Set(kSiteUpdatedAt, base::TimeToValue(base::Time::Now()));
++    update->Set(*key, std::move(site));
++  }
++  std::move(callback).Run(true);
++}
++
++void EgShieldsPageHandler::SetShieldsEnabled(bool enabled) {
++  prefs_->SetBoolean(pn::kShieldsEnabled, enabled);
++}
++
++mojom::ShieldsPageDataPtr EgShieldsPageHandler::BuildPageData() const {
++  auto data = mojom::ShieldsPageData::New();
++  data->enabled = prefs_->GetBoolean(pn::kShieldsEnabled);
++  data->counts_available = stats_->IsAvailable();
++  data->blocked_total = stats_->GetBlockedTotal(profile_);
++
++  for (const auto [origin, value] : prefs_->GetDict(pn::kShieldsSites)) {
++    const base::DictValue* dict = value.GetIfDict();
++    const std::string* mode_name =
++        dict ? dict->FindString(kSiteMode) : nullptr;
++    const std::optional<mojom::ShieldsMode> mode =
++        mode_name ? ModeFromPref(*mode_name) : std::nullopt;
++    if (!mode) {
++      continue;  // Why: a malformed entry is skipped, as the blocker does.
++    }
++    auto site = mojom::ShieldsSite::New();
++    site->origin = origin;
++    site->mode = *mode;
++    site->blocked_count = stats_->GetBlockedCount(profile_, origin);
++    site->updated_at_ms =
++        ToJsMs(base::ValueToTime(dict->Find(kSiteUpdatedAt)));
++    data->sites.push_back(std::move(site));
++  }
++  std::ranges::sort(data->sites, [](const mojom::ShieldsSitePtr& a,
++                                    const mojom::ShieldsSitePtr& b) {
++    return a->updated_at_ms > b->updated_at_ms;
++  });
++
++  if (local_state_) {
++    data->update_hours = static_cast<uint32_t>(
++        std::max(0, local_state_->GetInteger(pn::kFilterUpdateHours)));
++    for (const base::Value& value : local_state_->GetList(pn::kFilterLists)) {
++      const base::DictValue* dict = value.GetIfDict();
++      const std::string* id =
++          dict ? dict->FindString(pn::kFilterListId) : nullptr;
++      if (!id) {
++        continue;
++      }
++      auto list = mojom::FilterListInfo::New();
++      list->id = *id;
++      list->enabled = dict->FindBool(pn::kFilterListEnabled).value_or(true);
++      list->size_kb = static_cast<uint32_t>(
++          std::max(0, dict->FindInt(pn::kFilterListSizeKb).value_or(0)));
++      list->last_updated_ms =
++          ToJsMs(base::ValueToTime(dict->Find(pn::kFilterListLastUpdated)));
++      data->filter_lists.push_back(std::move(list));
++    }
++  }
++  return data;
++}
++
++void EgShieldsPageHandler::OnPrefsChanged() {
++  if (page_.is_bound()) {
++    page_->OnPageDataChanged(BuildPageData());
++  }
++}
++
++}  // namespace eg
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/eg_shields_page_handler.h
+@@ -0,0 +1,73 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Browser side of chrome://eg-shields (P3-17): eg.mojom.ShieldsPageHandler.
++// Reads and writes eg.shields.* (profile) and reads eg.filters.* (Local
++// State). One GetPageData() on load (rule W2); a change to any of those
++// prefs, from any window, is pushed to the page.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_PAGE_HANDLER_H_
++#define CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_PAGE_HANDLER_H_
++
++#include <memory>
++#include <optional>
++#include <string>
++#include <string_view>
++
++#include "base/memory/raw_ptr.h"
++#include "chrome/browser/eg/webui/eg_pages.mojom.h"
++#include "components/prefs/pref_change_registrar.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "mojo/public/cpp/bindings/remote.h"
++
++class PrefService;
++class Profile;
++
++namespace eg {
++
++class EgShieldsStats;
++
++class EgShieldsPageHandler : public mojom::ShieldsPageHandler {
++ public:
++  // `local_state` may be null (tests); the filter list part is then empty.
++  EgShieldsPageHandler(
++      mojo::PendingReceiver<mojom::ShieldsPageHandler> receiver,
++      mojo::PendingRemote<mojom::ShieldsPage> page,
++      Profile* profile,
++      PrefService* local_state,
++      std::unique_ptr<EgShieldsStats> stats);
++  EgShieldsPageHandler(const EgShieldsPageHandler&) = delete;
++  EgShieldsPageHandler& operator=(const EgShieldsPageHandler&) = delete;
++  ~EgShieldsPageHandler() override;
++
++  // The serialized origin of `input` when it is an http or https URL or
++  // origin; nullopt for anything else. Public for tests.
++  static std::optional<std::string> NormalizeOrigin(std::string_view input);
++
++  // mojom::ShieldsPageHandler:
++  void GetPageData(GetPageDataCallback callback) override;
++  void SetSiteMode(const std::string& origin,
++                   mojom::ShieldsMode mode,
++                   SetSiteModeCallback callback) override;
++  void SetShieldsEnabled(bool enabled) override;
++
++ private:
++  mojom::ShieldsPageDataPtr BuildPageData() const;
++  void OnPrefsChanged();
++
++  mojo::Receiver<mojom::ShieldsPageHandler> receiver_;
++  mojo::Remote<mojom::ShieldsPage> page_;
++  const raw_ptr<Profile> profile_;
++  const raw_ptr<PrefService> prefs_;
++  const raw_ptr<PrefService> local_state_;
++  std::unique_ptr<EgShieldsStats> stats_;
++  PrefChangeRegistrar profile_registrar_;
++  PrefChangeRegistrar local_state_registrar_;
++};
++
++}  // namespace eg
++
++#endif  // CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_PAGE_HANDLER_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/eg_shields_stats.cc
+@@ -0,0 +1,29 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Default EgShieldsStats (P3-17): no counter yet. See eg_shields_stats.h.
++
++#include "chrome/browser/eg/webui/shields/eg_shields_stats.h"
++
++namespace eg {
++
++namespace {
++
++class NoShieldsStats : public EgShieldsStats {
++ public:
++  bool IsAvailable() const override { return false; }
++  uint32_t GetBlockedTotal(const Profile* profile) const override { return 0; }
++  uint32_t GetBlockedCount(const Profile* profile,
++                           const std::string& origin) const override {
++    return 0;
++  }
++};
++
++}  // namespace
++
++std::unique_ptr<EgShieldsStats> CreateDefaultShieldsStats() {
++  return std::make_unique<NoShieldsStats>();
++}
++
++}  // namespace eg
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/eg_shields_stats.h
+@@ -0,0 +1,40 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Blocked-request counts for chrome://eg-shields (P3-17). The network
++// blocker (P3-06, lane p5/shields-net) owns the counting; the page reads it
++// only through this interface, so the page builds and works before the
++// blocker lands (it then says counts are not available).
++
++#ifndef CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_STATS_H_
++#define CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_STATS_H_
++
++#include <cstdint>
++#include <memory>
++#include <string>
++
++class Profile;
++
++namespace eg {
++
++class EgShieldsStats {
++ public:
++  virtual ~EgShieldsStats() = default;
++
++  // False while no blocker reports counts; the counts below are 0 then.
++  virtual bool IsAvailable() const = 0;
++  // Requests blocked in `profile` since the browser started.
++  virtual uint32_t GetBlockedTotal(const Profile* profile) const = 0;
++  // Requests blocked on pages of `origin` (serialized) in `profile`.
++  virtual uint32_t GetBlockedCount(const Profile* profile,
++                                   const std::string& origin) const = 0;
++};
++
++// Until the network blocker provides its counter, this source reports
++// "not available" and zero counts.
++std::unique_ptr<EgShieldsStats> CreateDefaultShieldsStats();
++
++}  // namespace eg
++
++#endif  // CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_STATS_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/eg_shields_ui.cc
+@@ -0,0 +1,55 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-shields controller (P3-17). See eg_shields_ui.h.
++
++#include "chrome/browser/eg/webui/shields/eg_shields_ui.h"
++
++#include <utility>
++
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/webui/shields/eg_shields_page_handler.h"
++#include "chrome/browser/eg/webui/shields/eg_shields_stats.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/grit/eg_shields_resources.h"
++#include "chrome/grit/eg_shields_resources_map.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/web_ui_data_source.h"
++#include "ui/webui/webui_util.h"
++
++namespace eg {
++
++EgShieldsUI::EgShieldsUI(content::WebUI* web_ui)
++    : ui::MojoWebUIController(web_ui) {
++  // Why SetupWebUIDataSource: Chromium's default CSP (trusted types, no
++  // inline script) for every EG page (rule B7).
++  content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
++      Profile::FromWebUI(web_ui), kEgShieldsHost);
++  webui::SetupWebUIDataSource(source, kEgShieldsResources,
++                              IDR_EG_SHIELDS_EG_SHIELDS_HTML);
++}
++
++EgShieldsUI::~EgShieldsUI() = default;
++
++WEB_UI_CONTROLLER_TYPE_IMPL(EgShieldsUI)
++
++void EgShieldsUI::BindInterface(
++    mojo::PendingReceiver<mojom::ShieldsPageHandlerFactory> receiver) {
++  // Why reset: a reload binds again on the same controller.
++  factory_receiver_.reset();
++  factory_receiver_.Bind(std::move(receiver));
++}
++
++void EgShieldsUI::CreateShieldsPageHandler(
++    mojo::PendingRemote<mojom::ShieldsPage> page,
++    mojo::PendingReceiver<mojom::ShieldsPageHandler> handler) {
++  // Why the profile's own prefs: Shields settings are per profile; an
++  // incognito page edits its own (throwaway) copy.
++  page_handler_ = std::make_unique<EgShieldsPageHandler>(
++      std::move(handler), std::move(page), Profile::FromWebUI(web_ui()),
++      g_browser_process ? g_browser_process->local_state() : nullptr,
++      CreateDefaultShieldsStats());
++}
++
++}  // namespace eg
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/eg_shields_ui.h
+@@ -0,0 +1,67 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-shields (P3-17): Shields on or off per site, blocked counts,
++// filter lists and their last update. The config is added to the EG WebUI
++// registry (lane 2, eg_webui_configs.cc) and the factory binder to
++// Chromium's WebUI binders:
++//   RegisterWebUIControllerInterfaceBinder<
++//       eg::mojom::ShieldsPageHandlerFactory, eg::EgShieldsUI>(map);
++
++#ifndef CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_UI_H_
++#define CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_UI_H_
++
++#include <memory>
++
++#include "chrome/browser/eg/webui/eg_pages.mojom.h"
++#include "content/public/browser/webui_config.h"
++#include "content/public/common/url_constants.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "ui/webui/mojo_web_ui_controller.h"
++
++namespace content {
++class WebUI;
++}  // namespace content
++
++namespace eg {
++
++class EgShieldsPageHandler;
++class EgShieldsUI;
++
++inline constexpr char kEgShieldsHost[] = "eg-shields";
++
++class EgShieldsUIConfig : public content::DefaultWebUIConfig<EgShieldsUI> {
++ public:
++  EgShieldsUIConfig()
++      : DefaultWebUIConfig(content::kChromeUIScheme, kEgShieldsHost) {}
++};
++
++class EgShieldsUI : public ui::MojoWebUIController,
++                   public mojom::ShieldsPageHandlerFactory {
++ public:
++  explicit EgShieldsUI(content::WebUI* web_ui);
++  EgShieldsUI(const EgShieldsUI&) = delete;
++  EgShieldsUI& operator=(const EgShieldsUI&) = delete;
++  ~EgShieldsUI() override;
++
++  void BindInterface(
++      mojo::PendingReceiver<mojom::ShieldsPageHandlerFactory> receiver);
++
++ private:
++  // mojom::ShieldsPageHandlerFactory:
++  void CreateShieldsPageHandler(
++      mojo::PendingRemote<mojom::ShieldsPage> page,
++      mojo::PendingReceiver<mojom::ShieldsPageHandler> handler) override;
++
++  std::unique_ptr<EgShieldsPageHandler> page_handler_;
++  mojo::Receiver<mojom::ShieldsPageHandlerFactory> factory_receiver_{this};
++
++  WEB_UI_CONTROLLER_TYPE_DECL();
++};
++
++}  // namespace eg
++
++#endif  // CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_UI_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/eg_tokens.css
+@@ -0,0 +1,126 @@
++/* Xenon design tokens.
++   Purpose: the only place colours, fonts, sizes, radius, shadows and motion live for every EG page.
++   GENERATED from design/tokens.json by scripts/gen-tokens.ps1. Do not edit; edit tokens.json.
++   Why: one change (or a Settings > Appearance choice at runtime) restyles every page and the toolbar. */
++
++:root {
++  /* Colours: light (default) */
++  --eg-bg: #FFFFFF;
++  --eg-surface: #F6F7F9;
++  --eg-surface-2: #ECEEF2;
++  --eg-border: #D9DDE3;
++  --eg-text: #14171C;
++  --eg-text-muted: #5B6470;
++  --eg-accent: #0E7C66;
++  /* Why: hover is derived, so a user-chosen accent always gets a matching hover */
++  --eg-accent-hover: color-mix(in srgb, var(--eg-accent) 85%, black);
++  --eg-on-accent: #FFFFFF;
++  --eg-focus: #1A73E8;
++  --eg-success: #1E7B34;
++  --eg-warning: #9A5B00;
++  --eg-danger: #B3261E;
++  --eg-sleeping: #6B7280;
++  --eg-shadow-sm: 0 1px 2px rgba(20, 23, 28, .08);
++  --eg-shadow-md: 0 4px 16px rgba(20, 23, 28, .12);
++
++  /* Type */
++  --eg-font-ui: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
++  --eg-font-mono: "Cascadia Mono", Consolas, monospace;
++  --eg-font-scale: 1; /* Why: eg.theme.font_scale sets this (100% = 1) */
++  --eg-size-xs: calc(12px * var(--eg-font-scale));
++  --eg-size-sm: calc(14px * var(--eg-font-scale));
++  --eg-size-md: calc(16px * var(--eg-font-scale));
++  --eg-size-lg: calc(20px * var(--eg-font-scale));
++  --eg-size-xl: calc(28px * var(--eg-font-scale));
++  --eg-weight-regular: 400;
++  --eg-weight-strong: 600;
++  --eg-line-height: 1.5;
++
++  /* Space */
++  --eg-space-1: 4px;
++  --eg-space-2: 8px;
++  --eg-space-3: 12px;
++  --eg-space-4: 16px;
++  --eg-space-5: 24px;
++  --eg-space-6: 32px;
++  --eg-space-7: 48px;
++
++  /* Density: comfortable (default) */
++  --eg-control-height: 40px;
++  --eg-row-height: 48px;
++
++  /* Radius: normal (default) */
++  --eg-radius-sm: 4px;
++  --eg-radius-md: 8px;
++  --eg-radius-lg: 12px;
++
++  --eg-radius-full: 999px;
++
++  /* Fixed sizes */
++  --eg-size-dot: 12px;
++  --eg-size-meter: 8px;
++  --eg-size-grid-min: 260px;
++  --eg-focus-ring: 2px;
++
++  /* Profile palette (the 10 profile colours offered in the picker) */
++  --eg-profile-1: #0E7C66; --eg-profile-2: #1A73E8; --eg-profile-3: #C2410C; --eg-profile-4: #9333EA; --eg-profile-5: #B91C1C;
++  --eg-profile-6: #0369A1; --eg-profile-7: #A16207; --eg-profile-8: #15803D; --eg-profile-9: #BE185D; --eg-profile-10: #4B5563;
++
++  /* Motion and layout */
++  --eg-motion-fast: 120ms;
++  --eg-motion-normal: 200ms;
++  --eg-ease: cubic-bezier(.2, 0, 0, 1);
++  --eg-page-max: 1120px;
++  --eg-touch-min: 44px;
++
++  color-scheme: light dark;
++}
++
++/* Dark mode: system choice, unless the user picked a mode (eg.theme.mode sets data-eg-mode) */
++@media (prefers-color-scheme: dark) {
++  :root:not([data-eg-mode="light"]) {
++    --eg-bg: #121417;
++    --eg-surface: #1B1E23;
++    --eg-surface-2: #252A31;
++    --eg-border: #343A43;
++    --eg-text: #ECEEF1;
++    --eg-text-muted: #A3ABB6;
++    --eg-accent: #3FBF9F;
++    --eg-accent-hover: color-mix(in srgb, var(--eg-accent) 80%, white);
++    --eg-on-accent: #0B1512;
++    --eg-focus: #8AB4F8;
++    --eg-success: #6CCB83;
++    --eg-warning: #F0B25A;
++    --eg-danger: #F2857D;
++    --eg-sleeping: #8B929C;
++    --eg-shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
++    --eg-shadow-md: 0 4px 16px rgba(0, 0, 0, .5);
++  }
++}
++:root[data-eg-mode="dark"] {
++  --eg-bg: #121417;
++  --eg-surface: #1B1E23;
++  --eg-surface-2: #252A31;
++  --eg-border: #343A43;
++  --eg-text: #ECEEF1;
++  --eg-text-muted: #A3ABB6;
++  --eg-accent: #3FBF9F;
++  --eg-accent-hover: color-mix(in srgb, var(--eg-accent) 80%, white);
++  --eg-on-accent: #0B1512;
++  --eg-focus: #8AB4F8;
++  --eg-success: #6CCB83;
++  --eg-warning: #F0B25A;
++  --eg-danger: #F2857D;
++  --eg-sleeping: #8B929C;
++  --eg-shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
++  --eg-shadow-md: 0 4px 16px rgba(0, 0, 0, .5);
++}
++
++/* Density and radius choices (eg.theme.density, eg.theme.radius set these attributes) */
++:root[data-eg-density="compact"] { --eg-control-height: 32px; --eg-row-height: 36px; }
++:root[data-eg-radius="sharp"] { --eg-radius-sm: 2px; --eg-radius-md: 4px; --eg-radius-lg: 6px; }
++:root[data-eg-radius="round"] { --eg-radius-sm: 8px; --eg-radius-md: 14px; --eg-radius-lg: 20px; }
++
++/* Accent: the browser writes the user's or profile's accent inline on :root (style="--eg-accent: ...")
++   at page load, so no rebuild is needed when the user changes it. Hover follows through color-mix().
++   In dark mode the browser writes the lighter shade of the chosen accent (contrast checked, design.md §1). */

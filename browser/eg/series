@@ -38,3 +38,9 @@ profiles/profile-color-titlebar.patch
 # profiles. startup-set's hunks sit next to link-rules' lines, so keep this order.
 profiles/link-rules.patch
 profiles/startup-set.patch
+# Build 5 lane 14 (P3-17): chrome://eg-memory and chrome://eg-shields (TypeScript + Lit pages with
+# MemoryPageHandler and ShieldsPageHandler from webui/eg-mojom.patch). paks registers both grds in
+# resource_ids.spec and chrome_paks.gni; the WebUI configs and factory binders join lane 2's registry.
+webui/eg-memory-shields-paks.patch
+webui/eg-memory-page.patch
+webui/eg-shields-page.patch

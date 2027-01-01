@@ -3,7 +3,8 @@
 // found in the LICENSE file.
 
 // Mojo interfaces for the Phase 2 EG pages (docs/architecture.md section 5.1):
-// chrome://eg-profiles, chrome://eg-welcome and chrome://settings/eg.
+// chrome://eg-profiles, chrome://eg-welcome, chrome://settings/eg (Phase 2),
+// chrome://eg-memory and chrome://eg-shields (P3-17).
 // Rule W2: each page makes one Get*() call on load; later changes arrive as
 // events on its Page interface, never by polling.
 
@@ -161,4 +162,130 @@ interface SettingsEgHandler {
 interface SettingsEgPage {
   // The look changed in another window or profile.
   OnThemeSettingsChanged(ThemeSettings settings);
+};
+
+// ---- chrome://eg-memory (P3-17) --------------------------------------------
+
+// Memory of one open profile. Renderer memory is counted for the profile
+// that owns the renderer; an incognito window counts for its parent profile.
+struct ProfileMemory {
+  string eg_profile_id;
+  string name;
+  // "#RRGGBB"; empty when the profile has no EG colour.
+  string color;
+  // Private memory footprint of the profile's renderers, in MB.
+  uint32 memory_mb;
+  uint32 tab_count;
+  uint32 sleeping_tab_count;
+  // True for the profile that owns this page.
+  bool is_current;
+};
+
+// A sleeping (discarded) tab (TabSleepState, architecture section 4.1).
+struct SleepingTab {
+  string eg_profile_id;
+  string title;
+  // Host only, for display; never the full URL.
+  string host;
+};
+
+struct MemoryPageData {
+  // Every browser process (browser, GPU, renderers, utilities), in MB.
+  uint32 total_mb;
+  // eg.memory.budget_mb; 0 while the pref is not registered yet.
+  uint32 budget_mb;
+  // eg.memory.budget_enabled.
+  bool budget_enabled;
+  // False when memory metrics were not available; the MB fields are 0 then.
+  bool metrics_available;
+  array<ProfileMemory> profiles;
+  array<SleepingTab> sleeping_tabs;
+};
+
+interface MemoryPageHandlerFactory {
+  CreateMemoryPageHandler(pending_remote<MemoryPage> page,
+                          pending_receiver<MemoryPageHandler> handler);
+};
+
+// Browser side of chrome://eg-memory.
+interface MemoryPageHandler {
+  // The one call on load.
+  GetPageData() => (MemoryPageData data);
+  // Main action: puts every background tab that may sleep to sleep (never
+  // the active, pinned, audible or capturing tab). Returns how many slept;
+  // fresh numbers follow on MemoryPage.OnPageDataChanged.
+  FreeMemoryNow() => (uint32 tabs_slept);
+};
+
+// Page side of chrome://eg-memory.
+interface MemoryPage {
+  // New numbers. The browser pushes them at most every 10 s while the page
+  // is open, and once after FreeMemoryNow(); the page never polls.
+  OnPageDataChanged(MemoryPageData data);
+};
+
+// ---- chrome://eg-shields (P3-17) -------------------------------------------
+
+// Values match the ShieldsSiteSetting.mode pref strings.
+enum ShieldsMode {
+  kStandard,
+  kStrict,
+  kOff,
+};
+
+// ShieldsSiteSetting (architecture section 4.1) plus its blocked count.
+struct ShieldsSite {
+  // Serialized origin, for example "https://electroglobal.in".
+  string origin;
+  ShieldsMode mode;
+  // Requests blocked on this site since the browser started.
+  uint32 blocked_count;
+  // Milliseconds since the Unix epoch; 0 when unknown.
+  double updated_at_ms;
+};
+
+// FilterList (architecture section 4.1) as the page shows it.
+struct FilterListInfo {
+  string id;
+  bool enabled;
+  uint32 size_kb;
+  // Milliseconds since the Unix epoch; 0 when never downloaded.
+  double last_updated_ms;
+};
+
+struct ShieldsPageData {
+  // eg.shields.enabled for this profile.
+  bool enabled;
+  // False until the network blocker reports counts; the counts are 0 then.
+  bool counts_available;
+  // Requests blocked in this profile since the browser started.
+  uint32 blocked_total;
+  // Sites with their own mode, newest change first.
+  array<ShieldsSite> sites;
+  array<FilterListInfo> filter_lists;
+  // eg.filters.update_hours.
+  uint32 update_hours;
+};
+
+interface ShieldsPageHandlerFactory {
+  CreateShieldsPageHandler(pending_remote<ShieldsPage> page,
+                           pending_receiver<ShieldsPageHandler> handler);
+};
+
+// Browser side of chrome://eg-shields.
+interface ShieldsPageHandler {
+  // The one call on load.
+  GetPageData() => (ShieldsPageData data);
+  // Main action: sets the Shields mode of one site. kStandard removes the
+  // site's entry (a missing origin means standard). False, and nothing
+  // saved, when `origin` is not an http or https origin.
+  SetSiteMode(string origin, ShieldsMode mode) => (bool success);
+  // Turns Shields on or off for the whole profile.
+  SetShieldsEnabled(bool enabled);
+};
+
+// Page side of chrome://eg-shields.
+interface ShieldsPage {
+  // A pref the page shows changed (in this or another window).
+  OnPageDataChanged(ShieldsPageData data);
 };

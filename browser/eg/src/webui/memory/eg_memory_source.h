@@ -1,0 +1,46 @@
+// Copyright 2026 Electro Global. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Where chrome://eg-memory gets its numbers (P3-17). The page handler talks
+// only to this small interface, so the tab sleeping service of P3-11 can
+// replace the default source without touching the page.
+
+#ifndef CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_SOURCE_H_
+#define CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_SOURCE_H_
+
+#include <cstdint>
+#include <memory>
+
+#include "base/functional/callback_forward.h"
+#include "chrome/browser/eg/webui/eg_pages.mojom.h"
+
+class Profile;
+
+namespace eg {
+
+class EgMemorySource {
+ public:
+  using SnapshotCallback = base::OnceCallback<void(mojom::MemoryPageDataPtr)>;
+
+  virtual ~EgMemorySource() = default;
+
+  // Builds the page data. `current` is the profile that owns the page; its
+  // entry gets is_current. Runs `callback` on the calling sequence, possibly
+  // later (the memory dump is asynchronous).
+  virtual void GetSnapshot(Profile* current, SnapshotCallback callback) = 0;
+
+  // Puts every background tab that may sleep to sleep and returns how many
+  // slept. Never the active, pinned (while eg.memory.never_sleep_pinned is
+  // on), audible or already sleeping tab.
+  virtual uint32_t SleepBackgroundTabs() = 0;
+};
+
+// Chromium's own numbers: the memory_instrumentation private footprint per
+// process, renderers mapped to profiles, and discards through the tab
+// lifecycle units.
+std::unique_ptr<EgMemorySource> CreateDefaultMemorySource();
+
+}  // namespace eg
+
+#endif  // CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_SOURCE_H_
