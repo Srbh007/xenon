@@ -1,0 +1,478 @@
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/BUILD.gn
+@@ -0,0 +1,30 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# chrome://eg-profiles (P2-14). Page pattern for every chrome://eg-* page:
++# this folder holds the WebUIController, its config and the Mojo handler;
++# resources/ holds the TypeScript + Lit page built by build_webui().
++source_set("profiles") {
++  # Why: only the registry (//chrome/browser/eg/webui:host) creates pages.
++  visibility = [ "//chrome/browser/eg/webui:host" ]
++  sources = [
++    "eg_profiles_page_handler.cc",
++    "eg_profiles_page_handler.h",
++    "eg_profiles_ui.cc",
++    "eg_profiles_ui.h",
++  ]
++  public_deps = [
++    "//base",
++    "//chrome/browser/eg/webui:mojo_bindings",
++    "//content/public/browser",
++    "//mojo/public/cpp/bindings",
++    "//ui/webui",
++  ]
++  deps = [
++    "//chrome/browser/eg/webui:hosts",
++    "//chrome/browser/eg/webui/profiles/resources:resources",
++    "//chrome/browser/eg/webui/shared",
++    "//chrome/browser/profiles:profile",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/eg_profiles_page_handler.cc
+@@ -0,0 +1,40 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/profiles/eg_profiles_page_handler.h"
++
++#include <utility>
++
++namespace eg::webui {
++
++// Scaffold (build 5 lane 2 job A): the Mojo wiring every EG page copies.
++// P2-14 (p5/profiles-page) fills in the data, the actions and the events.
++EgProfilesPageHandler::EgProfilesPageHandler(
++    Profile* profile,
++    mojo::PendingRemote<eg::mojom::ProfilesPage> page,
++    mojo::PendingReceiver<eg::mojom::ProfilesPageHandler> receiver)
++    : profile_(profile),
++      page_(std::move(page)),
++      receiver_(this, std::move(receiver)) {}
++
++EgProfilesPageHandler::~EgProfilesPageHandler() = default;
++
++void EgProfilesPageHandler::GetPageData(GetPageDataCallback callback) {
++  std::move(callback).Run(eg::mojom::ProfilesPageData::New());
++}
++
++void EgProfilesPageHandler::OpenProfile(const std::string& eg_profile_id) {}
++
++void EgProfilesPageHandler::UpdateProfile(eg::mojom::ProfileInfoPtr info,
++                                          UpdateProfileCallback callback) {
++  std::move(callback).Run(false);
++}
++
++void EgProfilesPageHandler::SetLinkRules(
++    std::vector<eg::mojom::LinkRulePtr> rules,
++    SetLinkRulesCallback callback) {
++  std::move(callback).Run(false);
++}
++
++}  // namespace eg::webui
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/eg_profiles_page_handler.h
+@@ -0,0 +1,52 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Browser side of chrome://eg-profiles (eg.mojom.ProfilesPageHandler,
++// docs/architecture.md section 5.1). One handler per open page.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_PAGE_HANDLER_H_
++#define CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_PAGE_HANDLER_H_
++
++#include <string>
++#include <vector>
++
++#include "base/memory/raw_ptr.h"
++#include "chrome/browser/eg/webui/eg_pages.mojom.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "mojo/public/cpp/bindings/remote.h"
++
++class Profile;
++
++namespace eg::webui {
++
++class EgProfilesPageHandler : public eg::mojom::ProfilesPageHandler {
++ public:
++  EgProfilesPageHandler(
++      Profile* profile,
++      mojo::PendingRemote<eg::mojom::ProfilesPage> page,
++      mojo::PendingReceiver<eg::mojom::ProfilesPageHandler> receiver);
++  EgProfilesPageHandler(const EgProfilesPageHandler&) = delete;
++  EgProfilesPageHandler& operator=(const EgProfilesPageHandler&) = delete;
++  ~EgProfilesPageHandler() override;
++
++  // eg::mojom::ProfilesPageHandler:
++  void GetPageData(GetPageDataCallback callback) override;
++  void OpenProfile(const std::string& eg_profile_id) override;
++  void UpdateProfile(eg::mojom::ProfileInfoPtr info,
++                     UpdateProfileCallback callback) override;
++  void SetLinkRules(std::vector<eg::mojom::LinkRulePtr> rules,
++                    SetLinkRulesCallback callback) override;
++
++ private:
++  // The profile that owns the page; outlives the WebUI and so this handler.
++  raw_ptr<Profile> profile_;
++  mojo::Remote<eg::mojom::ProfilesPage> page_;
++  mojo::Receiver<eg::mojom::ProfilesPageHandler> receiver_;
++};
++
++}  // namespace eg::webui
++
++#endif  // CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_PAGE_HANDLER_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/eg_profiles_ui.cc
+@@ -0,0 +1,62 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/profiles/eg_profiles_ui.h"
++
++#include <utility>
++
++#include "chrome/browser/eg/webui/eg_webui_hosts.h"
++#include "chrome/browser/eg/webui/profiles/eg_profiles_page_handler.h"
++#include "chrome/browser/eg/webui/shared/eg_webui_shared.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/grit/eg_profiles_resources.h"
++#include "chrome/grit/eg_profiles_resources_map.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/web_ui_data_source.h"
++#include "content/public/common/url_constants.h"
++#include "ui/webui/webui_util.h"
++
++namespace eg::webui {
++
++EgProfilesUIConfig::EgProfilesUIConfig()
++    : DefaultWebUIConfig(content::kChromeUIScheme, kProfilesHost) {}
++
++bool EgProfilesUIConfig::IsWebUIEnabled(
++    content::BrowserContext* browser_context) {
++  // Why not guest or incognito: their changes would be lost or would leak
++  // into real profiles. A temporary profile is a real profile: allowed.
++  const Profile* profile = Profile::FromBrowserContext(browser_context);
++  return profile && !profile->IsOffTheRecord() && !profile->IsGuestSession();
++}
++
++EgProfilesUI::EgProfilesUI(content::WebUI* web_ui)
++    : ui::MojoWebUIController(web_ui) {
++  content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
++      Profile::FromWebUI(web_ui), kProfilesHost);
++  // Why SetupWebUIDataSource: the Chromium default CSP with Trusted Types,
++  // which Lit needs, and every generated file of resources/.
++  // Why "::webui": inside eg::webui a bare "webui::" names this namespace.
++  ::webui::SetupWebUIDataSource(source, kEgProfilesResources,
++                              IDR_EG_PROFILES_EG_PROFILES_HTML);
++  AddSharedResources(source);
++}
++
++EgProfilesUI::~EgProfilesUI() = default;
++
++void EgProfilesUI::BindInterface(
++    mojo::PendingReceiver<eg::mojom::ProfilesPageHandlerFactory> receiver) {
++  factory_receiver_.reset();
++  factory_receiver_.Bind(std::move(receiver));
++}
++
++void EgProfilesUI::CreateProfilesPageHandler(
++    mojo::PendingRemote<eg::mojom::ProfilesPage> page,
++    mojo::PendingReceiver<eg::mojom::ProfilesPageHandler> handler) {
++  handler_ = std::make_unique<EgProfilesPageHandler>(
++      Profile::FromWebUI(web_ui()), std::move(page), std::move(handler));
++}
++
++WEB_UI_CONTROLLER_TYPE_IMPL(EgProfilesUI)
++
++}  // namespace eg::webui
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/eg_profiles_ui.h
+@@ -0,0 +1,67 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-profiles (P2-14): every Xenon profile with search, groups and
++// the link-rule editor. The controller serves the page and hands the page
++// its ProfilesPageHandler (eg_pages.mojom) through the factory.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_UI_H_
++#define CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_UI_H_
++
++#include <memory>
++
++#include "chrome/browser/eg/webui/eg_pages.mojom.h"
++#include "content/public/browser/webui_config.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "ui/webui/mojo_web_ui_controller.h"
++
++namespace content {
++class BrowserContext;
++class WebUI;
++}  // namespace content
++
++namespace eg::webui {
++
++class EgProfilesPageHandler;
++class EgProfilesUI;
++
++class EgProfilesUIConfig : public content::DefaultWebUIConfig<EgProfilesUI> {
++ public:
++  EgProfilesUIConfig();
++
++  // content::WebUIConfig:
++  bool IsWebUIEnabled(content::BrowserContext* browser_context) override;
++};
++
++class EgProfilesUI : public ui::MojoWebUIController,
++                     public eg::mojom::ProfilesPageHandlerFactory {
++ public:
++  explicit EgProfilesUI(content::WebUI* web_ui);
++  EgProfilesUI(const EgProfilesUI&) = delete;
++  EgProfilesUI& operator=(const EgProfilesUI&) = delete;
++  ~EgProfilesUI() override;
++
++  // Called by the binder registered in PopulateWebUIFrameBinders().
++  void BindInterface(
++      mojo::PendingReceiver<eg::mojom::ProfilesPageHandlerFactory> receiver);
++
++  // eg::mojom::ProfilesPageHandlerFactory:
++  void CreateProfilesPageHandler(
++      mojo::PendingRemote<eg::mojom::ProfilesPage> page,
++      mojo::PendingReceiver<eg::mojom::ProfilesPageHandler> handler) override;
++
++ private:
++  // Why reset on rebind: a reload makes a new page; the old pipe is gone.
++  mojo::Receiver<eg::mojom::ProfilesPageHandlerFactory> factory_receiver_{
++      this};
++  std::unique_ptr<EgProfilesPageHandler> handler_;
++
++  WEB_UI_CONTROLLER_TYPE_DECL();
++};
++
++}  // namespace eg::webui
++
++#endif  // CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_UI_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/resources/BUILD.gn
+@@ -0,0 +1,37 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++import("//ui/webui/resources/tools/build_webui.gni")
++
++# chrome://eg-profiles page (TypeScript + Lit). Outputs chrome/grit/
++# eg_profiles_resources*.h and eg_profiles_resources.pak; the grd has a
++# resource_ids.spec entry (webui/eg-webui-host.patch) and the pak is listed
++# in //chrome/browser/eg/webui/eg_webui_paks.gni.
++build_webui("build") {
++  grd_prefix = "eg_profiles"
++
++  static_files = [ "eg_profiles.html" ]
++
++  css_files = [ "eg_profiles_app.css" ]
++
++  ts_files = [
++    "browser_proxy.ts",
++    "eg_profiles_app.html.ts",
++    "eg_profiles_app.ts",
++  ]
++
++  mojo_files_deps =
++      [ "//chrome/browser/eg/webui:mojo_bindings_ts__generator" ]
++  mojo_files = [ "$root_gen_dir/chrome/browser/eg/webui/eg_pages.mojom-webui.ts" ]
++
++  ts_deps = [
++    "//third_party/lit/v3_0:build_ts",
++    "//ui/webui/resources/js:build_ts",
++    "//ui/webui/resources/mojo:build_ts",
++  ]
++
++  ts_composite = true
++
++  webui_context_type = "trusted"
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/resources/browser_proxy.ts
+@@ -0,0 +1,32 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The one Mojo connection of chrome://eg-profiles: the handler (calls) and
++// the callback router (events from the browser, rule W2).
++
++import {ProfilesPageCallbackRouter, ProfilesPageHandlerFactory, ProfilesPageHandlerRemote} from './eg_pages.mojom-webui.js';
++
++export class ProfilesBrowserProxy {
++  callbackRouter: ProfilesPageCallbackRouter;
++  handler: ProfilesPageHandlerRemote;
++
++  constructor() {
++    this.callbackRouter = new ProfilesPageCallbackRouter();
++    this.handler = new ProfilesPageHandlerRemote();
++    ProfilesPageHandlerFactory.getRemote().createProfilesPageHandler(
++        this.callbackRouter.$.bindNewPipeAndPassRemote(),
++        this.handler.$.bindNewPipeAndPassReceiver());
++  }
++
++  static getInstance(): ProfilesBrowserProxy {
++    return instance || (instance = new ProfilesBrowserProxy());
++  }
++
++  // Why: tests swap in a fake proxy.
++  static setInstance(proxy: ProfilesBrowserProxy) {
++    instance = proxy;
++  }
++}
++
++let instance: ProfilesBrowserProxy|null = null;
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/resources/eg_profiles.html
+@@ -0,0 +1,13 @@
++<!doctype html>
++<html lang="$i18n{language}" dir="$i18n{textdirection}">
++  <head>
++    <meta charset="utf-8">
++    <title>Profiles</title>
++    <link rel="stylesheet" href="eg-shared/tokens.css">
++    <link rel="stylesheet" href="eg-shared/global.css">
++  </head>
++  <body>
++    <eg-profiles-app></eg-profiles-app>
++    <script type="module" src="eg_profiles_app.js"></script>
++  </body>
++</html>
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/resources/eg_profiles_app.css
+@@ -0,0 +1,28 @@
++/* Copyright 2026 Electro Global. All rights reserved.
++ * Use of this source code is governed by a BSD-style license that can be
++ * found in the LICENSE file. */
++
++/* #css_wrapper_metadata_start
++ * #type=style-lit
++ * #css_wrapper_metadata_end */
++
++/* chrome://eg-profiles styles. Tokens only (rule W1): every value is a
++   var(--eg-*) from eg-shared/tokens.css, which the document loads; custom
++   properties inherit into this shadow root. */
++
++:host {
++  display: block;
++  color: var(--eg-text);
++  font-family: var(--eg-font-ui);
++}
++
++.page {
++  max-width: var(--eg-page-max);
++  margin: 0 auto;
++  padding: var(--eg-space-6) var(--eg-space-5);
++}
++
++.muted {
++  color: var(--eg-text-muted);
++  font-size: var(--eg-size-sm);
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/resources/eg_profiles_app.html.ts
+@@ -0,0 +1,18 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++import {html} from '//resources/lit/v3_0/lit.rollup.js';
++
++import type {EgProfilesAppElement} from './eg_profiles_app.js';
++
++export function getHtml(this: EgProfilesAppElement) {
++  // clang-format off
++  return html`
++<main class="page">
++  <h1>Profiles</h1>
++  ${this.data_ === null ? html`<p class="muted" role="status">Loading…</p>` :
++    html`<p class="muted">${this.data_.profiles.length} profiles</p>`}
++</main>`;
++  // clang-format on
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/resources/eg_profiles_app.ts
+@@ -0,0 +1,66 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// <eg-profiles-app>: the root of chrome://eg-profiles. Makes the one
++// GetPageData() call on load and then follows OnPageDataChanged (rule W2).
++
++import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
++
++import {ProfilesBrowserProxy} from './browser_proxy.js';
++import type {ProfilesPageData} from './eg_pages.mojom-webui.js';
++import {getCss} from './eg_profiles_app.css.js';
++import {getHtml} from './eg_profiles_app.html.js';
++
++export class EgProfilesAppElement extends CrLitElement {
++  static get is() {
++    return 'eg-profiles-app';
++  }
++
++  static override get styles() {
++    return getCss();
++  }
++
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  static override get properties() {
++    return {
++      data_: {type: Object},
++    };
++  }
++
++  // Why null: null is the loading state (rule W3).
++  protected accessor data_: ProfilesPageData|null = null;
++  private proxy_: ProfilesBrowserProxy = ProfilesBrowserProxy.getInstance();
++  private listenerId_: number|null = null;
++
++  override connectedCallback() {
++    super.connectedCallback();
++    this.listenerId_ =
++        this.proxy_.callbackRouter.onPageDataChanged.addListener(
++            (data: ProfilesPageData) => {
++              this.data_ = data;
++            });
++    this.proxy_.handler.getPageData().then(({data}) => {
++      this.data_ = data;
++    });
++  }
++
++  override disconnectedCallback() {
++    super.disconnectedCallback();
++    if (this.listenerId_ !== null) {
++      this.proxy_.callbackRouter.removeListener(this.listenerId_);
++      this.listenerId_ = null;
++    }
++  }
++}
++
++declare global {
++  interface HTMLElementTagNameMap {
++    'eg-profiles-app': EgProfilesAppElement;
++  }
++}
++
++customElements.define(EgProfilesAppElement.is, EgProfilesAppElement);

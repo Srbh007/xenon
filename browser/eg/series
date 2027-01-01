@@ -38,3 +38,9 @@ profiles/profile-color-titlebar.patch
 # profiles. startup-set's hunks sit next to link-rules' lines, so keep this order.
 profiles/link-rules.patch
 profiles/startup-set.patch
+# Build 5 lane 2 (B5-D5, P2-14). eg-webui-host: the one registry of chrome://eg-* pages
+# (chrome/browser/eg/webui/eg_webui_configs.cc) called from RegisterChromeWebUIConfigs() and
+# PopulateChromeWebUIFrameBinders(), the shared tokens.css/global.css pak, the pak list
+# (eg_webui_paks.gni) and resource_ids for all five pages. eg-profiles-page: chrome://eg-profiles.
+webui/eg-webui-host.patch
+webui/eg-profiles-page.patch
