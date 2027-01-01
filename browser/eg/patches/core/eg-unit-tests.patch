@@ -1,0 +1,44 @@
+--- a/chrome/test/BUILD.gn
++++ b/chrome/test/BUILD.gn
+@@ -2516,6 +2516,7 @@
+     "//chrome/browser/digital_credentials:unit_tests",
+     "//chrome/browser/downgrade:unit_tests",
+     "//chrome/browser/download:unit_tests",
++    "//chrome/browser/eg:unit_tests",
+     "//chrome/browser/engagement:unit_tests",
+     "//chrome/browser/enterprise:unit_tests",
+     "//chrome/browser/enterprise/client_certificates:unit_tests",
+--- /dev/null
++++ b/chrome/browser/eg/BUILD.gn
+@@ -0,0 +1,31 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# Every EG unit test target, linked into //chrome/test:unit_tests by
++# core/eg-unit-tests.patch (one dep there, the list here). A new EG
++# unit_tests target adds one line below.
++group("unit_tests") {
++  testonly = true
++  deps = [
++    "//chrome/browser/eg/capture:unit_tests",
++    "//chrome/browser/eg/clean_links:unit_tests",
++    "//chrome/browser/eg/importer:unit_tests",
++    "//chrome/browser/eg/links:unit_tests",
++    "//chrome/browser/eg/memory:unit_tests",
++    "//chrome/browser/eg/passwords:unit_tests",
++    "//chrome/browser/eg/profile_lock:unit_tests",
++    "//chrome/browser/eg/ram_meter:unit_tests",
++    "//chrome/browser/eg/settings:unit_tests",
++    "//chrome/browser/eg/shields/cosmetic:unit_tests",
++    "//chrome/browser/eg/shields/net:unit_tests",
++    "//chrome/browser/eg/shields/test:unit_tests",
++    "//chrome/browser/eg/shields_ui:unit_tests",
++    "//chrome/browser/eg/switcher:unit_tests",
++    "//chrome/browser/eg/sync:unit_tests",
++    "//chrome/browser/eg/toolbar:unit_tests",
++    "//chrome/browser/eg/ui:unit_tests",
++    "//chrome/browser/eg/webui/account:unit_tests",
++    "//chrome/browser/eg/webui/shields:unit_tests",
++  ]
++}

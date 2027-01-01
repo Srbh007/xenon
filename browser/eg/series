@@ -174,3 +174,6 @@ tabs/full-page-screenshot.patch
 ui/webui-look.patch
 ui/theme-mode.patch
 ui/picker-ntp-look.patch
+# Build 5 join: every EG unit_tests target (group //chrome/browser/eg:unit_tests in
+# chrome/browser/eg/BUILD.gn) linked into //chrome/test:unit_tests with one dep.
+core/eg-unit-tests.patch
