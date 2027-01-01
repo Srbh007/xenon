@@ -15,11 +15,15 @@
   (and their children), then stops exactly those processes by PID. Safety:
   - -Exe must be a full path to an exe whose ProductName is "Xenon"; any other
     browser (Chrome, Edge, ...) is refused, so the owner's browsers never start.
-  - -UserDataDir must sit under the Windows temp folder, must not be a link,
-    and must be empty or carry this harness's marker file. Real profile folders
-    are never read or written.
-  - Nothing is stopped by name; only PIDs this run started, checked by their
-    creation time, so a reused PID or another open Xenon is never touched.
+  - -UserDataDir must sit under the Windows temp folder (8.3 names expanded),
+    must not be or contain a link, and must be empty or carry this harness's
+    marker file. It never reads or writes real browser profile folders; only
+    its own throwaway folder under %TEMP%.
+  - -Url accepts only http, https, file and about addresses; they follow a
+    "--" so no address can act as a switch.
+  - Nothing is stopped by name; only PIDs this run started and their children
+    (same exe, parent still alive with the recorded creation time), so a reused
+    PID or another open Xenon is never touched.
 
   Exit codes: 0 = report written, 2 = scripted input refused (nothing started),
   3 = the browser is not running, 4 = the scripted build exited on its own.
@@ -77,6 +81,46 @@ function Stop-Refused([string]$Why) {
     exit 2
 }
 
+# Full path with 8.3 parts (such as PROGRA~1) expanded; the missing tail is kept as given.
+function Get-LongPath([string]$Path) {
+    if (-not ('EgHarness.Native' -as [type])) {
+        Add-Type -Namespace EgHarness -Name Native -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern uint GetLongPathName(string shortPath, System.Text.StringBuilder longPath, uint size);
+'@
+    }
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $head = $full
+    $tail = ''
+    while ($head -and -not (Test-Path -LiteralPath $head)) {
+        $tail = '\' + (Split-Path -Leaf $head) + $tail
+        $head = Split-Path -Parent $head
+    }
+    if (-not $head) { return $full }
+    $sb = New-Object Text.StringBuilder 1024
+    $n = [EgHarness.Native]::GetLongPathName($head, $sb, 1024)
+    if ($n -eq 0 -or $n -ge 1024) { return $full }
+    return $sb.ToString().TrimEnd('\') + $tail
+}
+
+# True when any folder or file inside $Dir is a junction or symlink. Walks with
+# .NET and never descends into a link.
+function Test-LinkInside([string]$Dir) {
+    foreach ($e in [IO.Directory]::GetFileSystemEntries($Dir)) {
+        $attr = [IO.File]::GetAttributes($e)
+        if ($attr -band [IO.FileAttributes]::ReparsePoint) { return $true }
+        if (($attr -band [IO.FileAttributes]::Directory) -and (Test-LinkInside $e)) { return $true }
+    }
+    return $false
+}
+
+# Only http, https, file and about addresses; nothing that could be read as a
+# switch or break the quoting (no leading '-', no quote, space or trailing '\').
+function Test-SafeUrl([string]$Value) {
+    if ($Value -notmatch '^(?:(?:https?|file)://[^\s"]+|about:[a-z-]+)$') { return $false }
+    return -not $Value.EndsWith('\')
+}
+
 # True when $Path or a folder above it (up to $Stop) is a junction or symlink.
 function Test-LinkOnPath([string]$Path, [string]$Stop) {
     $p = $Path
@@ -96,10 +140,11 @@ function Assert-ScriptedInput {
     if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { Stop-Refused "-Exe not found: $Exe" }
     $product = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe).ProductName
     if ($product -ne 'Xenon') { Stop-Refused "-Exe is not a Xenon build (ProductName '$product')" }
+    foreach ($u in $Url) { if (-not (Test-SafeUrl $u)) { Stop-Refused "-Url '$u' is not an http, https, file or about address" } }
 
     if (-not $UserDataDir -or -not [IO.Path]::IsPathRooted($UserDataDir)) { Stop-Refused '-UserDataDir must be a full path' }
-    $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
-    $dir = [IO.Path]::GetFullPath($UserDataDir).TrimEnd('\')
+    $temp = (Get-LongPath ([IO.Path]::GetTempPath())) + '\'
+    $dir = Get-LongPath $UserDataDir
     if (-not $dir.StartsWith($temp, [StringComparison]::OrdinalIgnoreCase) -or $dir.Length -le $temp.Length) {
         Stop-Refused "-UserDataDir must be a folder inside the temp folder ($temp)"
     }
@@ -109,26 +154,37 @@ function Assert-ScriptedInput {
         $items = @(Get-ChildItem -LiteralPath $dir -Force)
         $marked = Test-Path -LiteralPath (Join-Path $dir $markerName) -PathType Leaf
         if ($items.Count -gt 0 -and -not $marked) { Stop-Refused '-UserDataDir is not empty and was not made by this harness' }
+        if (Test-LinkInside $dir) { Stop-Refused '-UserDataDir contains a link' }
     }
     return $dir
 }
 
-# Adds every live child of a known process (created after its parent) to
-# $script:Ours. Called often so a short-lived middle process is not missed.
-function Update-Ours {
-    $all = @(Get-CimInstance Win32_Process)
+# Adds to $Ours (pid -> creation time) every process in $All whose parent is
+# in $Ours AND still alive in $All with the recorded creation time (so a freed,
+# reused PID adopts nothing) AND that runs $ExePath. Pure: tested on its own.
+function Add-OwnChildren([object[]]$All, [hashtable]$Ours, [string]$ExePath) {
+    $live = @{}
+    foreach ($p in $All) { $live[[int]$p.ProcessId] = $p.CreationDate }
     $added = $true
     while ($added) {
         $added = $false
-        foreach ($p in $all) {
+        foreach ($p in $All) {
             $id = [int]$p.ProcessId
             $parent = [int]$p.ParentProcessId
-            if ($script:Ours.ContainsKey($id) -or -not $script:Ours.ContainsKey($parent)) { continue }
-            if ($p.CreationDate -lt $script:Ours[$parent]) { continue }
-            $script:Ours[$id] = $p.CreationDate
+            if ($Ours.ContainsKey($id) -or -not $Ours.ContainsKey($parent)) { continue }
+            if (-not $live.ContainsKey($parent) -or $live[$parent] -ne $Ours[$parent]) { continue }
+            if ($p.CreationDate -lt $Ours[$parent]) { continue }
+            if (-not [string]::Equals([string]$p.ExecutablePath, $ExePath, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $Ours[$id] = $p.CreationDate
             $added = $true
         }
     }
+}
+
+# Called often so a short-lived middle process is not missed.
+function Update-Ours {
+    $all = @(Get-CimInstance Win32_Process)
+    Add-OwnChildren $all $script:Ours $script:ExeLong
     return $all
 }
 
@@ -284,18 +340,19 @@ function Wait-Updating([int]$Seconds) {
 
 if ($Scripted) {
     $dataDir = Assert-ScriptedInput
+    $script:ExeLong = Get-LongPath $Exe
     New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
     [IO.File]::WriteAllText((Join-Path $dataDir $markerName), "Made by tests/ram/ram-harness.ps1. Safe to delete.`r`n")
     $tabArgs = @()
-    for ($t = 0; $t -lt $Tabs; $t++) { $tabArgs += '"' + $Url[$t % $Url.Count].Replace('"', '%22') + '"' }
+    for ($t = 0; $t -lt $Tabs; $t++) { $tabArgs += '"' + $Url[$t % $Url.Count] + '"' }
     $taken = $null
     try {
         for ($n = 1; $n -le $Profiles; $n++) {
             # The first start owns the user-data folder; later starts hand their
             # profile and tabs to it and exit (Chromium's process singleton).
             $procArgs = @("--user-data-dir=`"$dataDir`"", "--profile-directory=`"Profile $n`"",
-                '--no-first-run', '--no-default-browser-check') + $tabArgs
-            $proc = Start-Process -FilePath $Exe -ArgumentList ($procArgs -join ' ') -PassThru
+                '--no-first-run', '--no-default-browser-check', '--') + $tabArgs
+            $proc = Start-Process -FilePath $script:ExeLong -ArgumentList ($procArgs -join ' ') -PassThru
             $cim = Get-CimInstance Win32_Process -Filter "ProcessId=$($proc.Id)"
             if ($null -ne $cim) { $script:Ours[[int]$proc.Id] = $cim.CreationDate }
             if ($n -lt $Profiles) { Wait-Updating $LaunchGapSec }
@@ -306,10 +363,15 @@ if ($Scripted) {
     finally {
         Stop-Ours
         if (-not $KeepUserData -and (Test-Path -LiteralPath (Join-Path $dataDir $markerName))) {
-            for ($i = 0; $i -lt 10; $i++) {
-                Remove-Item -LiteralPath $dataDir -Recurse -Force -ErrorAction SilentlyContinue
-                if (-not (Test-Path -LiteralPath $dataDir)) { break }
-                Start-Sleep -Milliseconds 500
+            # Rescan first: a link inside would let a recursive delete reach
+            # outside the test folder, so then the folder is left in place.
+            if (Test-LinkInside $dataDir) { Write-Warning "Left in place (contains a link): $dataDir" }
+            else {
+                for ($i = 0; $i -lt 10; $i++) {
+                    try { [IO.Directory]::Delete($dataDir, $true) } catch { }
+                    if (-not (Test-Path -LiteralPath $dataDir)) { break }
+                    Start-Sleep -Milliseconds 500
+                }
             }
         }
     }

@@ -106,6 +106,57 @@ Describe 'ram-harness scripted mode (P3-18)' {
         @(Get-ChildItem $d -Force).Count | Should Be 1
         (Get-FakeProcess $fake).Count | Should Be 0
     }
+    It 'refuses -Url values that are not http, https, file or about (no switch injection)' {
+        foreach ($bad in @('javascript:alert(1)', 'https://a.test/x\', 'https://a.test/ --user-data-dir=x', '--user-data-dir=x')) {
+            $r = Invoke-Script $script ($base + @('-Exe', $fake, '-UserDataDir', (Join-Path $t 'u-url'), '-Url', $bad))
+            $r.Code | Should Be 2
+            $r.Text | Should Match 'is not an http, https, file or about address'
+        }
+        Test-Path (Join-Path $t 'u-url') | Should Be $false
+        # A quote cannot survive the powershell -File hop above, so check it directly.
+        $ast = [Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$null)
+        $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-SafeUrl' }, $true)
+        . ([scriptblock]::Create($fn.Extent.Text))
+        Test-SafeUrl 'about:blank"x' | Should Be $false
+        Test-SafeUrl 'file:///C:/pages/a.html' | Should Be $true
+    }
+    It 'refuses a reused harness folder that contains a link, and leaves the link target alone' {
+        $d = Join-Path $t 'u-link'
+        $target = Join-Path $t 'link-target'
+        New-Item -ItemType Directory -Path $d, $target | Out-Null
+        [IO.File]::WriteAllText((Join-Path $d '.xenon-ram-harness'), 'x')
+        [IO.File]::WriteAllText((Join-Path $target 'keep.txt'), 'x')
+        cmd /c mklink /J (Join-Path $d 'j') $target | Out-Null
+        $r = Invoke-Script $script ($base + @('-Exe', $fake, '-UserDataDir', $d))
+        $r.Code | Should Be 2
+        $r.Text | Should Match 'contains a link'
+        Test-Path (Join-Path $target 'keep.txt') | Should Be $true
+        [IO.Directory]::Delete((Join-Path $d 'j'))
+    }
+    It 'Add-OwnChildren adopts a child only of a live parent with the recorded start time and the same exe' {
+        $ast = [Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$null)
+        $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Add-OwnChildren' }, $true)
+        . ([scriptblock]::Create($fn.Extent.Text))
+        $t0 = Get-Date '2027-01-01T10:00:00'
+        $exe = 'C:\x\chrome.exe'
+        function P($id, $parent, $start, $path) { New-Object psobject -Property @{ ProcessId = $id; ParentProcessId = $parent; CreationDate = $start; ExecutablePath = $path } }
+        # PID 100 was ours but exited; an unrelated process reused it (new start time) and has a child.
+        $ours = @{ 100 = $t0 }
+        Add-OwnChildren @((P 100 1 $t0.AddMinutes(5) $exe), (P 200 100 $t0.AddMinutes(6) $exe)) $ours $exe
+        $ours.ContainsKey(200) | Should Be $false
+        # Parent gone from the list: nothing adopted.
+        $ours = @{ 100 = $t0 }
+        Add-OwnChildren @((P 200 100 $t0.AddMinutes(1) $exe)) $ours $exe
+        $ours.ContainsKey(200) | Should Be $false
+        # Live parent with the recorded time, but the child runs another exe.
+        $ours = @{ 100 = $t0 }
+        Add-OwnChildren @((P 100 1 $t0 $exe), (P 200 100 $t0.AddMinutes(1) 'C:\y\chrome.exe')) $ours $exe
+        $ours.ContainsKey(200) | Should Be $false
+        # The real case: live parent, same exe, grandchild too.
+        $ours = @{ 100 = $t0 }
+        Add-OwnChildren @((P 300 200 $t0.AddMinutes(2) $exe), (P 100 1 $t0 $exe), (P 200 100 $t0.AddMinutes(1) $exe)) $ours $exe
+        ($ours.ContainsKey(200) -and $ours.ContainsKey(300)) | Should Be $true
+    }
     It 'runs 2 profiles x 3 tabs, measures only its own processes, stops only them' {
         # A process the harness did not start: it must survive the run.
         $other = Start-Process -FilePath $fake -ArgumentList '--type=renderer' -PassThru
@@ -126,6 +177,8 @@ Describe 'ram-harness scripted mode (P3-18)' {
             $starts.Count | Should Be 2
             ($starts -join "`n") | Should Match '--profile-directory=Profile 2'
             @([regex]::Matches($starts[0], 'about:blank')).Count | Should Be 3
+            # The addresses follow a '--', so none can be read as a switch.
+            $starts[0] | Should Match "(?m)^--\r?\nabout:blank"
             $left = @(Get-FakeProcess $fake)
             $left.Count | Should Be 1
             $left[0].ProcessId | Should Be $other.Id
