@@ -107,3 +107,11 @@ memory/cache-cap.patch
 # so keep this order.
 memory/ram-meter.patch
 ui/toolbar-layout.patch
+# Build 5 lane 13 (P5-01, P5-02; P5-03 is data only: easylist-cookie in resources/filters/lists.json
+# and kDefaultFilterLists). site-shields-ui adds the per-site Shields row (Standard, Strict, Off and
+# the blocked count) to the page info bubble the address bar's site button opens (eg.shields.sites);
+# the blocker sets the count through eg::shields_ui::SetBlockedCountProvider(). clean-links strips
+# utm_*, fbclid, gclid and similar when a URL is copied from the omnibox or with "Copy link address"
+# (eg.shields.clean_links). clean-links must follow profiles/link-rules.patch (shared context lines).
+shields/site-shields-ui.patch
+shields/clean-links.patch

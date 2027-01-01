@@ -1,0 +1,351 @@
+--- a/chrome/browser/renderer_context_menu/BUILD.gn
++++ b/chrome/browser/renderer_context_menu/BUILD.gn
+@@ -113,6 +113,9 @@
+     ]
+ 
+     deps += [
++      # Xenon (P5-02). Why first, not sorted: other EG deps go next to
++      # eg/links, and hunks that share context lines fail to apply.
++      "//chrome/browser/eg/clean_links",
+       "//chrome/app:command_ids",
+       "//chrome/app:generated_resources",
+       "//chrome/browser:browser_features",
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -175,6 +175,9 @@
+ #include "chrome/common/webui_url_constants.h"
+ #include "chrome/grit/branded_strings.h"
+ #include "chrome/grit/generated_resources.h"
++// Xenon (P5-02). Why here, not sorted: other EG includes go next to
++// eg/links, and hunks that share context lines fail to apply.
++#include "chrome/browser/eg/clean_links/eg_clean_links.h"
+ #include "components/autofill/content/browser/content_autofill_client.h"
+ #include "components/autofill/content/browser/content_autofill_driver.h"
+ #include "components/autofill/core/browser/suggestions/suggestion_hiding_reason.h"
+@@ -4064,7 +4067,12 @@
+       break;
+ 
+     case IDC_CONTENT_CONTEXT_COPYLINKLOCATION:
+-      WriteURLToClipboard(params_.unfiltered_link_url, id);
++      // Xenon (P5-02, DM8): "Copy link address" drops tracking parameters
++      // when eg.shields.clean_links is on.
++      WriteURLToClipboard(
++          eg::clean_links::CleanUrlForCopy(GetProfile()->GetPrefs(),
++                                           params_.unfiltered_link_url),
++          id);
+       break;
+ 
+     case IDC_CONTENT_CONTEXT_ADD_LINK_TO_READING_LIST: {
+--- a/chrome/browser/ui/views/omnibox/BUILD.gn
++++ b/chrome/browser/ui/views/omnibox/BUILD.gn
+@@ -140,6 +140,7 @@
+     "//chrome/app/vector_icons",
+     "//chrome/browser:file_select_helper",
+     "//chrome/browser/autocomplete:aim_eligibility_service",
++    "//chrome/browser/eg/clean_links",
+     "//chrome/browser/external_protocol",
+     "//chrome/browser/glic",
+     "//chrome/browser/history_clusters",
+--- a/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
++++ b/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
+@@ -35,6 +35,7 @@
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/autocomplete/aim_eligibility_service_factory.h"
+ #include "chrome/browser/command_updater.h"
++#include "chrome/browser/eg/clean_links/eg_clean_links.h"
+ #include "chrome/browser/external_protocol/external_protocol_handler.h"
+ #include "chrome/browser/history_clusters/history_clusters_tab_helper.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -2479,6 +2480,12 @@
+   bool write_url = false;
+   controller()->edit_model()->AdjustTextForCopy(GetSelectedRange().GetMin(),
+                                                 text, &url, &write_url);
++  // Xenon (P5-02, DM8): a copied page URL loses its tracking parameters
++  // (utm_*, fbclid, gclid...) when eg.shields.clean_links is on.
++  if (write_url) {
++    eg::clean_links::CleanOmniboxCopy(controller()->client()->GetPrefs(), &url,
++                                      text);
++  }
+   if (IsSelectAll()) {
+     UMA_HISTOGRAM_COUNTS_1M(OmniboxEditModel::kCutOrCopyAllTextHistogram, 1);
+ 
+--- /dev/null
++++ b/chrome/browser/eg/clean_links/BUILD.gn
+@@ -0,0 +1,35 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# Xenon clean links (P5-02, DM8): strips tracking parameters from copied
++# links. Used by the omnibox copy path and the "Copy link address" menu item.
++source_set("clean_links") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_clean_links.cc",
++    "eg_clean_links.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [
++    "//chrome/browser/eg/prefs",
++    "//components/prefs",
++    "//url",
++  ]
++}
++
++# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
++# comes later; the target is ready for that one-line dep.
++source_set("unit_tests") {
++  testonly = true
++  sources = [ "eg_clean_links_unittest.cc" ]
++  deps = [
++    ":clean_links",
++    "//base",
++    "//chrome/browser/eg/prefs",
++    "//components/prefs:test_support",
++    "//testing/gtest",
++    "//url",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/clean_links/eg_clean_links.cc
+@@ -0,0 +1,107 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/clean_links/eg_clean_links.h"
++
++#include <algorithm>
++#include <iterator>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/strings/string_split.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/pref_service.h"
++#include "url/gurl.h"
++
++namespace eg::clean_links {
++
++namespace {
++
++// Click ids and mail-campaign ids that only identify the visit for a tracker;
++// removing them never changes the page. utm_* is matched by prefix below.
++constexpr std::string_view kTrackingParams[] = {
++    "_hsenc", "_hsmi", "_openstat", "dclid", "fbclid", "gbraid", "gclid",
++    "gclsrc", "igsh", "igshid", "li_fat_id", "mc_cid", "mc_eid", "mkt_tok",
++    "msclkid", "oly_anon_id", "oly_enc_id", "rb_clickid", "srsltid", "ttclid",
++    "twclid", "vero_conv", "vero_id", "wbraid", "wickedid", "yclid",
++};
++
++constexpr std::string_view kUtmPrefix = "utm_";
++
++// Whether the pref allows cleaning. Why a null check: unit tests and early
++// startup paths may have no profile prefs.
++bool IsEnabled(const PrefService* prefs) {
++  return prefs && prefs->GetBoolean(eg::pref_names::kShieldsCleanLinks);
++}
++
++}  // namespace
++
++bool IsTrackingParam(std::string_view key) {
++  const std::string lower = base::ToLowerASCII(key);
++  if (lower.starts_with(kUtmPrefix)) {
++    return true;
++  }
++  return std::ranges::find(kTrackingParams, std::string_view(lower)) !=
++         std::end(kTrackingParams);
++}
++
++GURL StripTrackingParams(const GURL& url) {
++  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || !url.has_query()) {
++    return url;
++  }
++  const std::string query(url.query());
++  std::vector<std::string_view> kept;
++  bool removed = false;
++  for (std::string_view part : base::SplitStringPiece(
++           query, "&", base::KEEP_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++    // Why the raw key: the bytes of kept parameters must stay exactly as the
++    // site wrote them, so nothing is decoded and re-encoded.
++    const std::string_view key = part.substr(0, part.find('='));
++    if (IsTrackingParam(key)) {
++      removed = true;
++    } else {
++      kept.push_back(part);
++    }
++  }
++  if (!removed) {
++    return url;
++  }
++  const std::string new_query = base::JoinString(kept, "&");
++  GURL::Replacements replacements;
++  if (new_query.empty()) {
++    replacements.ClearQuery();
++  } else {
++    replacements.SetQueryStr(new_query);
++  }
++  return url.ReplaceComponents(replacements);
++}
++
++GURL CleanUrlForCopy(const PrefService* prefs, const GURL& url) {
++  return IsEnabled(prefs) ? StripTrackingParams(url) : url;
++}
++
++void CleanOmniboxCopy(const PrefService* prefs,
++                      GURL* url,
++                      std::u16string* text) {
++  if (!url || !text || !IsEnabled(prefs)) {
++    return;
++  }
++  // Why parse `text`, not trust `url`: for a partial selection `url` is the
++  // omnibox's guess, and rewriting the text would change what was selected.
++  const GURL typed(base::UTF16ToUTF8(*text));
++  if (!typed.is_valid() || !typed.SchemeIsHTTPOrHTTPS()) {
++    return;
++  }
++  const GURL clean = StripTrackingParams(typed);
++  if (clean == typed) {
++    return;
++  }
++  *url = clean;
++  *text = base::UTF8ToUTF16(clean.spec());
++}
++
++}  // namespace eg::clean_links
+--- /dev/null
++++ b/chrome/browser/eg/clean_links/eg_clean_links.h
+@@ -0,0 +1,44 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) clean links (P5-02, DM8, F41): when a link is copied from the
++// address bar or with "Copy link address", tracking parameters (utm_*,
++// fbclid, gclid and similar) are removed, so a shared link carries no
++// tracking junk and still opens the same page. Profile pref
++// eg.shields.clean_links (default true) turns it off.
++
++#ifndef CHROME_BROWSER_EG_CLEAN_LINKS_EG_CLEAN_LINKS_H_
++#define CHROME_BROWSER_EG_CLEAN_LINKS_EG_CLEAN_LINKS_H_
++
++#include <string>
++#include <string_view>
++
++class GURL;
++class PrefService;
++
++namespace eg::clean_links {
++
++// True when `key` (a query parameter name, any case) is a known tracking
++// parameter: every utm_* name, plus click ids such as fbclid and gclid.
++bool IsTrackingParam(std::string_view key);
++
++// Returns `url` without its tracking query parameters. Other parameters keep
++// their order and their exact bytes; an emptied query is removed. Only
++// http(s) URLs change; any other URL is returned as it is.
++GURL StripTrackingParams(const GURL& url);
++
++// StripTrackingParams() when eg.shields.clean_links is on in `prefs`;
++// otherwise (or when `prefs` is null) `url` unchanged.
++GURL CleanUrlForCopy(const PrefService* prefs, const GURL& url);
++
++// Address bar copy: when `text` is a whole http(s) URL with tracking
++// parameters and the pref is on, rewrites `text` and `url` to the clean
++// URL. A partial selection or search text is left alone.
++void CleanOmniboxCopy(const PrefService* prefs,
++                      GURL* url,
++                      std::u16string* text);
++
++}  // namespace eg::clean_links
++
++#endif  // CHROME_BROWSER_EG_CLEAN_LINKS_EG_CLEAN_LINKS_H_
+--- /dev/null
++++ b/chrome/browser/eg/clean_links/eg_clean_links_unittest.cc
+@@ -0,0 +1,82 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Tests for clean links (P5-02): which parameters go, which stay, and that
++// the pref switches it off.
++
++#include "chrome/browser/eg/clean_links/eg_clean_links.h"
++
++#include <string>
++
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/testing_pref_service.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "url/gurl.h"
++
++namespace eg::clean_links {
++
++namespace {
++
++std::string Strip(const std::string& spec) {
++  return StripTrackingParams(GURL(spec)).spec();
++}
++
++}  // namespace
++
++TEST(EgCleanLinksTest, KnowsTrackingParams) {
++  EXPECT_TRUE(IsTrackingParam("utm_source"));
++  EXPECT_TRUE(IsTrackingParam("UTM_Campaign"));
++  EXPECT_TRUE(IsTrackingParam("fbclid"));
++  EXPECT_TRUE(IsTrackingParam("gclid"));
++  EXPECT_FALSE(IsTrackingParam("id"));
++  EXPECT_FALSE(IsTrackingParam("utm"));
++  EXPECT_FALSE(IsTrackingParam(""));
++}
++
++TEST(EgCleanLinksTest, RemovesOnlyTrackingParams) {
++  EXPECT_EQ("https://shop.test/p?id=7&color=red",
++            Strip("https://shop.test/p?utm_source=wa&id=7&fbclid=x&color=red"));
++  EXPECT_EQ("https://shop.test/p#top",
++            Strip("https://shop.test/p?gclid=1&utm_medium=cpc#top"));
++  // Why: kept parameters keep their exact bytes and order.
++  EXPECT_EQ("https://shop.test/s?q=a%20b&flag",
++            Strip("https://shop.test/s?q=a%20b&utm_term=z&flag"));
++}
++
++TEST(EgCleanLinksTest, LeavesCleanAndNonHttpUrlsAlone) {
++  EXPECT_EQ("https://shop.test/p?id=7", Strip("https://shop.test/p?id=7"));
++  EXPECT_EQ("https://shop.test/", Strip("https://shop.test/"));
++  EXPECT_EQ("ftp://files.test/a?utm_source=x",
++            Strip("ftp://files.test/a?utm_source=x"));
++}
++
++TEST(EgCleanLinksTest, PrefTurnsItOff) {
++  TestingPrefServiceSimple prefs;
++  prefs.registry()->RegisterBooleanPref(eg::pref_names::kShieldsCleanLinks,
++                                        true);
++  const GURL dirty("https://shop.test/p?utm_source=wa&id=7");
++  EXPECT_EQ(GURL("https://shop.test/p?id=7"), CleanUrlForCopy(&prefs, dirty));
++  prefs.SetBoolean(eg::pref_names::kShieldsCleanLinks, false);
++  EXPECT_EQ(dirty, CleanUrlForCopy(&prefs, dirty));
++  EXPECT_EQ(dirty, CleanUrlForCopy(nullptr, dirty));
++}
++
++TEST(EgCleanLinksTest, OmniboxCopyRewritesOnlyWholeUrls) {
++  TestingPrefServiceSimple prefs;
++  prefs.registry()->RegisterBooleanPref(eg::pref_names::kShieldsCleanLinks,
++                                        true);
++  GURL url("https://shop.test/p?fbclid=1&id=7");
++  std::u16string text = u"https://shop.test/p?fbclid=1&id=7";
++  CleanOmniboxCopy(&prefs, &url, &text);
++  EXPECT_EQ(u"https://shop.test/p?id=7", text);
++  EXPECT_EQ(GURL("https://shop.test/p?id=7"), url);
++
++  // A partial selection is not a URL and stays exactly as selected.
++  GURL guess("https://shop.test/p?fbclid=1");
++  std::u16string partial = u"p?fbclid=1";
++  CleanOmniboxCopy(&prefs, &guess, &partial);
++  EXPECT_EQ(u"p?fbclid=1", partial);
++}
++
++}  // namespace eg::clean_links
