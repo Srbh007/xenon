@@ -11,13 +11,17 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/utf_string_conversion_utils.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/uuid.h"
 #include "chrome/browser/eg/prefs/eg_prefs.h"
+#include "chrome/browser/eg/webui/account/egbak_validate.h"
 #include "third_party/boringssl/src/include/openssl/aead.h"
 #include "third_party/boringssl/src/include/openssl/evp.h"
 #include "third_party/boringssl/src/include/openssl/mem.h"
 #include "third_party/boringssl/src/include/openssl/rand.h"
+#include "url/gurl.h"
+#include "url/url_constants.h"
 
 namespace eg::backup {
 
@@ -123,16 +127,41 @@ std::optional<base::Time> TimeFromString(const std::string* text) {
   return base::Time::FromDeltaSinceWindowsEpoch(base::Microseconds(micros));
 }
 
-// Copies only allowed names out of `in`.
+using CleanFn = std::optional<base::Value> (*)(std::string_view,
+                                              const base::Value&);
+
+// Copies only allowed names out of `in`, each value checked and cleaned by
+// `clean` (egbak_validate.h); a value that fails is left out.
 base::DictValue FilterPrefs(const base::DictValue& in,
-                            base::span<const std::string_view> allowed) {
+                            base::span<const std::string_view> allowed,
+                            CleanFn clean) {
   base::DictValue out;
   for (std::string_view name : allowed) {
     if (const base::Value* value = in.Find(name)) {
-      out.Set(name, value->Clone());
+      if (std::optional<base::Value> cleaned = clean(name, *value)) {
+        out.Set(name, std::move(*cleaned));
+      }
     }
   }
   return out;
+}
+
+// A saved login's url or action: empty, or a valid http(s) URL.
+bool IsLoginUrl(const GURL& url) {
+  return url.is_valid() &&
+         (url.SchemeIs(url::kHttpsScheme) || url.SchemeIs(url::kHttpScheme));
+}
+
+// signon_realm must name the same site as url, as the password manager
+// writes it: "https://host[:port]/" for HTML forms, that plus a realm for
+// HTTP auth (schemes 1..3). Why: a realm of another site would let a
+// crafted file plant a password the browser offers on that site.
+bool RealmMatchesUrl(const std::string& realm, const GURL& url, int scheme) {
+  const std::string origin = url.DeprecatedGetOriginAsURL().spec();
+  if (scheme == 0 || scheme == 4) {  // kHtml, kUsernameOnly.
+    return realm == origin;
+  }
+  return realm.starts_with(origin);
 }
 
 std::optional<std::u16string> FindString16(const base::DictValue& dict,
@@ -167,6 +196,13 @@ std::optional<BackupPassword> ParsePassword(const base::DictValue& dict) {
       realm->empty() || !url || !action || !username_element ||
       !username_value || !password_element || !password_value ||
       !display_name || !blocked || !created) {
+    return std::nullopt;
+  }
+  const GURL parsed_url(*url);
+  const GURL parsed_action(*action);
+  if (!IsLoginUrl(parsed_url) ||
+      (!action->empty() && !IsLoginUrl(parsed_action)) ||
+      !RealmMatchesUrl(*realm, parsed_url, *scheme)) {
     return std::nullopt;
   }
   pw.scheme = *scheme;
@@ -211,13 +247,23 @@ base::span<const std::string_view> ProfilePrefNames() {
   return kProfilePrefNames;
 }
 
-std::optional<std::vector<uint8_t>> SealWithParamsForTesting(
+bool IsPassphraseLongEnough(std::string_view passphrase) {
+  std::optional<size_t> chars =
+      base::CountUnicodeCharacters(passphrase, kMinPassphraseChars);
+  return chars && *chars >= kMinPassphraseChars;
+}
+
+namespace {
+
+// The one sealing path; Seal() and the test hook only pick the salt, nonce
+// and cost.
+std::optional<std::vector<uint8_t>> SealWithParams(
     std::string_view plaintext,
     std::string_view passphrase,
     base::span<const uint8_t> salt,
     base::span<const uint8_t> nonce,
     uint8_t log_n) {
-  if (passphrase.size() < kMinPassphraseChars || salt.size() != kSaltBytes ||
+  if (!IsPassphraseLongEnough(passphrase) || salt.size() != kSaltBytes ||
       nonce.size() != kNonceBytes || log_n < kMinLogN || log_n > kMaxLogN) {
     return std::nullopt;
   }
@@ -255,6 +301,17 @@ std::optional<std::vector<uint8_t>> SealWithParamsForTesting(
   return out;
 }
 
+}  // namespace
+
+std::optional<std::vector<uint8_t>> SealWithParamsForTesting(
+    std::string_view plaintext,
+    std::string_view passphrase,
+    base::span<const uint8_t> salt,
+    base::span<const uint8_t> nonce,
+    uint8_t log_n) {
+  return SealWithParams(plaintext, passphrase, salt, nonce, log_n);
+}
+
 std::optional<std::vector<uint8_t>> Seal(std::string_view plaintext,
                                          std::string_view passphrase) {
   std::array<uint8_t, kSaltBytes> salt;
@@ -263,8 +320,7 @@ std::optional<std::vector<uint8_t>> Seal(std::string_view plaintext,
       RAND_bytes(nonce.data(), nonce.size()) != 1) {
     return std::nullopt;
   }
-  return SealWithParamsForTesting(plaintext, passphrase, salt, nonce,
-                                  kDefaultLogN);
+  return SealWithParams(plaintext, passphrase, salt, nonce, kDefaultLogN);
 }
 
 base::expected<std::string, OpenError> Open(base::span<const uint8_t> file,
@@ -301,8 +357,11 @@ base::expected<std::string, OpenError> Open(base::span<const uint8_t> file,
                         file.data(), kHeaderBytes) == 1;
   OPENSSL_cleanse(key->data(), key->size());
   if (!ok) {
+    OPENSSL_cleanse(plain.data(), plain.size());
     return base::unexpected(OpenError::kWrongPassphraseOrDamaged);
   }
+  // Why cleanse first: resize() keeps the tail bytes in the buffer.
+  OPENSSL_cleanse(plain.data() + written, plain.size() - written);
   plain.resize(written);
   return plain;
 }
@@ -312,13 +371,14 @@ std::string SerializeDocument(const BackupDocument& doc) {
   root.Set(kDocFormat, kDocFormatValue);
   root.Set(kDocVersion, int{kFormatVersion});
   root.Set(kDocCreatedAt, TimeToString(doc.created_at));
-  root.Set(kDocLocalState, FilterPrefs(doc.local_state, LocalStatePrefNames()));
+  root.Set(kDocLocalState, FilterPrefs(doc.local_state, LocalStatePrefNames(),
+                              &CleanLocalStatePref));
   base::ListValue profiles;
   for (const BackupProfile& profile : doc.profiles) {
     base::DictValue p;
     p.Set(kProfileId, profile.eg_profile_id);
     p.Set(kProfileName, profile.name);
-    p.Set(kProfilePrefs, FilterPrefs(profile.prefs, ProfilePrefNames()));
+    p.Set(kProfilePrefs, FilterPrefs(profile.prefs, ProfilePrefNames(), &CleanProfilePref));
     base::ListValue passwords;
     for (const BackupPassword& pw : profile.passwords) {
       base::DictValue d;
@@ -364,7 +424,8 @@ std::optional<BackupDocument> ParseDocument(std::string_view json) {
 
   BackupDocument doc;
   doc.created_at = *created;
-  doc.local_state = FilterPrefs(*local_state, LocalStatePrefNames());
+  doc.local_state =
+      FilterPrefs(*local_state, LocalStatePrefNames(), &CleanLocalStatePref);
   for (const base::Value& entry : *profiles) {
     const base::DictValue* p = entry.GetIfDict();
     if (!p) {
@@ -380,16 +441,17 @@ std::optional<BackupDocument> ParseDocument(std::string_view json) {
     }
     BackupProfile profile;
     profile.eg_profile_id = *id;
-    profile.name = std::move(*name);
-    profile.prefs = FilterPrefs(*prefs, ProfilePrefNames());
+    profile.name = CapProfileName(std::move(*name));
+    profile.prefs =
+        FilterPrefs(*prefs, ProfilePrefNames(), &CleanProfilePref);
     for (const base::Value& pw_value : *passwords) {
       const base::DictValue* pw_dict = pw_value.GetIfDict();
       std::optional<BackupPassword> pw =
           pw_dict ? ParsePassword(*pw_dict) : std::nullopt;
-      if (!pw) {
-        return std::nullopt;
+      // Why skip, not fail: one bad entry should not cost the other logins.
+      if (pw) {
+        profile.passwords.push_back(std::move(*pw));
       }
-      profile.passwords.push_back(std::move(*pw));
     }
     doc.profiles.push_back(std::move(profile));
   }

@@ -7,7 +7,9 @@
 // W2). Renders into the document, not a shadow root, so the shared classes
 // of eg-shared/global.css apply (rule B7).
 
+import {assert} from '//resources/js/assert.js';
 import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+import type {BigBuffer} from '//resources/mojo/mojo/public/mojom/base/big_buffer.mojom-webui.js';
 
 import {AccountBrowserProxy} from './browser_proxy.js';
 import {AccountResult, BackupResult, SyncServerState} from './eg_account.mojom-webui.js';
@@ -15,6 +17,20 @@ import type {AccountPageData} from './eg_account.mojom-webui.js';
 import {getHtml} from './eg_account_app.html.js';
 import {accountResultText, backupResultText, MAX_BACKUP_BYTES, MIN_BACKUP_PASSPHRASE, SYNC_TYPES} from './eg_account_strings.js';
 import type {AccountMode, StatusMessage} from './eg_account_strings.js';
+
+// The bytes of a BigBuffer: small ones come inline, large ones (the usual
+// case for a backup) as a shared memory region.
+function bytesOf(buffer: BigBuffer): Uint8Array<ArrayBuffer> {
+  if (Array.isArray(buffer.bytes)) {
+    return new Uint8Array(buffer.bytes);
+  }
+  assert(!!buffer.sharedMemory, 'BigBuffer holds no data');
+  const region = buffer.sharedMemory;
+  const {buffer: mapped, result} =
+      region.bufferHandle.mapBuffer(0, region.size);
+  assert(result === Mojo.RESULT_OK, 'Could not map the backup file');
+  return new Uint8Array(mapped);
+}
 
 export class EgAccountAppElement extends CrLitElement {
   static get is() {
@@ -204,7 +220,9 @@ export class EgAccountAppElement extends CrLitElement {
       this.backupMessage_ = {text: 'The passphrases do not match.', isError: true};
       return;
     }
-    if (passphrase.length < MIN_BACKUP_PASSPHRASE) {
+    // Why the spread: it counts characters (code points), as the browser
+    // does, not UTF-16 units.
+    if ([...passphrase].length < MIN_BACKUP_PASSPHRASE) {
       this.backupMessage_ = {
         text: backupResultText(BackupResult.kPassphraseTooShort),
         isError: true,
@@ -223,7 +241,7 @@ export class EgAccountAppElement extends CrLitElement {
     // Why a blob download: the file is already encrypted in the browser
     // process; the page only hands it to the download shelf.
     const url =
-        URL.createObjectURL(new Blob([new Uint8Array(file)],
+        URL.createObjectURL(new Blob([bytesOf(file)],
                                      {type: 'application/octet-stream'}));
     const link = document.createElement('a');
     link.href = url;
@@ -255,9 +273,11 @@ export class EgAccountAppElement extends CrLitElement {
     }
     this.busy_ = 'restore';
     this.restoreMessage_ = {text: 'Restoring…', isError: false};
-    const bytes = Array.from(new Uint8Array(await picked.arrayBuffer()));
+    const file: BigBuffer = {
+      bytes: Array.from(new Uint8Array(await picked.arrayBuffer())),
+    };
     const {result, profiles, passwords} =
-        await this.proxy_.handler.restoreBackup(bytes, passphrase);
+        await this.proxy_.handler.restoreBackup(file, passphrase);
     this.busy_ = '';
     this.restoreMessage_ = result === BackupResult.kOk ?
         {

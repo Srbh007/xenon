@@ -10,6 +10,7 @@
 
 module eg.mojom;
 
+import "mojo/public/mojom/base/big_buffer.mojom";
 import "mojo/public/mojom/base/time.mojom";
 
 // Whether the eg-sync server can be used.
@@ -106,11 +107,15 @@ interface AccountPageHandler {
   // Main action of the backup card: asks for Windows sign-in, then writes
   // every profile's passwords and Xenon settings into one encrypted .egbak.
   // The page saves `file` (already encrypted) under `file_name`.
+  // BigBuffer: a file of up to 64 MiB goes through shared memory instead of
+  // one huge message.
   BackUpNow(string passphrase)
-      => (BackupResult result, array<uint8> file, string file_name);
-  // Restores a .egbak: profiles are matched by eg_profile_id; a profile not
-  // on this PC is created. Counts are what was written.
-  RestoreBackup(array<uint8> file, string passphrase)
+      => (BackupResult result, mojo_base.mojom.BigBuffer file,
+          string file_name);
+  // Restores a .egbak after the same Windows sign-in check: profiles are
+  // matched by eg_profile_id; a profile not on this PC is created. Counts
+  // are what was written.
+  RestoreBackup(mojo_base.mojom.BigBuffer file, string passphrase)
       => (BackupResult result, uint32 profiles, uint32 passwords);
 };
 

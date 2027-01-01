@@ -53,7 +53,7 @@ export function backupResultText(result: BackupResult): string {
     case BackupResult.kOk:
       return 'Done.';
     case BackupResult.kReauthFailed:
-      return 'Windows sign-in was cancelled, so nothing was backed up.';
+      return 'Windows sign-in was cancelled, so nothing was changed.';
     case BackupResult.kPassphraseTooShort:
       return `Use a passphrase of at least ${MIN_BACKUP_PASSPHRASE} ` +
           'characters.';

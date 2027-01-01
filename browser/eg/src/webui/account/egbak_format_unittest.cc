@@ -6,6 +6,7 @@
 // byte anywhere, a weakened header, and the document checks.
 
 #include "chrome/browser/eg/webui/account/egbak_format.h"
+#include "chrome/browser/eg/webui/account/egbak_validate.h"
 
 #include <array>
 #include <string>
@@ -82,6 +83,50 @@ TEST(EgbakFormatTest, ShortPassphraseRefused) {
       SealWithParamsForTesting("x", "short", salt, nonce, kMinLogN).has_value());
 }
 
+TEST(EgbakFormatTest, PassphraseMinimumCountsCharacters) {
+  // Five two-byte characters: 10 bytes, still too short.
+  EXPECT_FALSE(IsPassphraseLongEnough("\u00e4\u00e4\u00e4\u00e4\u00e4"));
+  EXPECT_TRUE(IsPassphraseLongEnough(
+      "\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4"));
+  EXPECT_FALSE(IsPassphraseLongEnough("\xff\xff\xff\xff\xff\xff\xff\xff"));
+}
+
+TEST(EgbakFormatTest, BadLoginsAndPrefValuesAreDropped) {
+  BackupDocument doc;
+  doc.local_state.Set("eg.theme.mode", "neon");
+  doc.local_state.Set("eg.theme.font_scale", 500);
+  doc.local_state.Set("eg.update.channel", "beta");
+  BackupProfile profile;
+  profile.eg_profile_id = kProfileUuid;
+  profile.name = std::u16string(300, u'a');
+  profile.prefs.Set("eg.theme.accent", "red");
+  auto add = [&](const char* realm, const char* url, const char* action) {
+    BackupPassword pw;
+    pw.signon_realm = realm;
+    pw.url = url;
+    pw.action = action;
+    pw.password_value = u"secret";
+    profile.passwords.push_back(std::move(pw));
+  };
+  add("https://a.xenon.test/", "https://a.xenon.test/login", "");
+  add("https://b.xenon.test/", "https://a.xenon.test/login", "");
+  add("javascript:x", "javascript:alert(1)", "");
+  add("https://a.xenon.test/", "https://a.xenon.test/", "file:///c/x");
+  doc.profiles.push_back(std::move(profile));
+
+  std::optional<BackupDocument> back = ParseDocument(SerializeDocument(doc));
+  ASSERT_TRUE(back.has_value());
+  EXPECT_FALSE(back->local_state.Find("eg.theme.mode"));
+  EXPECT_FALSE(back->local_state.Find("eg.theme.font_scale"));
+  EXPECT_EQ(*back->local_state.FindString("eg.update.channel"), "beta");
+  ASSERT_EQ(back->profiles.size(), 1u);
+  EXPECT_EQ(back->profiles[0].name.size(), kMaxProfileNameChars);
+  EXPECT_FALSE(back->profiles[0].prefs.Find("eg.theme.accent"));
+  ASSERT_EQ(back->profiles[0].passwords.size(), 1u);
+  EXPECT_EQ(back->profiles[0].passwords[0].url,
+            "https://a.xenon.test/login");
+}
+
 TEST(EgbakFormatTest, DocumentRoundTripKeepsOnlyAllowedPrefs) {
   BackupDocument doc;
   doc.created_at = base::Time::FromDeltaSinceWindowsEpoch(
@@ -94,8 +139,8 @@ TEST(EgbakFormatTest, DocumentRoundTripKeepsOnlyAllowedPrefs) {
   profile.prefs.Set("eg.shields.enabled", false);
   profile.prefs.Set("some.other.pref", 1);
   BackupPassword pw;
-  pw.signon_realm = "https://login.electroglobal.in/";
-  pw.url = "https://login.electroglobal.in/";
+  pw.signon_realm = "https://login.xenon.test/";
+  pw.url = "https://login.xenon.test/";
   pw.username_value = u"owner";
   pw.password_value = u"p\u00e4ss";
   pw.date_created = doc.created_at;

@@ -47,11 +47,16 @@ inline constexpr uint8_t kDefaultLogN = 16;
 // gigabytes; a weaker file than 2^15 is refused as well.
 inline constexpr uint8_t kMinLogN = 15;
 inline constexpr uint8_t kMaxLogN = 17;
-// The UI asks for at least this many characters.
+// The UI asks for at least this many characters (Unicode code points, not
+// bytes).
 inline constexpr size_t kMinPassphraseChars = 8;
 // Why a cap: the file comes from disk through the page; 64 MiB holds far more
 // than 50 profiles of passwords.
 inline constexpr size_t kMaxFileBytes = 64 * 1024 * 1024;
+
+// True if `passphrase` is valid UTF-8 of at least kMinPassphraseChars code
+// points.
+bool IsPassphraseLongEnough(std::string_view passphrase);
 
 enum class OpenError {
   kNotEgbak,
@@ -141,8 +146,10 @@ base::span<const std::string_view> ProfilePrefNames();
 // epoch, because JSON numbers lose precision past 2^53.
 std::string SerializeDocument(const BackupDocument& doc);
 
-// Parses and checks a document; std::nullopt if anything is malformed. Pref
-// names outside the allow lists are dropped.
+// Parses and checks a document; std::nullopt if its frame (format, version,
+// profile list) is malformed. Inside it, pref names outside the allow lists,
+// pref values that fail egbak_validate.h and logins with a bad url, action or
+// realm are dropped, the rest kept. Profile names are capped.
 std::optional<BackupDocument> ParseDocument(std::string_view json);
 
 }  // namespace eg::backup

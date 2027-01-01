@@ -28,17 +28,21 @@ source_set("backend") {
   public_deps = [ "//base" ]
 }
 
-# The .egbak file format: pure, so its unit test needs no browser.
+# The .egbak file format and the checks on what it restores: pure, so the
+# unit tests need no browser.
 source_set("egbak_format") {
   visibility = [ ":*" ]
   sources = [
     "egbak_format.cc",
     "egbak_format.h",
+    "egbak_validate.cc",
+    "egbak_validate.h",
   ]
   public_deps = [ "//base" ]
   deps = [
     "//chrome/browser/eg/prefs",
     "//third_party/boringssl",
+    "//url",
   ]
 }
 
@@ -62,6 +66,7 @@ source_set("account") {
     "//base",
     "//components/prefs",
     "//content/public/browser",
+    "//mojo/public/cpp/base",
     "//mojo/public/cpp/bindings",
     "//ui/webui",
     "//url",
@@ -69,6 +74,7 @@ source_set("account") {
   deps = [
     "//chrome/browser:browser_process",
     "//chrome/browser/eg/prefs",
+    "//chrome/browser/eg/profile_id",
     "//chrome/browser/eg/webui:hosts",
     "//chrome/browser/eg/webui/account/resources:resources",
     "//chrome/browser/eg/webui/shared",
@@ -97,7 +103,10 @@ source_set("account") {
 # comes later (as for //chrome/browser/eg/links:unit_tests).
 source_set("unit_tests") {
   testonly = true
-  sources = [ "egbak_format_unittest.cc" ]
+  sources = [
+    "egbak_format_unittest.cc",
+    "egbak_validate_unittest.cc",
+  ]
   deps = [
     ":egbak_format",
     "//base",

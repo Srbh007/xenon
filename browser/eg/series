@@ -48,4 +48,6 @@ webui/eg-profiles-page.patch
 # syncs, devices; "Sync server not set up" while eg.sync.server_url is empty or the placeholder)
 # and the offline .egbak backup of every profile's passwords and Xenon settings (scrypt +
 # XChaCha20-Poly1305). New files only; its EG-PAGES registry lines are in eg-webui-host.patch.
+# profiles/profile-id.patch (listed above) also gained SetEgProfileIdForRestore() and
+# chrome/browser/eg/profile_id/, so a restored profile takes back its old id.
 webui/eg-account-page.patch

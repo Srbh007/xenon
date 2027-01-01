@@ -240,7 +240,8 @@ export function getHtml(this: EgAccountAppElement) {
     <h2 id="backup-title">Backup file</h2>
     <p class="eg-muted">One encrypted .egbak file with every profile's saved
       passwords and Xenon settings. It works with no account and no
-      internet. Windows asks you to confirm it's you first.</p>
+      internet. Windows asks you to confirm it's you before a backup or a
+      restore.</p>
     <form class="eg-account-form" @submit="${this.onBackUp_}">
       <div class="eg-field">
         <label class="eg-label" for="backup-passphrase">Backup

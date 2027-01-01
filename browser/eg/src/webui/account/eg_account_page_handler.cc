@@ -18,6 +18,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/eg/prefs/eg_prefs.h"
 #include "chrome/browser/eg/webui/account/eg_backup_job.h"
+#include "chrome/browser/eg/webui/account/egbak_format.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/prefs/pref_service.h"
 
@@ -328,48 +329,69 @@ void EgAccountPageHandler::RevokeDevice(const std::string& device_id,
 
 // ---- Backup (works with no server) -----------------------------------------
 
-void EgAccountPageHandler::BackUpNow(const std::string& passphrase,
-                                     BackUpNowCallback callback) {
-  if (backup_job_
+bool EgAccountPageHandler::BackupBusy() const {
 #if BUILDFLAG(IS_WIN)
-      || authenticator_
+  if (authenticator_) {
+    return true;
+  }
 #endif
-  ) {
-    std::move(callback).Run(BackupResult::kBusy, {}, std::string());
-    return;
-  }
-  if (passphrase.size() < eg::backup::kMinPassphraseChars ||
-      passphrase.size() > kMaxFieldChars) {
-    std::move(callback).Run(BackupResult::kPassphraseTooShort, {},
-                            std::string());
-    return;
-  }
+  return !!backup_job_;
+}
+
+void EgAccountPageHandler::RunAfterWindowsSignIn(
+    const std::u16string& message,
+    base::OnceCallback<void(bool)> then) {
 #if BUILDFLAG(IS_WIN)
-  // Why ask Windows first: the file holds every saved password, the same as
-  // Chromium's password export, which also asks (DM14). A PC with no sign-in
-  // method set up can't ask; the backup passphrase still protects the file.
+  // Why ask Windows: a backup holds, and a restore writes, every saved
+  // password, the same as Chromium's password export, which also asks
+  // (DM14). A PC with no sign-in method set up can't ask; the backup
+  // passphrase still protects the file.
   authenticator_ = std::make_unique<AuthenticatorWin>();
   if (authenticator_->CanAuthenticateWithScreenLock()) {
     authenticator_->AuthenticateUser(
-        u"Xenon wants to back up your saved passwords.",
-        base::BindOnce(&EgAccountPageHandler::OnReauthForBackup,
-                       weak_factory_.GetWeakPtr(), passphrase,
-                       std::move(callback)));
+        message, base::BindOnce(&EgAccountPageHandler::OnWindowsSignIn,
+                                weak_factory_.GetWeakPtr(), std::move(then)));
     return;
   }
 #endif
-  OnReauthForBackup(passphrase, std::move(callback), /*authenticated=*/true);
+  OnWindowsSignIn(std::move(then), /*authenticated=*/true);
+}
+
+void EgAccountPageHandler::OnWindowsSignIn(base::OnceCallback<void(bool)> then,
+                                           bool authenticated) {
+#if BUILDFLAG(IS_WIN)
+  authenticator_.reset();
+#endif
+  std::move(then).Run(authenticated);
+}
+
+void EgAccountPageHandler::BackUpNow(const std::string& passphrase,
+                                     BackUpNowCallback callback) {
+  if (BackupBusy()) {
+    std::move(callback).Run(BackupResult::kBusy, mojo_base::BigBuffer(),
+                            std::string());
+    return;
+  }
+  if (!eg::backup::IsPassphraseLongEnough(passphrase) ||
+      passphrase.size() > kMaxFieldChars) {
+    std::move(callback).Run(BackupResult::kPassphraseTooShort,
+                            mojo_base::BigBuffer(), std::string());
+    return;
+  }
+  RunAfterWindowsSignIn(
+      u"Xenon wants to back up your saved passwords.",
+      base::BindOnce(&EgAccountPageHandler::OnReauthForBackup,
+                     weak_factory_.GetWeakPtr(), passphrase,
+                     std::move(callback)));
 }
 
 void EgAccountPageHandler::OnReauthForBackup(std::string passphrase,
                                              BackUpNowCallback callback,
                                              bool authenticated) {
-#if BUILDFLAG(IS_WIN)
-  authenticator_.reset();
-#endif
   if (!authenticated) {
     Wipe(passphrase);
-    std::move(callback).Run(BackupResult::kReauthFailed, {}, std::string());
+    std::move(callback).Run(BackupResult::kReauthFailed,
+                            mojo_base::BigBuffer(), std::string());
     return;
   }
   backup_job_ = std::make_unique<eg::backup::EgBackupJob>();
@@ -389,17 +411,13 @@ void EgAccountPageHandler::OnBackupDone(BackUpNowCallback callback,
       result == BackupResult::kOk
           ? eg::backup::EgBackupJob::MakeFileName(base::Time::Now())
           : std::string();
-  std::move(callback).Run(result, file, name);
+  std::move(callback).Run(result, mojo_base::BigBuffer(file), name);
 }
 
-void EgAccountPageHandler::RestoreBackup(const std::vector<uint8_t>& file,
+void EgAccountPageHandler::RestoreBackup(mojo_base::BigBuffer file,
                                          const std::string& passphrase,
                                          RestoreBackupCallback callback) {
-  if (backup_job_
-#if BUILDFLAG(IS_WIN)
-      || authenticator_
-#endif
-  ) {
+  if (BackupBusy()) {
     std::move(callback).Run(BackupResult::kBusy, 0, 0);
     return;
   }
@@ -407,11 +425,34 @@ void EgAccountPageHandler::RestoreBackup(const std::vector<uint8_t>& file,
     std::move(callback).Run(BackupResult::kWrongPassphraseOrDamaged, 0, 0);
     return;
   }
-  // Why no Windows check here: restoring only adds what the file holds, and
-  // the file's passphrase is the proof.
+  if (file.size() > eg::backup::kMaxFileBytes) {
+    std::move(callback).Run(BackupResult::kTooLarge, 0, 0);
+    return;
+  }
+  // Why copy now: a shared-memory BigBuffer is only mapped while it lives.
+  const base::span<const uint8_t> view(file);
+  std::vector<uint8_t> bytes(view.begin(), view.end());
+  // Why ask Windows for a restore too: it adds passwords that the browser
+  // then offers on sites, and it changes profile settings.
+  RunAfterWindowsSignIn(
+      u"Xenon wants to restore saved passwords from a backup file.",
+      base::BindOnce(&EgAccountPageHandler::OnReauthForRestore,
+                     weak_factory_.GetWeakPtr(), std::move(bytes), passphrase,
+                     std::move(callback)));
+}
+
+void EgAccountPageHandler::OnReauthForRestore(std::vector<uint8_t> file,
+                                              std::string passphrase,
+                                              RestoreBackupCallback callback,
+                                              bool authenticated) {
+  if (!authenticated) {
+    Wipe(passphrase);
+    std::move(callback).Run(BackupResult::kReauthFailed, 0, 0);
+    return;
+  }
   backup_job_ = std::make_unique<eg::backup::EgBackupJob>();
   backup_job_->Restore(
-      file, passphrase,
+      std::move(file), std::move(passphrase),
       base::BindOnce(&EgAccountPageHandler::OnRestoreDone,
                      weak_factory_.GetWeakPtr(), std::move(callback)));
 }

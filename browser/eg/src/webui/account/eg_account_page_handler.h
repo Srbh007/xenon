@@ -23,6 +23,7 @@
 #include "chrome/browser/eg/webui/account/eg_account_backend.h"
 #include "chrome/browser/eg/webui/account/eg_sync_server_probe.h"
 #include "components/prefs/pref_change_registrar.h"
+#include "mojo/public/cpp/base/big_buffer.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/receiver.h"
@@ -76,7 +77,7 @@ class EgAccountPageHandler : public eg::mojom::AccountPageHandler,
                     RevokeDeviceCallback callback) override;
   void BackUpNow(const std::string& passphrase,
                  BackUpNowCallback callback) override;
-  void RestoreBackup(const std::vector<uint8_t>& file,
+  void RestoreBackup(mojo_base::BigBuffer file,
                      const std::string& passphrase,
                      RestoreBackupCallback callback) override;
 
@@ -100,9 +101,21 @@ class EgAccountPageHandler : public eg::mojom::AccountPageHandler,
   // The backend if the server is usable, else the result to answer with.
   EgAccountBackend* UsableBackend(eg::mojom::AccountResult* why_not) const;
 
+  // True while a backup or restore runs or Windows is asking.
+  bool BackupBusy() const;
+  // Asks Windows Hello / PIN where the PC has a sign-in method, then runs
+  // `then` with the answer; runs it with true where it can't ask.
+  void RunAfterWindowsSignIn(const std::u16string& message,
+                             base::OnceCallback<void(bool)> then);
+  void OnWindowsSignIn(base::OnceCallback<void(bool)> then,
+                       bool authenticated);
   void OnReauthForBackup(std::string passphrase,
                          BackUpNowCallback callback,
                          bool authenticated);
+  void OnReauthForRestore(std::vector<uint8_t> file,
+                          std::string passphrase,
+                          RestoreBackupCallback callback,
+                          bool authenticated);
   void OnBackupDone(BackUpNowCallback callback,
                     eg::mojom::BackupResult result,
                     std::vector<uint8_t> file);
@@ -123,7 +136,7 @@ class EgAccountPageHandler : public eg::mojom::AccountPageHandler,
   PrefChangeRegistrar local_prefs_;
   std::unique_ptr<eg::backup::EgBackupJob> backup_job_;
 #if BUILDFLAG(IS_WIN)
-  // Windows Hello / PIN check before a backup holds every password (DM14).
+  // Windows Hello / PIN check before a backup or a restore (DM14).
   std::unique_ptr<AuthenticatorWinInterface> authenticator_;
 #endif
   base::ScopedObservation<EgAccountBackend, EgAccountBackend::Observer>

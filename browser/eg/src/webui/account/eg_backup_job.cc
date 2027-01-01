@@ -24,7 +24,6 @@
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
-#include "chrome/common/pref_names.h"
 #include "components/keyed_service/core/service_access_type.h"
 #include "components/password_manager/core/browser/password_form.h"
 #include "components/password_manager/core/browser/password_store/password_store_consumer.h"
@@ -32,8 +31,9 @@
 #include "components/password_manager/core/browser/password_store/stored_credential.h"
 #include "components/password_manager/core/browser/password_string.h"
 #include "components/prefs/pref_service.h"
-#include "components/prefs/scoped_user_pref_update.h"
 #include "chrome/browser/eg/prefs/eg_prefs.h"
+#include "chrome/browser/eg/profile_id/eg_profile_id_restore.h"
+#include "chrome/browser/eg/webui/account/egbak_validate.h"
 #include "url/gurl.h"
 
 namespace eg::backup {
@@ -50,7 +50,9 @@ ProfileAttributesStorage& Storage() {
 
 ProfileAttributesEntry* FindEntryByEgId(const std::string& eg_profile_id) {
   for (ProfileAttributesEntry* entry : Storage().GetAllProfilesAttributes()) {
-    if (entry->GetEgProfileId() == eg_profile_id) {
+    // Why skip omitted: those are hidden from the profile picker (half-made
+    // or being deleted), never a restore target.
+    if (!entry->IsOmitted() && entry->GetEgProfileId() == eg_profile_id) {
       return entry;
     }
   }
@@ -69,27 +71,28 @@ void ReadPrefs(const PrefService& prefs,
   }
 }
 
-// Writes one backed-up pref. Why the checks: a pref this build doesn't
-// register, a managed one, or a value of another type is skipped instead of
-// tripping PrefService. `merge_dict` keeps entries this PC has and the file
-// doesn't (eg.profiles holds every profile's meta, keyed by eg_profile_id).
+// Writes one backed-up pref; ParseDocument() already checked the value
+// field by field (egbak_validate.h). Why the checks here: a pref this build
+// doesn't register, a managed one, or a value of another type is skipped
+// instead of tripping PrefService. Collections keyed by id or origin are
+// merged so this PC keeps what the file doesn't have.
 void WritePref(PrefService& prefs,
                std::string_view name,
-               const base::Value& value,
-               bool merge_dict) {
+               const base::Value& value) {
   const PrefService::Preference* pref = prefs.FindPreference(name);
   if (!pref || !pref->IsUserModifiable() || pref->GetType() != value.type()) {
     return;
   }
-  if (merge_dict && value.is_dict()) {
-    base::DictValue merged = prefs.GetDict(name).Clone();
-    for (const auto [key, entry] : value.GetDict()) {
-      merged.Set(key, entry.Clone());
-    }
-    prefs.SetDict(name, std::move(merged));
-    return;
+  if (name == eg::pref_names::kProfiles) {
+    prefs.SetDict(name, MergeProfileMeta(prefs.GetDict(name), value.GetDict()));
+  } else if (name == eg::pref_names::kLinkRules) {
+    prefs.SetList(name, MergeLinkRules(prefs.GetList(name), value.GetList()));
+  } else if (name == eg::pref_names::kShieldsSites) {
+    prefs.SetDict(name,
+                  MergeShieldsSites(prefs.GetDict(name), value.GetDict()));
+  } else {
+    prefs.Set(name, value);
   }
-  prefs.Set(name, value);
 }
 
 BackupPassword ToBackup(const StoredCredential& form) {
@@ -369,8 +372,7 @@ void EgBackupJob::OnOpened(base::expected<BackupDocument, BackupResult> doc) {
   doc_ = std::move(*doc);
   PrefService& local_state = *g_browser_process->local_state();
   for (const auto [name, value] : doc_.local_state) {
-    WritePref(local_state, name, value,
-              /*merge_dict=*/name == eg::pref_names::kProfiles);
+    WritePref(local_state, name, value);
   }
   next_index_ = 0;
   RestoreNextProfile();
@@ -417,20 +419,16 @@ void EgBackupJob::OnRestoreProfileReady(Profile* profile) {
   }
   current_profile_ = profile;
   if (creating_) {
-    // Why write Local State directly: ProfileAttributesEntry reads
-    // eg_profile_id from profile.info_cache each time and has no setter
-    // (profiles/profile-id.patch makes the id once). A restored profile must
-    // get its old id back, or sync and the next restore can't match it.
-    ScopedDictPrefUpdate update(g_browser_process->local_state(),
-                                prefs::kProfileAttributes);
-    if (base::DictValue* attrs = update->FindDict(
-            Storage().StorageKeyFromProfilePath(profile->GetPath()))) {
-      attrs->Set(ProfileAttributesEntry::kEgProfileIdKey,
-                 saved.eg_profile_id);
+    // A restored profile gets its old id back, or sync and the next restore
+    // can't match it; the helper also moves what was keyed by the new id.
+    if (ProfileAttributesEntry* entry =
+            Storage().GetProfileAttributesWithPath(profile->GetPath())) {
+      eg::SetEgProfileIdForRestore(*entry, *g_browser_process->local_state(),
+                                   saved.eg_profile_id);
     }
   }
   for (const auto [name, value] : saved.prefs) {
-    WritePref(*profile->GetPrefs(), name, value, /*merge_dict=*/false);
+    WritePref(*profile->GetPrefs(), name, value);
   }
   ++restored_profiles_;
 
