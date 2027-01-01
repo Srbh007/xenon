@@ -1,0 +1,353 @@
+--- a/chrome/browser/ui/views/toolbar/BUILD.gn
++++ b/chrome/browser/ui/views/toolbar/BUILD.gn
+@@ -248,7 +248,9 @@
+     "//chrome/browser:primitives",
+     "//chrome/browser:resources",
+     "//chrome/browser/bookmarks",
++    "//chrome/browser/eg/prefs",
+     "//chrome/browser/eg/ram_meter:button",
++    "//chrome/browser/eg/toolbar",
+     "//chrome/browser/extensions",
+     "//chrome/browser/external_protocol",
+     "//chrome/browser/favicon",
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.h
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.h
+@@ -30,6 +30,7 @@
+ #include "chrome/browser/ui/views/toolbar/pinned_toolbar_actions.h"
+ #include "chrome/browser/ui/views/toolbar/split_tabs_button.h"
+ #include "components/apps/link_capturing/intent_picker_info.h"
++#include "components/prefs/pref_change_registrar.h"
+ #include "components/prefs/pref_member.h"
+ #include "ui/base/accelerators/accelerator.h"
+ #include "ui/base/interaction/element_identifier.h"
+@@ -397,6 +398,11 @@
+   // EG (P3-16): opens chrome://eg-memory from the RAM meter.
+   void OnEgRamMeterPressed();
+ 
++  // EG (P5-09): shows or hides the optional buttons eg.toolbar.buttons
++  // lists. `sync_downloads_pin` also pins or unpins Downloads; only a
++  // change of the pref does that, so a pin the user sets by hand stays.
++  void ApplyEgToolbarButtons(bool sync_downloads_pin);
++
+   void OnLocationBarCenteredChanged();
+ 
+   gfx::Rect GetCenteredLocationBarBounds(gfx::Rect bounds,
+@@ -542,6 +548,9 @@
+ 
+   BooleanPrefMember show_chrome_labs_button_;
+ 
++  // EG (P5-09): watches eg.toolbar.buttons.
++  PrefChangeRegistrar eg_toolbar_buttons_registrar_;
++
+   // The display mode used when laying out the toolbar.
+   const DisplayMode display_mode_;
+ 
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -26,8 +26,10 @@
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/actor/ui/actor_ui_metrics.h"
+ #include "chrome/browser/command_updater.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
+ #include "chrome/browser/eg/ram_meter/eg_memory_meter.h"
+ #include "chrome/browser/eg/ram_meter/eg_ram_meter_button.h"
++#include "chrome/browser/eg/toolbar/eg_toolbar_buttons.h"
+ #include "chrome/browser/glic/browser_ui/activity_list_bubble/glic_activity_list_bubble.h"
+ #include "chrome/browser/glic/browser_ui/activity_list_bubble/glic_activity_list_bubble_controller.h"
+ #include "chrome/browser/glic/browser_ui/glic_actor_nudge_controller.h"
+@@ -898,6 +900,17 @@
+       base::BindRepeating(&ToolbarView::OnLocationBarCenteredChanged,
+                           base::Unretained(this)));
+ 
++  // EG (P5-09, F60): eg.toolbar.buttons shows or hides the RAM meter, the
++  // profile button and the pinned Downloads button. Why after Helium's
++  // show_avatar_button_: the profile button needs both prefs to agree.
++  eg_toolbar_buttons_registrar_.Init(prefs);
++  eg_toolbar_buttons_registrar_.Add(
++      eg::pref_names::kToolbarButtons,
++      base::BindRepeating(&ToolbarView::ApplyEgToolbarButtons,
++                          base::Unretained(this),
++                          /*sync_downloads_pin=*/true));
++  ApplyEgToolbarButtons(/*sync_downloads_pin=*/false);
++
+   InitLayout();
+ 
+   auto flex_preferred =
+@@ -2559,8 +2572,49 @@
+   ShowSingletonTab(browser_, GURL(eg::ram_meter::kEgMemoryPageUrl));
+ }
+ 
++void ToolbarView::ApplyEgToolbarButtons(bool sync_downloads_pin) {
++  using eg::toolbar::IsToolbarButtonShown;
++  using eg::toolbar::ToolbarButtonId;
++  Profile* const profile = browser_->GetProfile();
++  const PrefService* const prefs = profile->GetPrefs();
++
++  if (eg_ram_meter_) {
++    eg_ram_meter_->SetVisible(
++        IsToolbarButtonShown(prefs, ToolbarButtonId::kRamMeter));
++  }
++
++  // Why the same condition as Helium's kShowAvatarButton: incognito and guest
++  // windows always show the profile button, and --show-avatar-button wins.
++  if (avatar_ && profile->IsRegularProfile() &&
++      !base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "show-avatar-button")) {
++    avatar_->SetVisible(
++        show_avatar_button_.GetValue() &&
++        IsToolbarButtonShown(prefs, ToolbarButtonId::kProfiles));
++  }
++
++  // Why pin, not hide: Chromium shows Downloads by itself while a download
++  // runs; the list decides whether it also stays pinned the rest of the time.
++  if (sync_downloads_pin && profile->IsRegularProfile()) {
++    PinnedToolbarActionsModel* const model =
++        PinnedToolbarActionsModel::Get(profile);
++    const bool pin = IsToolbarButtonShown(prefs, ToolbarButtonId::kDownloads);
++    if (model && model->CanUpdate() &&
++        model->Contains(kActionShowDownloads) != pin) {
++      model->UpdatePinnedState(kActionShowDownloads, pin);
++    }
++  }
++
++  InvalidateLayout();
++}
++
+ void ToolbarView::OnShowAvatarButtonChanged() {
+-  avatar_->SetVisible(show_avatar_button_.GetValue());
++  // EG (P5-09): avatar_ is null when the WebUI avatar button is on; and
++  // eg.toolbar.buttons may still hide it.
++  if (avatar_) {
++    avatar_->SetVisible(show_avatar_button_.GetValue());
++  }
++  ApplyEgToolbarButtons(/*sync_downloads_pin=*/false);
+ }
+ 
+ void ToolbarView::OnShowExtensionsButtonChanged() {
+--- /dev/null
++++ b/chrome/browser/eg/toolbar/BUILD.gn
+@@ -0,0 +1,33 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# Xenon toolbar layout (P5-09, F60): which optional toolbar buttons show,
++# read from the profile pref eg.toolbar.buttons. No views deps, so the
++# toolbar, the location bar (Shields button) and Settings can all use it
++# without a dependency cycle.
++source_set("toolbar") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_toolbar_buttons.cc",
++    "eg_toolbar_buttons.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [
++    "//chrome/browser/eg/prefs",
++    "//components/prefs",
++  ]
++}
++
++# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
++# comes later; the target is ready for that one-line dep.
++source_set("unit_tests") {
++  testonly = true
++  sources = [ "eg_toolbar_buttons_unittest.cc" ]
++  deps = [
++    ":toolbar",
++    "//base",
++    "//testing/gtest",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/toolbar/eg_toolbar_buttons.cc
+@@ -0,0 +1,66 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Reads eg.toolbar.buttons (P5-09, F60). See eg_toolbar_buttons.h.
++
++#include "chrome/browser/eg/toolbar/eg_toolbar_buttons.h"
++
++#include <algorithm>
++
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/pref_service.h"
++
++namespace eg::toolbar {
++
++std::string_view ToolbarButtonName(ToolbarButtonId button) {
++  switch (button) {
++    case ToolbarButtonId::kRamMeter:
++      return kButtonRamMeter;
++    case ToolbarButtonId::kShields:
++      return kButtonShields;
++    case ToolbarButtonId::kProfiles:
++      return kButtonProfiles;
++    case ToolbarButtonId::kDownloads:
++      return kButtonDownloads;
++  }
++  // Why: every enum value returns above; this only quiets compilers that
++  // do not see the switch as exhaustive.
++  return kButtonRamMeter;
++}
++
++std::optional<ToolbarButtonId> ToolbarButtonFromName(std::string_view name) {
++  for (ToolbarButtonId button :
++       {ToolbarButtonId::kRamMeter, ToolbarButtonId::kShields,
++        ToolbarButtonId::kProfiles, ToolbarButtonId::kDownloads}) {
++    if (ToolbarButtonName(button) == name) {
++      return button;
++    }
++  }
++  return std::nullopt;
++}
++
++bool IsButtonListed(const base::ListValue& buttons, ToolbarButtonId button) {
++  const std::string_view want = ToolbarButtonName(button);
++  // Why any_of over the raw values: the list is user-editable JSON (Settings
++  // writes it), so a non-string entry must be skipped, not trusted.
++  return std::ranges::any_of(buttons, [want](const base::Value& entry) {
++    const std::string* id = entry.GetIfString();
++    return id && *id == want;
++  });
++}
++
++bool IsToolbarButtonShown(const PrefService* prefs, ToolbarButtonId button) {
++  if (!prefs) {
++    return true;
++  }
++  // Why FindPreference first: a test profile or an old build may not have
++  // registered the pref; GetList would crash on an unregistered path.
++  if (!prefs->FindPreference(eg::pref_names::kToolbarButtons)) {
++    return true;
++  }
++  return IsButtonListed(prefs->GetList(eg::pref_names::kToolbarButtons),
++                        button);
++}
++
++}  // namespace eg::toolbar
+--- /dev/null
++++ b/chrome/browser/eg/toolbar/eg_toolbar_buttons.h
+@@ -0,0 +1,51 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon toolbar layout (P5-09, F60): the profile pref eg.toolbar.buttons
++// lists the optional toolbar buttons to show (architecture section 6.1:
++// default [ram_meter, shields, profiles, downloads]). A button missing from
++// the list is hidden. Each button's owner asks IsToolbarButtonShown().
++
++#ifndef CHROME_BROWSER_EG_TOOLBAR_EG_TOOLBAR_BUTTONS_H_
++#define CHROME_BROWSER_EG_TOOLBAR_EG_TOOLBAR_BUTTONS_H_
++
++#include <optional>
++#include <string_view>
++
++#include "base/values.h"
++
++class PrefService;
++
++namespace eg::toolbar {
++
++// The ids stored in eg.toolbar.buttons.
++inline constexpr char kButtonRamMeter[] = "ram_meter";
++inline constexpr char kButtonShields[] = "shields";
++inline constexpr char kButtonProfiles[] = "profiles";
++inline constexpr char kButtonDownloads[] = "downloads";
++
++enum class ToolbarButtonId {
++  kRamMeter,
++  kShields,
++  kProfiles,
++  kDownloads,
++};
++
++// The pref id of `button`.
++std::string_view ToolbarButtonName(ToolbarButtonId button);
++
++// The button a pref id names, or nullopt for an unknown id.
++std::optional<ToolbarButtonId> ToolbarButtonFromName(std::string_view name);
++
++// True if `buttons` (the eg.toolbar.buttons value) lists `button`. Entries
++// that are not strings, and unknown ids, are ignored.
++bool IsButtonListed(const base::ListValue& buttons, ToolbarButtonId button);
++
++// True if `button` should show in a window of the profile that owns `prefs`.
++// Null `prefs` (no profile yet) means shown, as the default list shows all.
++bool IsToolbarButtonShown(const PrefService* prefs, ToolbarButtonId button);
++
++}  // namespace eg::toolbar
++
++#endif  // CHROME_BROWSER_EG_TOOLBAR_EG_TOOLBAR_BUTTONS_H_
+--- /dev/null
++++ b/chrome/browser/eg/toolbar/eg_toolbar_buttons_unittest.cc
+@@ -0,0 +1,65 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Tests for the eg.toolbar.buttons reader (P5-09).
++
++#include "chrome/browser/eg/toolbar/eg_toolbar_buttons.h"
++
++#include "base/values.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace eg::toolbar {
++
++namespace {
++
++base::ListValue DefaultList() {
++  base::ListValue list;
++  list.Append(kButtonRamMeter);
++  list.Append(kButtonShields);
++  list.Append(kButtonProfiles);
++  list.Append(kButtonDownloads);
++  return list;
++}
++
++}  // namespace
++
++TEST(EgToolbarButtonsTest, DefaultListShowsEveryButton) {
++  const base::ListValue list = DefaultList();
++  EXPECT_TRUE(IsButtonListed(list, ToolbarButtonId::kRamMeter));
++  EXPECT_TRUE(IsButtonListed(list, ToolbarButtonId::kShields));
++  EXPECT_TRUE(IsButtonListed(list, ToolbarButtonId::kProfiles));
++  EXPECT_TRUE(IsButtonListed(list, ToolbarButtonId::kDownloads));
++}
++
++TEST(EgToolbarButtonsTest, MissingButtonIsHidden) {
++  base::ListValue list;
++  list.Append(kButtonShields);
++  EXPECT_FALSE(IsButtonListed(list, ToolbarButtonId::kRamMeter));
++  EXPECT_TRUE(IsButtonListed(list, ToolbarButtonId::kShields));
++}
++
++TEST(EgToolbarButtonsTest, NonStringAndUnknownEntriesAreIgnored) {
++  base::ListValue list;
++  list.Append(7);
++  list.Append("not_a_button");
++  list.Append(base::DictValue());
++  list.Append(kButtonProfiles);
++  EXPECT_FALSE(IsButtonListed(list, ToolbarButtonId::kRamMeter));
++  EXPECT_TRUE(IsButtonListed(list, ToolbarButtonId::kProfiles));
++}
++
++TEST(EgToolbarButtonsTest, NamesRoundTrip) {
++  for (ToolbarButtonId button :
++       {ToolbarButtonId::kRamMeter, ToolbarButtonId::kShields,
++        ToolbarButtonId::kProfiles, ToolbarButtonId::kDownloads}) {
++    EXPECT_EQ(ToolbarButtonFromName(ToolbarButtonName(button)), button);
++  }
++  EXPECT_EQ(ToolbarButtonFromName("tab_search"), std::nullopt);
++}
++
++TEST(EgToolbarButtonsTest, NullPrefsMeansShown) {
++  EXPECT_TRUE(IsToolbarButtonShown(nullptr, ToolbarButtonId::kDownloads));
++}
++
++}  // namespace eg::toolbar
