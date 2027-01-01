@@ -3,8 +3,9 @@
 # found in the LICENSE file.
 
 # chrome://eg-welcome, the Xenon first-run page (P2-15). The EG WebUI
-# registry (//chrome/browser/eg/webui:configs) depends on "welcome"; the
-# page's resources pak is listed in eg_webui_paks.gni.
+# registry (//chrome/browser/eg/webui:host) depends on "welcome"; the pak is
+# listed in eg_webui_paks.gni and the grd id is reserved in resource_ids.spec
+# (both webui/eg-webui-host.patch).
 source_set("welcome") {
   # Why: only the EG WebUI registry and the P2-12 importer use this page.
   visibility = [ "//chrome/browser/*" ]
@@ -26,6 +27,7 @@ source_set("welcome") {
   ]
   deps = [
     "//chrome/browser:browser_process",
+    "//chrome/browser/eg/webui:hosts",
     "//chrome/browser/eg/webui/shared",
     "//chrome/browser/eg/webui/welcome/resources",
     "//chrome/browser/importer",

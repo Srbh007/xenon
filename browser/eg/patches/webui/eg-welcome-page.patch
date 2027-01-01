@@ -1,6 +1,6 @@
 Purpose: chrome://eg-welcome, Xenon's first-run page (P2-15, F30 entry point). Ships the page
-(browser/eg/src/webui/welcome -> chrome/browser/eg/webui/welcome), gives its resources.grd a
-resource id slot, and points Helium's first-run redirect (onboarding-page.patch) at it.
+(browser/eg/src/webui/welcome -> chrome/browser/eg/webui/welcome) and points Helium's first-run
+redirect (onboarding-page.patch) at it. Registry, pak list and grd id: webui/eg-webui-host.patch.
 Why Helium's onboarding patch stays applied: 7 later Helium patches fail to apply without it and 10
 use its prefs (helium.completed_onboarding, helium.services.user_consented); see series-remove.txt.
 
@@ -17,28 +17,17 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
        return {tabs, LaunchResult::kWithGivenUrls};
      }
    }
---- a/tools/gritsettings/resource_ids.spec
-+++ b/tools/gritsettings/resource_ids.spec
-@@ -1138,7 +1138,8 @@
-     "META": {"sizes": {"includes": [50],}},
-     "includes": [6320],
-   },
--  "<(SHARED_INTERMEDIATE_DIR)/ash/webui/sanitize_ui/resources/resources.grd": {
-+  # Xenon: chrome://eg-welcome reuses this ChromeOS-only slot (not built on Windows).
-+  "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/eg/webui/welcome/resources/resources.grd": {
-     "META": {"sizes": {"includes": [50],}},
-     "includes": [6340],
-   },
 --- /dev/null
 +++ b/chrome/browser/eg/webui/welcome/BUILD.gn
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,39 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
 +
 +# chrome://eg-welcome, the Xenon first-run page (P2-15). The EG WebUI
-+# registry (//chrome/browser/eg/webui:configs) depends on "welcome"; the
-+# page's resources pak is listed in eg_webui_paks.gni.
++# registry (//chrome/browser/eg/webui:host) depends on "welcome"; the pak is
++# listed in eg_webui_paks.gni and the grd id is reserved in resource_ids.spec
++# (both webui/eg-webui-host.patch).
 +source_set("welcome") {
 +  # Why: only the EG WebUI registry and the P2-12 importer use this page.
 +  visibility = [ "//chrome/browser/*" ]
@@ -60,6 +49,7 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +  ]
 +  deps = [
 +    "//chrome/browser:browser_process",
++    "//chrome/browser/eg/webui:hosts",
 +    "//chrome/browser/eg/webui/shared",
 +    "//chrome/browser/eg/webui/welcome/resources",
 +    "//chrome/browser/importer",
