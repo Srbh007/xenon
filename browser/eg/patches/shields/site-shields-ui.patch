@@ -37,7 +37,7 @@
    permissions_view_->SetLayoutManager(std::make_unique<views::FlexLayout>())
 --- /dev/null
 +++ b/chrome/browser/eg/shields_ui/BUILD.gn
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,61 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -93,6 +93,7 @@
 +    ":site_mode",
 +    "//base",
 +    "//chrome/browser/eg/prefs",
++    "//components/prefs",
 +    "//components/prefs:test_support",
 +    "//testing/gtest",
 +    "//url",
@@ -182,14 +183,14 @@
 +#endif  // CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_BLOCKED_COUNT_H_
 --- /dev/null
 +++ b/chrome/browser/eg/shields_ui/eg_shields_page_info_row.cc
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,203 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "chrome/browser/eg/shields_ui/eg_shields_page_info_row.h"
 +
-+#include <iterator>
++#include <array>
 +#include <optional>
 +#include <string>
 +#include <utility>
@@ -240,11 +241,12 @@
 +constexpr char16_t kBlockedMany[] = u" blocked on this page";
 +
 +// Combobox rows, in this order.
-+constexpr ShieldsMode kModes[] = {ShieldsMode::kStandard, ShieldsMode::kStrict,
-+                                  ShieldsMode::kOff};
++// Why std::array: a C array indexed by a variable trips -Wunsafe-buffer-usage.
++constexpr std::array<ShieldsMode, 3> kModes = {
++    ShieldsMode::kStandard, ShieldsMode::kStrict, ShieldsMode::kOff};
 +
 +size_t ModeToIndex(ShieldsMode mode) {
-+  for (size_t i = 0; i < std::size(kModes); ++i) {
++  for (size_t i = 0; i < kModes.size(); ++i) {
 +    if (kModes[i] == mode) {
 +      return i;
 +    }
@@ -345,7 +347,7 @@
 +  void OnModeSelected() {
 +    const std::optional<size_t> index = combobox_->GetSelectedIndex();
 +    PrefService* prefs = Prefs();
-+    if (!index.has_value() || *index >= std::size(kModes) || !prefs) {
++    if (!index.has_value() || *index >= kModes.size() || !prefs) {
 +      return;
 +    }
 +    const ShieldsMode mode = kModes[*index];
@@ -586,7 +588,7 @@
 +#endif  // CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_SITE_MODE_H_
 --- /dev/null
 +++ b/chrome/browser/eg/shields_ui/eg_shields_site_mode_unittest.cc
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,83 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -600,6 +602,7 @@
 +
 +#include "base/values.h"
 +#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/pref_registry_simple.h"
 +#include "components/prefs/testing_pref_service.h"
 +#include "testing/gtest/include/gtest/gtest.h"
 +#include "url/gurl.h"

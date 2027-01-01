@@ -222,7 +222,7 @@
 +#endif  // CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_SITE_MODE_H_
 --- /dev/null
 +++ b/chrome/browser/eg/shields/net/eg_shields_site_mode_unittest.cc
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,160 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -240,6 +240,7 @@
 +#include "base/time/time.h"
 +#include "base/values.h"
 +#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/pref_registry_simple.h"
 +#include "components/prefs/testing_pref_service.h"
 +#include "testing/gtest/include/gtest/gtest.h"
 +#include "url/gurl.h"

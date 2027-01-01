@@ -4,7 +4,7 @@
 
 #include "chrome/browser/eg/shields_ui/eg_shields_page_info_row.h"
 
-#include <iterator>
+#include <array>
 #include <optional>
 #include <string>
 #include <utility>
@@ -55,11 +55,12 @@ constexpr char16_t kBlockedOne[] = u"1 blocked on this page";
 constexpr char16_t kBlockedMany[] = u" blocked on this page";
 
 // Combobox rows, in this order.
-constexpr ShieldsMode kModes[] = {ShieldsMode::kStandard, ShieldsMode::kStrict,
-                                  ShieldsMode::kOff};
+// Why std::array: a C array indexed by a variable trips -Wunsafe-buffer-usage.
+constexpr std::array<ShieldsMode, 3> kModes = {
+    ShieldsMode::kStandard, ShieldsMode::kStrict, ShieldsMode::kOff};
 
 size_t ModeToIndex(ShieldsMode mode) {
-  for (size_t i = 0; i < std::size(kModes); ++i) {
+  for (size_t i = 0; i < kModes.size(); ++i) {
     if (kModes[i] == mode) {
       return i;
     }
@@ -160,7 +161,7 @@ class EgShieldsPageInfoRow : public views::View {
   void OnModeSelected() {
     const std::optional<size_t> index = combobox_->GetSelectedIndex();
     PrefService* prefs = Prefs();
-    if (!index.has_value() || *index >= std::size(kModes) || !prefs) {
+    if (!index.has_value() || *index >= kModes.size() || !prefs) {
       return;
     }
     const ShieldsMode mode = kModes[*index];

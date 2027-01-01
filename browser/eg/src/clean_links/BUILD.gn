@@ -27,6 +27,7 @@ source_set("unit_tests") {
     ":clean_links",
     "//base",
     "//chrome/browser/eg/prefs",
+    "//components/prefs",
     "//components/prefs:test_support",
     "//testing/gtest",
     "//url",

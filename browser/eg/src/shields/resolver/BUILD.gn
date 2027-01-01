@@ -15,6 +15,7 @@ static_library("resolver") {
   visibility = [ "//chrome/browser/eg/shields:*" ]
 
   deps = [
+    "//base",
     "//chrome/browser/eg/shields/rs:rust_lib",
     "//net",
   ]

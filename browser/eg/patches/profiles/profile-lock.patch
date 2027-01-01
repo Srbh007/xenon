@@ -42,8 +42,8 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
 +      // picking the profile asks. (The app's own window would otherwise
 +      // open without it, or be refused.)
 +      if (eg::profile_lock::ShouldAskToUnlock(profile_)) {
-+        ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
-+            ProfilePicker::EntryPoint::kBackgroundModeManager));
++        ProfilePicker::Show(
++            ProfilePicker::Params::ForBackgroundManager(GURL()));
 +        break;
 +      }
        command_id_handler_vector_->at(command_id).Run();
@@ -67,8 +67,8 @@ into //chrome/browser:core and installed from BrowserProcessImpl.
  
 +      // EG (P5-05): `bmd` is null for a locked profile (see above).
 +      if (!bmd) {
-+        ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
-+            ProfilePicker::EntryPoint::kBackgroundModeManager));
++        ProfilePicker::Show(ProfilePicker::Params::ForBackgroundManager(
++            chrome::GetSettingsUrl(chrome::kChromeUISystemInfoHost)));
 +        break;
 +      }
        chrome::ShowSettingsSubPage(bmd->GetBrowserWindow(),

@@ -53,6 +53,7 @@ source_set("unit_tests") {
     ":site_mode",
     "//base",
     "//chrome/browser/eg/prefs",
+    "//components/prefs",
     "//components/prefs:test_support",
     "//testing/gtest",
     "//url",
