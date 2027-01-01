@@ -80,6 +80,21 @@ class EgAdblockService {
   // Loads the engine and starts the list updater.
   void Start();
 
+  // P3-08: cosmetic resources for a document at `url` (the engine's
+  // UrlCosmeticResources() JSON; empty before the first load). `callback`
+  // runs on this (UI) sequence.
+  using CosmeticResourcesCallback = base::OnceCallback<void(std::string)>;
+  void GetUrlCosmeticResources(const GURL& url,
+                               CosmeticResourcesCallback callback);
+  // P3-08: generic class and id hide selectors for one batch of a page's
+  // classes and ids. `callback` runs on this (UI) sequence.
+  using SelectorsCallback =
+      base::OnceCallback<void(std::vector<std::string>)>;
+  void GetHiddenClassIdSelectors(std::vector<std::string> classes,
+                                 std::vector<std::string> ids,
+                                 std::vector<std::string> exceptions,
+                                 SelectorsCallback callback);
+
   // Asks the engine about one request; `callback` runs on this (UI)
   // sequence. Before the first load finishes the answer is "not matched".
   void Match(const GURL& url,

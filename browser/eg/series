@@ -38,3 +38,10 @@ profiles/profile-color-titlebar.patch
 # profiles. startup-set's hunks sit next to link-rules' lines, so keep this order.
 profiles/link-rules.patch
 profiles/startup-set.patch
+# Build 5 lane 9 (P3-08, P3-10). cosmetic-filters: a renderer agent asks the browser-wide engine
+# (eg::mojom::EgCosmeticFilters, a frame binder) for the page's cosmetic resources when the document
+# element is created, runs the scriptlets in the main world before page scripts (YouTube ads) and
+# inserts the hide rules as a user stylesheet; generic class and id rules follow after DOMContentLoaded.
+# adblock-tests: EgAdblockEngine unit tests on small EasyList and YouTube fixture lists (no downloads).
+shields/cosmetic-filters.patch
+shields/adblock-tests.patch

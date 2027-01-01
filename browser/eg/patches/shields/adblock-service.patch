@@ -58,7 +58,7 @@
  void BrowserProcessImpl::CreateIconManager() {
 --- /dev/null
 +++ b/chrome/browser/eg/shields/eg_adblock_service.cc
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,322 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -265,6 +265,43 @@
 +  updater_->Start();
 +}
 +
++void EgAdblockService::GetUrlCosmeticResources(
++    const GURL& url,
++    CosmeticResourcesCallback callback) {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  // Why Unretained: as in Match(), engine_ outlives every task posted here.
++  engine_task_runner_->PostTaskAndReplyWithResult(
++      FROM_HERE,
++      base::BindOnce(
++          [](EgAdblockEngine* engine, const GURL& document_url) {
++            return engine->UrlCosmeticResources(document_url);
++          },
++          base::Unretained(engine_.get()), url),
++      std::move(callback));
++}
++
++void EgAdblockService::GetHiddenClassIdSelectors(
++    std::vector<std::string> classes,
++    std::vector<std::string> ids,
++    std::vector<std::string> exceptions,
++    SelectorsCallback callback) {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  // Why Unretained: as in Match(), engine_ outlives every task posted here.
++  engine_task_runner_->PostTaskAndReplyWithResult(
++      FROM_HERE,
++      base::BindOnce(
++          [](EgAdblockEngine* engine,
++             const std::vector<std::string>& page_classes,
++             const std::vector<std::string>& page_ids,
++             const std::vector<std::string>& page_exceptions) {
++            return engine->HiddenClassIdSelectors(page_classes, page_ids,
++                                                  page_exceptions);
++          },
++          base::Unretained(engine_.get()), std::move(classes), std::move(ids),
++          std::move(exceptions)),
++      std::move(callback));
++}
++
 +void EgAdblockService::Match(const GURL& url,
 +                             const GURL& source_url,
 +                             const std::string& request_type,
@@ -346,7 +383,7 @@
 +}  // namespace eg::shields
 --- /dev/null
 +++ b/chrome/browser/eg/shields/eg_adblock_service.h
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,136 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -428,6 +465,21 @@
 +
 +  // Loads the engine and starts the list updater.
 +  void Start();
++
++  // P3-08: cosmetic resources for a document at `url` (the engine's
++  // UrlCosmeticResources() JSON; empty before the first load). `callback`
++  // runs on this (UI) sequence.
++  using CosmeticResourcesCallback = base::OnceCallback<void(std::string)>;
++  void GetUrlCosmeticResources(const GURL& url,
++                               CosmeticResourcesCallback callback);
++  // P3-08: generic class and id hide selectors for one batch of a page's
++  // classes and ids. `callback` runs on this (UI) sequence.
++  using SelectorsCallback =
++      base::OnceCallback<void(std::vector<std::string>)>;
++  void GetHiddenClassIdSelectors(std::vector<std::string> classes,
++                                 std::vector<std::string> ids,
++                                 std::vector<std::string> exceptions,
++                                 SelectorsCallback callback);
 +
 +  // Asks the engine about one request; `callback` runs on this (UI)
 +  // sequence. Before the first load finishes the answer is "not matched".

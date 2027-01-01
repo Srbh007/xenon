@@ -1,0 +1,23 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# EgAdblockEngine unit tests (P3-10) with small fixture lists in data/, read
+# from the source tree at test time (no downloads). Why not yet in
+# //chrome/test:unit_tests: as links:unit_tests, the browser test run that
+# adds it comes later; the target is ready for that one-line dep.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_adblock_engine_unittest.cc" ]
+  data = [
+    "data/easylist-sample.txt",
+    "data/resources-sample.json",
+    "data/youtube-sample.txt",
+  ]
+  deps = [
+    "//base",
+    "//chrome/browser/eg/shields:engine",
+    "//testing/gtest",
+    "//url",
+  ]
+}

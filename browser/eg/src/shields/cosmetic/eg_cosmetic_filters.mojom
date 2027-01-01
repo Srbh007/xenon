@@ -1,0 +1,30 @@
+// Copyright 2026 Electro Global. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Xenon cosmetic filters (P3-08): the renderer agent asks the browser-wide
+// ad-block engine (EgAdblockService) what to hide and which scriptlets to
+// run for the document it is creating. Frame-scoped, bound through the
+// frame's BrowserInterfaceBroker (chrome_browser_interface_binders.cc).
+
+module eg.mojom;
+
+import "url/mojom/url.mojom";
+
+interface EgCosmeticFilters {
+  // Cosmetic resources for a document at `url`: adblock-rust's
+  // UrlSpecificResources as JSON. Empty when Shields are off for the top
+  // site or the engine has no rules yet. Why [Sync]: scriptlets must run
+  // before the page's own scripts, so the agent waits for this answer when
+  // the document element is created (as Brave's cosmetic filters do).
+  [Sync]
+  GetUrlCosmeticResources(url.mojom.Url url) => (string resources_json);
+
+  // Generic hide selectors for a batch of the page's classes and ids, minus
+  // the page's `exceptions`. Asynchronous: generic rules apply after the
+  // DOM exists. Each array holds at most 1000 entries.
+  GetHiddenClassIdSelectors(array<string> classes,
+                            array<string> ids,
+                            array<string> exceptions)
+      => (array<string> selectors);
+};

@@ -11,7 +11,11 @@ group("adblock") {
 # EgAdblockEngine (P3-03): adblock-rust behind the cxx binding, used on one
 # sequence. In this file because rs:rust_lib is visible to shields:* only.
 source_set("engine") {
-  visibility = [ ":*" ]
+  # Why test: the engine unit tests (P3-10) live in shields/test.
+  visibility = [
+    ":*",
+    "//chrome/browser/eg/shields/test:*",
+  ]
   sources = [
     "eg_adblock_engine.cc",
     "eg_adblock_engine.h",

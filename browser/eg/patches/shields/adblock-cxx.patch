@@ -12,7 +12,7 @@
  source_set("browser_process_platform_part") {
 --- /dev/null
 +++ b/chrome/browser/eg/shields/BUILD.gn
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,63 @@
 +# Xenon ad blocker (P3). Purpose: one target the browser depends on, so a main
 +# build compiles adblock-rust, its cxx binding, the domain resolver and the
 +# browser-wide EgAdblockService.
@@ -26,7 +26,11 @@
 +# EgAdblockEngine (P3-03): adblock-rust behind the cxx binding, used on one
 +# sequence. In this file because rs:rust_lib is visible to shields:* only.
 +source_set("engine") {
-+  visibility = [ ":*" ]
++  # Why test: the engine unit tests (P3-10) live in shields/test.
++  visibility = [
++    ":*",
++    "//chrome/browser/eg/shields/test:*",
++  ]
 +  sources = [
 +    "eg_adblock_engine.cc",
 +    "eg_adblock_engine.h",

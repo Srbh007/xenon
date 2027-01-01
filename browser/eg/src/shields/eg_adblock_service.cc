@@ -204,6 +204,43 @@ void EgAdblockService::Start() {
   updater_->Start();
 }
 
+void EgAdblockService::GetUrlCosmeticResources(
+    const GURL& url,
+    CosmeticResourcesCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // Why Unretained: as in Match(), engine_ outlives every task posted here.
+  engine_task_runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(
+          [](EgAdblockEngine* engine, const GURL& document_url) {
+            return engine->UrlCosmeticResources(document_url);
+          },
+          base::Unretained(engine_.get()), url),
+      std::move(callback));
+}
+
+void EgAdblockService::GetHiddenClassIdSelectors(
+    std::vector<std::string> classes,
+    std::vector<std::string> ids,
+    std::vector<std::string> exceptions,
+    SelectorsCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // Why Unretained: as in Match(), engine_ outlives every task posted here.
+  engine_task_runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(
+          [](EgAdblockEngine* engine,
+             const std::vector<std::string>& page_classes,
+             const std::vector<std::string>& page_ids,
+             const std::vector<std::string>& page_exceptions) {
+            return engine->HiddenClassIdSelectors(page_classes, page_ids,
+                                                  page_exceptions);
+          },
+          base::Unretained(engine_.get()), std::move(classes), std::move(ids),
+          std::move(exceptions)),
+      std::move(callback));
+}
+
 void EgAdblockService::Match(const GURL& url,
                              const GURL& source_url,
                              const std::string& request_type,

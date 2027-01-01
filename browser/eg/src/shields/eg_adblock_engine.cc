@@ -111,6 +111,39 @@ bool EgAdblockEngine::has_rules() const {
   return has_rules_;
 }
 
+std::string EgAdblockEngine::UrlCosmeticResources(const GURL& url) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!has_rules_ || !url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
+    return std::string();
+  }
+  return std::string(engine_->url_cosmetic_resources(url.spec()));
+}
+
+std::vector<std::string> EgAdblockEngine::HiddenClassIdSelectors(
+    const std::vector<std::string>& classes,
+    const std::vector<std::string>& ids,
+    const std::vector<std::string>& exceptions) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  std::vector<std::string> selectors;
+  if (!has_rules_ || (classes.empty() && ids.empty())) {
+    return selectors;
+  }
+  const adblock::VecStringResult result =
+      engine_->hidden_class_id_selectors(classes, ids, exceptions);
+  // Why only a warning: a page can send any class name; a bad one must not
+  // stop the page, it only loses the generic rules of this batch.
+  if (result.result_kind != adblock::ResultKind::Success) {
+    LOG(WARNING) << "EG Shields: generic selectors failed: "
+                 << std::string(result.error_message);
+    return selectors;
+  }
+  selectors.reserve(result.value.size());
+  for (const rust::String& selector : result.value) {
+    selectors.emplace_back(selector);
+  }
+  return selectors;
+}
+
 EgAdblockMatch EgAdblockEngine::Matches(const GURL& url,
                                         const GURL& source_url,
                                         std::string_view request_type,
