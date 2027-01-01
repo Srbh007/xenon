@@ -6,6 +6,7 @@
 
 #include "chrome/browser/eg/switcher/eg_quick_switcher.h"
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -76,7 +77,9 @@ constexpr char16_t kThisWindow[] = u"This window";
 constexpr char16_t kNoMatch[] = u"No profile matches";
 constexpr char16_t kNoProfiles[] = u"No profiles yet";
 
-// Sizes in DIPs. Why 8 rows: with 50 profiles the list scrolls, but two typed
+// Sizes in DIPs. kDialogWidth is the content width the dialog is fixed to;
+// rows take the list's width from it (the scroll view stretches them), never
+// a width of their own. Why 8 rows: with 50 profiles the list scrolls, but two typed
 // letters put the wanted profile on top (DM2), so more rows add nothing.
 constexpr int kDialogWidth = 360;
 constexpr int kRowHeight = 36;
@@ -163,7 +166,9 @@ class RowView : public views::BoxLayoutView {
     SetCrossAxisAlignment(views::BoxLayout::CrossAxisAlignment::kCenter);
     SetBetweenChildSpacing(kSpacing);
     SetInsideBorderInsets(gfx::Insets::VH(0, kSpacing));
-    SetPreferredSize(gfx::Size(kDialogWidth, kRowHeight));
+    // Why width 0: the list (BoxLayout, cross axis stretch) gives every row
+    // the scroll view's width, which comes from the dialog's content width.
+    SetPreferredSize(gfx::Size(0, kRowHeight));
 
     AddChildView(MakeDot(profile.color));
     views::Label* name = AddChildView(std::make_unique<views::Label>(
@@ -233,7 +238,11 @@ class QuickSwitcher : public views::TextfieldController,
                       public views::WidgetObserver {
  public:
   QuickSwitcher(gfx::NativeWindow parent, Profile* profile)
-      : profiles_(ReadProfiles(profile->GetOriginalProfile()->GetPath())) {
+      // Why not GetOriginalProfile(): an incognito window is not the window of
+      // its original profile, so there no row is "This window" and picking the
+      // original profile opens or focuses that profile's own window.
+      : profiles_(ReadProfiles(profile->IsOffTheRecord() ? base::FilePath()
+                                                         : profile->GetPath())) {
     candidates_.reserve(profiles_.size());
     for (const SwitcherProfile& p : profiles_) {
       candidates_.push_back({p.name, p.group});
@@ -268,6 +277,11 @@ class QuickSwitcher : public views::TextfieldController,
     rows_->SetOrientation(views::BoxLayout::Orientation::kVertical);
     rows_->GetViewAccessibility().SetRole(ax::mojom::Role::kListBox);
     rows_->GetViewAccessibility().SetName(std::u16string(kListName));
+    // The field drives the list: a combobox text field that controls it.
+    search_->GetViewAccessibility().SetRole(
+        ax::mojom::Role::kTextFieldWithComboBox);
+    const int32_t list_id = rows_->GetViewAccessibility().GetUniqueId();
+    search_->GetViewAccessibility().SetControlIds({list_id});
 
     delegate_->SetInitiallyFocusedView(search_.get());
     delegate_->SetContentsView(std::move(contents));
@@ -416,7 +430,15 @@ class QuickSwitcher : public views::TextfieldController,
       empty_->SetBorder(
           views::CreateEmptyBorder(gfx::Insets::VH(kSpacing, kSpacing)));
       empty_->GetViewAccessibility().SetRole(ax::mojom::Role::kStatus);
+      // Why announce: the status row is new each time, and a screen reader
+      // does not read a node that appears outside the focus; once per change
+      // into the empty state, and not while the dialog is still being built.
+      if (!was_empty_ && widget_) {
+        search_->GetViewAccessibility().AnnouncePolitely(
+            profiles_.empty() ? kNoProfiles : kNoMatch);
+      }
     }
+    was_empty_ = matches_.empty();
     selected_ = 0;
     Select(0);
   }
@@ -477,6 +499,7 @@ class QuickSwitcher : public views::TextfieldController,
   std::vector<raw_ptr<RowView>> row_views_;
   size_t selected_ = 0;
   bool closing_ = false;
+  bool was_empty_ = false;
 
   raw_ptr<views::Textfield> search_ = nullptr;
   raw_ptr<views::BoxLayoutView> rows_ = nullptr;
