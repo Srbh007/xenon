@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <string_view>
 #include <utility>
 
 #include "base/check.h"
@@ -462,7 +463,7 @@ class ChromeImportJob : public ::importer::ImporterProgressObserver,
       return;
     }
     user_data_importer::SourceProfile source_profile;
-    source_profile.importer_name = base::UTF8ToUTF16(kGoogleChromeBrowser);
+    source_profile.importer_name = base::UTF8ToUTF16(std::string_view(kGoogleChromeBrowser));
     source_profile.importer_type = user_data_importer::TYPE_CHROME;
     source_profile.source_path = current_.source.path;
     source_profile.services_supported = items;

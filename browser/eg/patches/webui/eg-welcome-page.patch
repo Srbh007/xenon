@@ -290,7 +290,7 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +#endif  // CHROME_BROWSER_EG_WEBUI_WELCOME_EG_WELCOME_IMPORTER_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/welcome/eg_welcome_page_handler.cc
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,221 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -309,6 +309,7 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +#include "components/helium_services/pref_names.h"
 +#include "components/prefs/pref_service.h"
 +#include "content/public/browser/web_contents.h"
++#include "ui/shell_dialogs/select_file_policy.h"
 +#include "ui/shell_dialogs/selected_file_info.h"
 +
 +namespace eg::welcome {

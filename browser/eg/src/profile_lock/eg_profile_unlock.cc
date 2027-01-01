@@ -50,7 +50,7 @@ std::u16string PromptMessage(const Profile* profile) {
   return name.empty()
              ? std::u16string(u"Unlock this profile")
              : base::ReplaceStringPlaceholders(u"Unlock the profile \"$1\"",
-                                               {name}, nullptr);
+                                               name, /*offset=*/nullptr);
 }
 
 // Asks through the credential prompt owned by the profile picker. Why look

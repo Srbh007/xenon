@@ -183,7 +183,7 @@
 +#endif  // CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_BLOCKED_COUNT_H_
 --- /dev/null
 +++ b/chrome/browser/eg/shields_ui/eg_shields_page_info_row.cc
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,204 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -206,6 +206,7 @@
 +#include "chrome/browser/ui/views/controls/rich_controls_container_view.h"
 +#include "components/prefs/pref_service.h"
 +#include "components/user_prefs/user_prefs.h"
++#include "content/public/browser/browser_context.h"
 +#include "content/public/browser/navigation_controller.h"
 +#include "content/public/browser/reload_type.h"
 +#include "content/public/browser/web_contents.h"

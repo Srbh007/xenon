@@ -307,7 +307,7 @@
 +#endif  // CHROME_BROWSER_EG_IMPORTER_EG_CHROME_ADDRESSES_H_
 --- /dev/null
 +++ b/chrome/browser/eg/importer/eg_chrome_import.cc
-@@ -0,0 +1,737 @@
+@@ -0,0 +1,738 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -320,6 +320,7 @@
 +#include <memory>
 +#include <optional>
 +#include <set>
++#include <string_view>
 +#include <utility>
 +
 +#include "base/check.h"
@@ -772,7 +773,7 @@
 +      return;
 +    }
 +    user_data_importer::SourceProfile source_profile;
-+    source_profile.importer_name = base::UTF8ToUTF16(kGoogleChromeBrowser);
++    source_profile.importer_name = base::UTF8ToUTF16(std::string_view(kGoogleChromeBrowser));
 +    source_profile.importer_type = user_data_importer::TYPE_CHROME;
 +    source_profile.source_path = current_.source.path;
 +    source_profile.services_supported = items;

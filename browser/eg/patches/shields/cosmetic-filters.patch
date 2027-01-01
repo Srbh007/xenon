@@ -742,7 +742,7 @@
 +#endif  // CHROME_BROWSER_EG_SHIELDS_COSMETIC_EG_COSMETIC_FILTERS_HOST_H_
 --- /dev/null
 +++ b/chrome/browser/eg/shields/cosmetic/eg_cosmetic_filters_host.cc
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,152 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -760,6 +760,7 @@
 +#include "chrome/browser/eg/shields/eg_adblock_service.h"
 +#include "components/prefs/pref_service.h"
 +#include "components/user_prefs/user_prefs.h"
++#include "content/public/browser/browser_context.h"
 +#include "content/public/browser/render_frame_host.h"
 +#include "url/gurl.h"
 +
@@ -1004,7 +1005,7 @@
 +#endif  // CHROME_BROWSER_EG_SHIELDS_COSMETIC_EG_COSMETIC_FILTERS_AGENT_H_
 --- /dev/null
 +++ b/chrome/browser/eg/shields/cosmetic/eg_cosmetic_filters_agent.cc
-@@ -0,0 +1,437 @@
+@@ -0,0 +1,438 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1017,6 +1018,7 @@
 +#include "base/containers/span.h"
 +#include "base/functional/bind.h"
 +#include "base/strings/string_split.h"
++#include "base/task/single_thread_task_runner.h"
 +#include "chrome/browser/eg/shields/cosmetic/eg_cosmetic_resources.h"
 +#include "chrome/common/chrome_isolated_world_ids.h"
 +#include "content/public/renderer/render_frame.h"
