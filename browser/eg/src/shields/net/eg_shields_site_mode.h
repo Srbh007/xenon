@@ -14,6 +14,7 @@
 #ifndef CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_SITE_MODE_H_
 #define CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_SITE_MODE_H_
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -39,6 +40,8 @@ enum class ShieldsMode {
 // ShieldsSiteSetting dict keys (architecture section 4).
 inline constexpr char kShieldsSiteModeKey[] = "mode";
 inline constexpr char kShieldsSiteUpdatedAtKey[] = "updated_at";
+// Most sites eg.shields.sites keeps; adding one more drops the oldest.
+inline constexpr size_t kMaxShieldsSites = 5000;
 
 // "off", "standard" or "strict" (the stored values, eg_prefs.h).
 std::string_view ShieldsModeToString(ShieldsMode mode);
@@ -62,7 +65,8 @@ ShieldsMode GetEffectiveShieldsMode(const PrefService& prefs,
                                     const url::Origin& site);
 
 // Stores the site's choice with updated_at = now. Standard (the default)
-// removes the entry so the dict holds only real choices. Returns false and
+// removes the entry so the dict holds only real choices; past
+// kMaxShieldsSites entries the oldest is dropped. Returns false and
 // stores nothing for a site that is not http(s).
 bool SetSiteShieldsMode(PrefService& prefs,
                         const url::Origin& site,

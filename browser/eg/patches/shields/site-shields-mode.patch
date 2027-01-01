@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/chrome/browser/eg/shields/net/eg_shields_site_mode.cc
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,139 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -27,6 +27,29 @@
 +
 +// Word the Shields UI uses for strict; accepted so a page never stores it.
 +constexpr char kAggressiveAlias[] = "aggressive";
++
++// Drops the entry with the oldest (or a missing) updated_at, so the dict
++// stays within kMaxShieldsSites.
++void RemoveOldestSite(base::DictValue& sites) {
++  std::optional<std::string> oldest_key;
++  std::optional<base::Time> oldest_time;
++  for (const auto [key, value] : sites) {
++    std::optional<base::Time> time;
++    if (const base::DictValue* entry = value.GetIfDict()) {
++      if (const base::Value* updated = entry->Find(kShieldsSiteUpdatedAtKey)) {
++        time = base::ValueToTime(*updated);
++      }
++    }
++    const base::Time when = time.value_or(base::Time());
++    if (!oldest_time || when < *oldest_time) {
++      oldest_time = when;
++      oldest_key = key;
++    }
++  }
++  if (oldest_key) {
++    sites.Remove(*oldest_key);
++  }
++}
 +
 +}  // namespace
 +
@@ -104,6 +127,11 @@
 +    update->Remove(key);
 +    return true;
 +  }
++  // Why a cap: every site choice lives in the profile's Preferences file,
++  // which is read at startup; the oldest choice goes first.
++  while (!update->contains(key) && update->size() >= kMaxShieldsSites) {
++    RemoveOldestSite(update.Get());
++  }
 +  base::DictValue entry;
 +  entry.Set(kShieldsSiteModeKey, ShieldsModeToString(mode));
 +  entry.Set(kShieldsSiteUpdatedAtKey, base::TimeToValue(base::Time::Now()));
@@ -114,7 +142,7 @@
 +}  // namespace eg::shields
 --- /dev/null
 +++ b/chrome/browser/eg/shields/net/eg_shields_site_mode.h
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,77 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -131,6 +159,7 @@
 +#ifndef CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_SITE_MODE_H_
 +#define CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_SITE_MODE_H_
 +
++#include <cstddef>
 +#include <optional>
 +#include <string>
 +#include <string_view>
@@ -156,6 +185,8 @@
 +// ShieldsSiteSetting dict keys (architecture section 4).
 +inline constexpr char kShieldsSiteModeKey[] = "mode";
 +inline constexpr char kShieldsSiteUpdatedAtKey[] = "updated_at";
++// Most sites eg.shields.sites keeps; adding one more drops the oldest.
++inline constexpr size_t kMaxShieldsSites = 5000;
 +
 +// "off", "standard" or "strict" (the stored values, eg_prefs.h).
 +std::string_view ShieldsModeToString(ShieldsMode mode);
@@ -179,7 +210,8 @@
 +                                    const url::Origin& site);
 +
 +// Stores the site's choice with updated_at = now. Standard (the default)
-+// removes the entry so the dict holds only real choices. Returns false and
++// removes the entry so the dict holds only real choices; past
++// kMaxShieldsSites entries the oldest is dropped. Returns false and
 +// stores nothing for a site that is not http(s).
 +bool SetSiteShieldsMode(PrefService& prefs,
 +                        const url::Origin& site,
@@ -190,7 +222,7 @@
 +#endif  // CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_SITE_MODE_H_
 --- /dev/null
 +++ b/chrome/browser/eg/shields/net/eg_shields_site_mode_unittest.cc
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,159 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -203,6 +235,9 @@
 +#include <optional>
 +#include <utility>
 +
++#include "base/json/values_util.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/time/time.h"
 +#include "base/values.h"
 +#include "chrome/browser/eg/prefs/eg_prefs.h"
 +#include "components/prefs/testing_pref_service.h"
@@ -317,6 +352,33 @@
 +            GetSiteShieldsMode(prefs_, Site("https://a.in")));
 +  EXPECT_EQ(ShieldsMode::kStandard,
 +            GetSiteShieldsMode(prefs_, Site("https://b.in")));
++}
++
++TEST_F(EgShieldsSiteModeTest, CapDropsTheOldestSite) {
++  base::DictValue sites;
++  for (size_t i = 0; i < kMaxShieldsSites; ++i) {
++    base::DictValue entry;
++    entry.Set(kShieldsSiteModeKey, "off");
++    entry.Set(kShieldsSiteUpdatedAtKey,
++              base::TimeToValue(base::Time::FromSecondsSinceUnixEpoch(
++                  1000000 + static_cast<double>(i))));
++    sites.Set("https://s" + base::NumberToString(i) + ".in", std::move(entry));
++  }
++  prefs_.SetDict(pn::kShieldsSites, std::move(sites));
++
++  EXPECT_TRUE(SetSiteShieldsMode(prefs_, Site("https://new.in"),
++                                 ShieldsMode::kStrict));
++  const base::DictValue& stored = prefs_.GetDict(pn::kShieldsSites);
++  EXPECT_EQ(kMaxShieldsSites, stored.size());
++  EXPECT_FALSE(stored.contains("https://s0.in"));
++  EXPECT_TRUE(stored.contains("https://s1.in"));
++  EXPECT_TRUE(stored.contains("https://new.in"));
++
++  // Changing a site already stored drops nothing.
++  EXPECT_TRUE(SetSiteShieldsMode(prefs_, Site("https://s1.in"),
++                                 ShieldsMode::kStrict));
++  EXPECT_EQ(kMaxShieldsSites, prefs_.GetDict(pn::kShieldsSites).size());
++  EXPECT_TRUE(prefs_.GetDict(pn::kShieldsSites).contains("https://s2.in"));
 +}
 +
 +}  // namespace eg::shields

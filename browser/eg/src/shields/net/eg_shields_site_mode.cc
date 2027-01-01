@@ -25,6 +25,29 @@ namespace {
 // Word the Shields UI uses for strict; accepted so a page never stores it.
 constexpr char kAggressiveAlias[] = "aggressive";
 
+// Drops the entry with the oldest (or a missing) updated_at, so the dict
+// stays within kMaxShieldsSites.
+void RemoveOldestSite(base::DictValue& sites) {
+  std::optional<std::string> oldest_key;
+  std::optional<base::Time> oldest_time;
+  for (const auto [key, value] : sites) {
+    std::optional<base::Time> time;
+    if (const base::DictValue* entry = value.GetIfDict()) {
+      if (const base::Value* updated = entry->Find(kShieldsSiteUpdatedAtKey)) {
+        time = base::ValueToTime(*updated);
+      }
+    }
+    const base::Time when = time.value_or(base::Time());
+    if (!oldest_time || when < *oldest_time) {
+      oldest_time = when;
+      oldest_key = key;
+    }
+  }
+  if (oldest_key) {
+    sites.Remove(*oldest_key);
+  }
+}
+
 }  // namespace
 
 std::string_view ShieldsModeToString(ShieldsMode mode) {
@@ -100,6 +123,11 @@ bool SetSiteShieldsMode(PrefService& prefs,
   if (mode == ShieldsMode::kStandard) {
     update->Remove(key);
     return true;
+  }
+  // Why a cap: every site choice lives in the profile's Preferences file,
+  // which is read at startup; the oldest choice goes first.
+  while (!update->contains(key) && update->size() >= kMaxShieldsSites) {
+    RemoveOldestSite(update.Get());
   }
   base::DictValue entry;
   entry.Set(kShieldsSiteModeKey, ShieldsModeToString(mode));

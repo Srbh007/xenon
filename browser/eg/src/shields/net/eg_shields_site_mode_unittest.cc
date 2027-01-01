@@ -10,6 +10,9 @@
 #include <optional>
 #include <utility>
 
+#include "base/json/values_util.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/eg/prefs/eg_prefs.h"
 #include "components/prefs/testing_pref_service.h"
@@ -124,6 +127,33 @@ TEST_F(EgShieldsSiteModeTest, BadEntriesReadAsStandard) {
             GetSiteShieldsMode(prefs_, Site("https://a.in")));
   EXPECT_EQ(ShieldsMode::kStandard,
             GetSiteShieldsMode(prefs_, Site("https://b.in")));
+}
+
+TEST_F(EgShieldsSiteModeTest, CapDropsTheOldestSite) {
+  base::DictValue sites;
+  for (size_t i = 0; i < kMaxShieldsSites; ++i) {
+    base::DictValue entry;
+    entry.Set(kShieldsSiteModeKey, "off");
+    entry.Set(kShieldsSiteUpdatedAtKey,
+              base::TimeToValue(base::Time::FromSecondsSinceUnixEpoch(
+                  1000000 + static_cast<double>(i))));
+    sites.Set("https://s" + base::NumberToString(i) + ".in", std::move(entry));
+  }
+  prefs_.SetDict(pn::kShieldsSites, std::move(sites));
+
+  EXPECT_TRUE(SetSiteShieldsMode(prefs_, Site("https://new.in"),
+                                 ShieldsMode::kStrict));
+  const base::DictValue& stored = prefs_.GetDict(pn::kShieldsSites);
+  EXPECT_EQ(kMaxShieldsSites, stored.size());
+  EXPECT_FALSE(stored.contains("https://s0.in"));
+  EXPECT_TRUE(stored.contains("https://s1.in"));
+  EXPECT_TRUE(stored.contains("https://new.in"));
+
+  // Changing a site already stored drops nothing.
+  EXPECT_TRUE(SetSiteShieldsMode(prefs_, Site("https://s1.in"),
+                                 ShieldsMode::kStrict));
+  EXPECT_EQ(kMaxShieldsSites, prefs_.GetDict(pn::kShieldsSites).size());
+  EXPECT_TRUE(prefs_.GetDict(pn::kShieldsSites).contains("https://s2.in"));
 }
 
 }  // namespace eg::shields

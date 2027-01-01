@@ -43,7 +43,8 @@ profiles/startup-set.patch
 # is checked by EgAdblockService on its engine sequence, then blocked, answered with its $redirect
 # resource, or sent on with the $csp directives added. site-shields-mode reads the per-site mode
 # (eg.shields.sites: off, standard, strict) and eg.shields.enabled for every Shields surface.
-# The proxy also keeps a per-tab blocked count (GetBlockedCount) for the Shields row (P5-01), and
+# The proxy also keeps blocked counts, per tab (GetBlockedCount) for the Shields row (P5-01) and per
+# profile and site (GetProfileBlockedTotal, GetSiteBlockedCount) for chrome://eg-shields, and
 # the list updater skips downloads while helium.services.ublock_assets is off (filter-list-updater).
 shields/request-proxy.patch
 shields/site-shields-mode.patch

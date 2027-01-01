@@ -284,6 +284,7 @@ class EgShieldsURLLoaderFactory : public network::mojom::URLLoaderFactory {
     pending->client = std::move(client);
     pending->traffic_annotation = traffic_annotation;
     pending->mode = mode;
+    pending->site_key = ShieldsSiteKey(top_site);
     pending->request_type = request_type;
     pending->first_party = first_party;
     pending_.emplace(id, std::move(pending));
@@ -310,6 +311,7 @@ class EgShieldsURLLoaderFactory : public network::mojom::URLLoaderFactory {
     mojo::PendingRemote<network::mojom::URLLoaderClient> client;
     net::MutableNetworkTrafficAnnotationTag traffic_annotation;
     ShieldsMode mode = ShieldsMode::kStandard;
+    std::string site_key;
     std::string request_type;
     bool first_party = false;
   };
@@ -366,7 +368,7 @@ class EgShieldsURLLoaderFactory : public network::mojom::URLLoaderFactory {
         mojo::Remote<network::mojom::URLLoaderClient> client(
             std::move(pending->client));
         BlockRequest(*client.get());
-        CountBlocked();
+        CountBlocked(pending->site_key);
         return;
       }
       case ShieldsAction::kRedirect: {
@@ -376,7 +378,7 @@ class EgShieldsURLLoaderFactory : public network::mojom::URLLoaderFactory {
         if (!ServeRedirectResource(*client.get(), *result.redirect)) {
           BlockRequest(*client.get());
         }
-        CountBlocked();
+        CountBlocked(pending->site_key);
         return;
       }
       case ShieldsAction::kAllow:
@@ -393,10 +395,8 @@ class EgShieldsURLLoaderFactory : public network::mojom::URLLoaderFactory {
             pending->request, std::move(client), pending->traffic_annotation);
   }
 
-  void CountBlocked() {
-    if (frame_id_) {
-      RecordBlockedRequest(*frame_id_);
-    }
+  void CountBlocked(const std::string& site_key) {
+    RecordBlockedRequest(profile_.get(), site_key, frame_id_);
   }
 
   void OnDisconnect() {
