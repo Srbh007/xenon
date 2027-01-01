@@ -19,6 +19,7 @@ Waves: W1 features → W2 final audits and release 1.0
 | P5-12 | Full audits 1–7 + fixes (fix cards as found) | audits/*, docs/memory.md | — | W2 | planner + Sonnet | W1 |
 | P5-13 | One week of daily use, crash-free; release 1.0 stable | windows/release.json (via make-appcast) | **Changes existing** | W2 | planner | P5-12 |
 Gate: all seven audits PASS on their re-run; a week with no crash; the owner's OK for 1.0.
+Note P5-05: the profile lock is a UI lock, not encryption. `lock_with_hello` sits in Local State JSON and the profile's files stay readable on disk; it keeps people at this PC out of the profile's windows. Known gap: a locked profile already loaded in background mode can still open windows from extensions or service workers.
 
 ## Phase 6 (F56), only if Q2 = yes
 | Card | Goal | Files (owner) | Existing? | Wave | Tier | Depends |

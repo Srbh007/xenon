@@ -6,10 +6,10 @@ the switcher and the picker, which call it.
 
 --- a/chrome/browser/profiles/BUILD.gn
 +++ b/chrome/browser/profiles/BUILD.gn
-@@ -561,6 +561,7 @@
+@@ -560,6 +560,7 @@
+     ]
      deps += [
        "//chrome/browser/eg/profile_lock",
-       "//chrome/browser/eg/profile_lock:unlock",
 +      "//chrome/browser/eg/temp_profile",
        "//chrome/browser/ui:browser_window_header",
        "//chrome/browser/ui/browser_window",

@@ -4,6 +4,7 @@
 
 #include "chrome/browser/eg/profile_lock/eg_profile_lock_meta.h"
 
+#include "base/time/time.h"
 #include "base/values.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -58,6 +59,16 @@ TEST(EgProfileLockMetaTest, MustAskToUnlock) {
   EXPECT_FALSE(MustAskToUnlock(false, false, false));
   EXPECT_FALSE(MustAskToUnlock(true, true, false));
   EXPECT_FALSE(MustAskToUnlock(true, false, true));
+}
+
+TEST(EgProfileLockMetaTest, UnlockGrantFreshness) {
+  const base::TimeTicks t = base::TimeTicks() + base::Seconds(100);
+  EXPECT_TRUE(IsUnlockGrantFresh(t, t));
+  EXPECT_TRUE(IsUnlockGrantFresh(t, t + kUnlockGrantLifetime));
+  EXPECT_FALSE(
+      IsUnlockGrantFresh(t, t + kUnlockGrantLifetime + base::Seconds(1)));
+  EXPECT_FALSE(IsUnlockGrantFresh(t, t - base::Seconds(1)));
+  EXPECT_FALSE(IsUnlockGrantFresh(base::TimeTicks(), t));
 }
 
 }  // namespace eg::profile_lock

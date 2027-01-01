@@ -12,6 +12,7 @@
 
 #include <string_view>
 
+#include "base/time/time.h"
 #include "base/values.h"
 
 namespace eg::profile_lock {
@@ -31,11 +32,20 @@ void SetLockedInMeta(base::DictValue& profiles,
                      std::string_view eg_profile_id,
                      bool locked);
 
+// How long a passed prompt lets the profile open without asking again. Why a
+// short time and not "once": after the prompt, one open can pass several
+// checks (startup's CanOpenProfileOnStartup, then the window opener); the
+// grant ends as soon as a window is open, or after this time.
+inline constexpr base::TimeDelta kUnlockGrantLifetime = base::Seconds(30);
+
 // Whether opening a profile must ask first. `has_open_window`: the profile
 // already has a window, so it was unlocked and Ctrl+N or switching back does
-// not ask again. `just_unlocked`: the user passed the prompt a moment ago and
-// this is the open it was for.
-bool MustAskToUnlock(bool locked, bool has_open_window, bool just_unlocked);
+// not ask again. `recently_unlocked`: the user passed the prompt a moment ago
+// and this is the open it was for.
+bool MustAskToUnlock(bool locked, bool has_open_window, bool recently_unlocked);
+
+// True while a grant made at `granted_at` still holds at `now`.
+bool IsUnlockGrantFresh(base::TimeTicks granted_at, base::TimeTicks now);
 
 }  // namespace eg::profile_lock
 

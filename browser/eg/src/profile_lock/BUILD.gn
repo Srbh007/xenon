@@ -3,9 +3,11 @@
 # found in the LICENSE file.
 
 # Xenon profile lock with Windows Hello (P5-05, F20). "meta" is pure logic
-# (no browser deps) so its unit test runs without a browser; "profile_lock"
-# reads EgProfileMeta.lock_with_hello for the open and startup checks;
-# "unlock" shows the Windows prompt and is used only by profile_window.cc.
+# (no browser deps) so its unit test runs without a browser. "profile_lock"
+# is the low layer the profile manager and startup check; it has no UI deps.
+# "unlock" is the Windows prompt (password manager and device re-auth code),
+# linked only from //chrome/browser:core, which already depends on both, and
+# plugged into the low layer at startup.
 source_set("meta") {
   visibility = [ ":*" ]
   sources = [
@@ -30,21 +32,20 @@ source_set("profile_lock") {
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/profiles:profile_util",
+    "//chrome/browser/profiles/keep_alive",
     "//chrome/browser/ui/browser_window",
     "//components/prefs",
   ]
 }
 
 source_set("unlock") {
-  # Why narrower: the prompt pulls in the password manager and device
-  # re-auth code; only the profile manager's window opener needs it.
-  visibility = [ "//chrome/browser/profiles:*" ]
+  # Why: //chrome/browser:core installs the prompt; the eg-profiles page asks
+  # CanLock().
+  visibility = [ "//chrome/browser/*" ]
+  sources = [ "eg_profile_unlock.h" ]
   public_deps = [ "//base" ]
   if (is_win) {
-    sources = [
-      "eg_profile_unlock.cc",
-      "eg_profile_unlock.h",
-    ]
+    sources += [ "eg_profile_unlock.cc" ]
     deps = [
       ":profile_lock",
       "//chrome/browser:browser_process",
@@ -53,7 +54,6 @@ source_set("unlock") {
       "//chrome/browser/profiles:profile",
       "//chrome/browser/profiles:profile_manager",
       "//chrome/browser/profiles:profile_util",
-      "//chrome/browser/profiles/keep_alive",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/profiles",
       "//components/device_reauth",
