@@ -1,0 +1,52 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# chrome://eg-shields (P3-17): the C++ controller and handler; the page
+# (TypeScript + Lit) is in resources/. The registry
+# //chrome/browser/eg/webui:host creates it (EG-PAGES lines).
+
+source_set("shields") {
+  # Why: only the registry creates pages; unit_tests reach the handler.
+  visibility = [
+    ":unit_tests",
+    "//chrome/browser/eg/webui:host",
+  ]
+  sources = [
+    "eg_shields_page_handler.cc",
+    "eg_shields_page_handler.h",
+    "eg_shields_stats.cc",
+    "eg_shields_stats.h",
+    "eg_shields_ui.cc",
+    "eg_shields_ui.h",
+  ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/eg/webui:mojo_bindings",
+    "//components/prefs",
+    "//content/public/browser",
+    "//content/public/common",
+    "//mojo/public/cpp/bindings",
+    "//ui/webui",
+  ]
+  deps = [
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/eg/webui:hosts",
+    "//chrome/browser/eg/webui/shared",
+    "//chrome/browser/eg/webui/shields/resources:resources",
+    "//chrome/browser/profiles:profile",
+    "//url",
+  ]
+}
+
+# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
+# comes later; the target is ready for that one-line dep.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_shields_page_handler_unittest.cc" ]
+  deps = [
+    ":shields",
+    "//testing/gtest",
+  ]
+}

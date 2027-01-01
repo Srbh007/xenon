@@ -10,7 +10,9 @@ eg_webui_paks = [
   "$root_gen_dir/chrome/eg_shared_resources.pak",
 
   # EG-PAGES pak: one line per page.
+  "$root_gen_dir/chrome/eg_memory_resources.pak",
   "$root_gen_dir/chrome/eg_profiles_resources.pak",
+  "$root_gen_dir/chrome/eg_shields_resources.pak",
   "$root_gen_dir/chrome/eg_welcome_resources.pak",
 ]
 
@@ -18,6 +20,8 @@ eg_webui_pak_deps = [
   "//chrome/browser/eg/webui/shared:resources",
 
   # EG-PAGES pak dep: one line per page.
+  "//chrome/browser/eg/webui/memory/resources:resources",
   "//chrome/browser/eg/webui/profiles/resources:resources",
+  "//chrome/browser/eg/webui/shields/resources:resources",
   "//chrome/browser/eg/webui/welcome/resources:resources",
 ]

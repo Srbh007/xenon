@@ -115,3 +115,8 @@ ui/toolbar-layout.patch
 # (eg.shields.clean_links). clean-links must follow profiles/link-rules.patch (shared context lines).
 shields/site-shields-ui.patch
 shields/clean-links.patch
+# Build 5 lane 14 (P3-17): chrome://eg-memory and chrome://eg-shields (TypeScript + Lit pages with
+# MemoryPageHandler and ShieldsPageHandler from webui/eg-mojom.patch), registered on the EG-PAGES
+# lines of webui/eg-webui-host.patch; eg-memory reads lane 11's EgMemoryPolicy.
+webui/eg-memory-page.patch
+webui/eg-shields-page.patch
