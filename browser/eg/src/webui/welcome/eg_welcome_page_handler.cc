@@ -12,12 +12,14 @@
 #include "chrome/browser/profiles/profile.h"
 #include "components/helium_services/pref_names.h"
 #include "components/prefs/pref_service.h"
+#include "content/public/browser/web_contents.h"
+#include "ui/shell_dialogs/selected_file_info.h"
 
 namespace eg::welcome {
 
 namespace {
 
-// Why a cap: the page lists every id it sends back; a compromised renderer
+// Why a cap: the page sends back ids it was given; a compromised renderer
 // must not make the browser queue an unbounded list.
 constexpr size_t kMaxSourcesPerCall = 64;
 
@@ -27,21 +29,55 @@ EgWelcomePageHandler::EgWelcomePageHandler(
     mojo::PendingReceiver<eg::mojom::WelcomePageHandler> receiver,
     mojo::PendingRemote<eg::mojom::WelcomePage> page,
     Profile* profile,
+    content::WebContents* web_contents,
     std::unique_ptr<WelcomeImporter> importer)
     : receiver_(this, std::move(receiver)),
       page_(std::move(page)),
       profile_(profile),
+      web_contents_(web_contents),
       importer_(std::move(importer)) {}
 
-EgWelcomePageHandler::~EgWelcomePageHandler() = default;
+EgWelcomePageHandler::~EgWelcomePageHandler() {
+  // Why: an open picker must not call back into a destroyed listener.
+  if (dialog_) {
+    dialog_->ListenerDestroyed();
+  }
+}
 
 void EgWelcomePageHandler::GetChromeProfiles(
     GetChromeProfilesCallback callback) {
-  // Why a weak pointer: detection runs on other threads and the page can be
-  // closed before it answers.
+  // Why a weak pointer: the disk is read on the thread pool and the page can
+  // be closed before it answers.
   importer_->GetChromeProfiles(base::BindOnce(&EgWelcomePageHandler::OnSources,
                                               weak_factory_.GetWeakPtr(),
                                               std::move(callback)));
+}
+
+void EgWelcomePageHandler::ChoosePasswordsCsv(
+    const std::string& source_id,
+    ChoosePasswordsCsvCallback callback) {
+  if (!known_ids_.contains(source_id)) {
+    receiver_.ReportBadMessage("eg-welcome: unknown source for passwords CSV");
+    return;
+  }
+  // Why: one native picker per window at a time.
+  if (dialog_) {
+    std::move(callback).Run(CsvName(source_id));
+    return;
+  }
+  dialog_source_id_ = source_id;
+  dialog_callback_ = std::move(callback);
+  // Why no policy: the page itself asks for the file; Chrome's policy class
+  // lives in //chrome/browser/ui, which depends on this page.
+  dialog_ = ui::SelectFileDialog::Create(this, /*policy=*/nullptr);
+  ui::SelectFileDialog::FileTypeInfo file_types;
+  file_types.extensions = {{FILE_PATH_LITERAL("csv")}};
+  dialog_->SelectFile(ui::SelectFileDialog::SELECT_OPEN_FILE,
+                      /*title=*/std::u16string(),
+                      /*default_path=*/base::FilePath(), &file_types,
+                      /*file_type_index=*/1,
+                      /*default_extension=*/FILE_PATH_LITERAL("csv"),
+                      web_contents_->GetTopLevelNativeWindow());
 }
 
 void EgWelcomePageHandler::ImportChromeProfiles(
@@ -50,7 +86,18 @@ void EgWelcomePageHandler::ImportChromeProfiles(
     receiver_.ReportBadMessage("eg-welcome: bad number of import sources");
     return;
   }
-  importer_->Import(source_ids,
+  std::vector<ImportChoice> choices;
+  choices.reserve(source_ids.size());
+  for (const std::string& id : source_ids) {
+    ImportChoice choice;
+    choice.source_id = id;
+    auto it = csv_paths_.find(id);
+    if (it != csv_paths_.end()) {
+      choice.passwords_csv = it->second;
+    }
+    choices.push_back(std::move(choice));
+  }
+  importer_->Import(std::move(choices),
                     base::BindRepeating(&EgWelcomePageHandler::OnProgress,
                                         weak_factory_.GetWeakPtr()),
                     base::BindRepeating(&EgWelcomePageHandler::OnFinished,
@@ -64,11 +111,25 @@ void EgWelcomePageHandler::FinishWelcome() {
   profile_->GetPrefs()->SetBoolean(prefs::kHeliumDidOnboarding, true);
 }
 
+void EgWelcomePageHandler::FileSelected(const ui::SelectedFileInfo& file,
+                                        int index) {
+  csv_paths_[dialog_source_id_] = file.path();
+  dialog_ = nullptr;
+  std::move(dialog_callback_).Run(CsvName(dialog_source_id_));
+}
+
+void EgWelcomePageHandler::FileSelectionCanceled() {
+  // Why keep the old choice: cancelling the picker is not "remove the file".
+  dialog_ = nullptr;
+  std::move(dialog_callback_).Run(CsvName(dialog_source_id_));
+}
+
 void EgWelcomePageHandler::OnSources(GetChromeProfilesCallback callback,
                                      std::vector<ChromeSource> sources) {
   std::vector<eg::mojom::ChromeProfileSourcePtr> out;
   out.reserve(sources.size());
   for (ChromeSource& source : sources) {
+    known_ids_.insert(source.source_id);
     out.push_back(eg::mojom::ChromeProfileSource::New(
         std::move(source.source_id), std::move(source.name)));
   }
@@ -83,6 +144,12 @@ void EgWelcomePageHandler::OnProgress(const std::string& source_id,
 void EgWelcomePageHandler::OnFinished(const std::string& source_id,
                                       bool success) {
   page_->OnImportFinished(source_id, success);
+}
+
+std::string EgWelcomePageHandler::CsvName(const std::string& source_id) const {
+  auto it = csv_paths_.find(source_id);
+  return it == csv_paths_.end() ? std::string()
+                                : it->second.BaseName().AsUTF8Unsafe();
 }
 
 }  // namespace eg::welcome

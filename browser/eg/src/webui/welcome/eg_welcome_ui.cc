@@ -48,10 +48,9 @@ void EgWelcomeUI::BindInterface(
 void EgWelcomeUI::CreateWelcomePageHandler(
     mojo::PendingRemote<eg::mojom::WelcomePage> page,
     mojo::PendingReceiver<eg::mojom::WelcomePageHandler> handler) {
-  Profile* profile = Profile::FromWebUI(web_ui());
   handler_ = std::make_unique<eg::welcome::EgWelcomePageHandler>(
-      std::move(handler), std::move(page), profile,
-      eg::welcome::WelcomeImporter::Create(profile));
+      std::move(handler), std::move(page), Profile::FromWebUI(web_ui()),
+      web_ui()->GetWebContents(), eg::welcome::WelcomeImporter::Create());
 }
 
 }  // namespace eg::webui

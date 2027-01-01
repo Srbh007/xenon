@@ -66,14 +66,41 @@ function showSources(sources: ChromeProfileSource[]) {
     const label = document.createElement('label');
     label.htmlFor = box.id;
     label.textContent = source.name;
+    const csv = document.createElement('button');
+    csv.type = 'button';
+    csv.className = 'eg-btn';
+    csv.textContent = 'Add passwords CSV';
+    csv.setAttribute('aria-label', `Add passwords CSV for ${source.name}`);
+    csv.setAttribute('aria-describedby', 'passwords-help');
+    csv.addEventListener('click', () => choosePasswords(source, csv));
     const result = document.createElement('span');
     result.className = 'eg-muted welcome-result';
     results.set(source.sourceId, result);
-    row.append(box, label, result);
+    row.append(box, label, csv, result);
     list.append(row);
   }
   set.hidden = false;
   updateImportButton();
+}
+
+// Why the browser picks the file: the page only ever learns its name, the
+// path stays in the browser for the import.
+async function choosePasswords(
+    source: ChromeProfileSource, button: HTMLButtonElement) {
+  button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  try {
+    const {fileName} = await handler.choosePasswordsCsv(source.sourceId);
+    button.textContent =
+        fileName ? `Passwords: ${fileName}` : 'Add passwords CSV';
+    button.setAttribute(
+        'aria-label',
+        fileName ? `Passwords CSV for ${source.name}: ${fileName}. Change file` :
+                   `Add passwords CSV for ${source.name}`);
+  } finally {
+    button.disabled = false;
+    button.removeAttribute('aria-busy');
+  }
 }
 
 function setResult(sourceId: string, text: string, state: string) {
@@ -92,7 +119,9 @@ router.onImportProgress.addListener((sourceId: string, percent: number) => {
 router.onImportFinished.addListener((sourceId: string, success: boolean) => {
   pending.delete(sourceId);
   setResult(
-      sourceId, success ? 'Imported' : 'Not imported. Close Chrome and try again.',
+      sourceId,
+      success ? 'Imported into a new profile' :
+                'Not imported. Close Chrome and try again.',
       success ? 'done' : 'failed');
   if (pending.size === 0) {
     importButton.removeAttribute('aria-busy');

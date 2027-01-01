@@ -7,7 +7,7 @@
 # listed in eg_webui_paks.gni and the grd id is reserved in resource_ids.spec
 # (both webui/eg-webui-host.patch).
 source_set("welcome") {
-  # Why: only the EG WebUI registry and the P2-12 importer use this page.
+  # Why: only the EG WebUI registry uses this page.
   visibility = [ "//chrome/browser/*" ]
   sources = [
     "eg_welcome_importer.cc",
@@ -26,14 +26,13 @@ source_set("welcome") {
     "//ui/webui",
   ]
   deps = [
-    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/importer",
     "//chrome/browser/eg/webui:hosts",
     "//chrome/browser/eg/webui/shared",
     "//chrome/browser/eg/webui/welcome/resources",
-    "//chrome/browser/importer",
     "//chrome/browser/profiles:profile",
     "//components/helium_services",
     "//components/prefs",
-    "//components/user_data_importer/common",
+    "//ui/shell_dialogs",
   ]
 }

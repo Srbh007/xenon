@@ -91,6 +91,11 @@ interface WelcomePageHandlerFactory {
 interface WelcomePageHandler {
   // The one call on load.
   GetChromeProfiles() => (array<ChromeProfileSource> sources);
+  // Opens a file picker for the password CSV that Chrome exports for
+  // `source_id` (Chrome encrypts its own store). Replies with the chosen
+  // file's name without its folder, or empty when none is chosen. The browser
+  // keeps the path; ImportChromeProfiles() imports it with that profile.
+  ChoosePasswordsCsv(string source_id) => (string file_name);
   // Main action: imports each chosen Chrome profile into a new Xenon profile.
   // Progress arrives on WelcomePage.
   ImportChromeProfiles(array<string> source_ids);
