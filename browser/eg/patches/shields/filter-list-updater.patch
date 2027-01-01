@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/chrome/browser/eg/shields/eg_filter_list_updater.cc
-@@ -0,0 +1,533 @@
+@@ -0,0 +1,545 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -234,15 +234,24 @@
 +std::optional<GURL> EgFilterListUpdater::ResolveListUrl(
 +    const GURL& services_origin,
 +    std::string_view stored_url) {
-+  const GURL stored(stored_url);
-+  if (!stored.is_valid() || !stored.SchemeIs(url::kHttpsScheme) ||
-+      !IsAllowedServicesOrigin(services_origin)) {
++  if (!IsAllowedServicesOrigin(services_origin)) {
 +    return std::nullopt;
 +  }
-+  std::string path(stored.path());
-+  if (stored.has_query()) {
-+    path += "?";
-+    path += stored.query();
++  std::string path;
++  if (stored_url.starts_with('/') && !stored_url.starts_with("//")) {
++    // The default: a path on eg-services.
++    path = std::string(stored_url);
++  } else {
++    // Why still read: a list stored by an older build has a full https URL.
++    const GURL stored(stored_url);
++    if (!stored.is_valid() || !stored.SchemeIs(url::kHttpsScheme)) {
++      return std::nullopt;
++    }
++    path = stored.path();
++    if (stored.has_query()) {
++      path += "?";
++      path += stored.query();
++    }
 +  }
 +  const GURL resolved = services_origin.Resolve(path);
 +  if (!resolved.is_valid() ||
@@ -255,7 +264,10 @@
 +
 +// static
 +bool EgFilterListUpdater::IsAllowedServicesOrigin(const GURL& services_origin) {
-+  if (!services_origin.is_valid() || !services_origin.has_host()) {
++  // Why first: an empty origin means updates are off (no eg-services domain
++  // yet, Q3); the bundled lists keep blocking.
++  if (services_origin.is_empty() || !services_origin.is_valid() ||
++      !services_origin.has_host()) {
 +    return false;
 +  }
 +  if (!services_origin.SchemeIs(url::kHttpsScheme) &&
@@ -264,7 +276,7 @@
 +  }
 +  // Helium's default origin stays in the tree until core/services-endpoints
 +  // lands; our lists are not there and the host is banned. example.com is
-+  // the EG_SERVICES_DOMAIN placeholder and qjz9zk Helium's "disabled" host.
++  // the old EG_SERVICES_DOMAIN placeholder and qjz9zk Helium's "disabled" host.
 +  for (const char* banned :
 +       {"helium.imput.net", "helium.computer", "example.com", "qjz9zk"}) {
 +    if (services_origin.DomainIs(banned)) {
@@ -536,7 +548,7 @@
 +}  // namespace eg::shields
 --- /dev/null
 +++ b/chrome/browser/eg/shields/eg_filter_list_updater.h
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,164 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -633,8 +645,10 @@
 +  void Start();
 +
 +  // Pure helpers, public for tests.
-+  // `stored_url` must be https; its path (and query) is resolved against
-+  // `services_origin`. nullopt when either is unusable.
++  // `stored_url` is a path ("/filters/easylist.txt"; an https URL stored by
++  // an older build also works, only its path and query count); it is
++  // resolved against `services_origin`. nullopt when either is unusable,
++  // including an empty origin (updates off).
 +  static std::optional<GURL> ResolveListUrl(const GURL& services_origin,
 +                                            std::string_view stored_url);
 +  // Rejects invalid and non-https origins (localhost may be http), and

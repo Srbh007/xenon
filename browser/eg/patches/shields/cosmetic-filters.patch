@@ -88,7 +88,7 @@
        std::make_unique<ChromeContentSettingsAgentDelegate>(render_frame);
 --- /dev/null
 +++ b/chrome/browser/eg/shields/cosmetic/BUILD.gn
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,94 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -162,8 +162,7 @@
 +  ]
 +}
 +
-+# Why not yet in //chrome/test:unit_tests: as links:unit_tests, the browser
-+# test run that adds it comes later; the target is ready for that dep.
++# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
 +source_set("unit_tests") {
 +  testonly = true
 +  sources = [ "eg_cosmetic_resources_unittest.cc" ]

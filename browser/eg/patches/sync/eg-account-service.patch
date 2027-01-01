@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/chrome/browser/eg/sync/BUILD.gn
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,77 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -63,8 +63,7 @@
 +  ]
 +}
 +
-+# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
-+# comes later (P4-16); the target is ready for that one-line dep.
++# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
 +source_set("unit_tests") {
 +  testonly = true
 +  sources = [

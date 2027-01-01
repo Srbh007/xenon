@@ -94,8 +94,10 @@ class EgFilterListUpdater {
   void Start();
 
   // Pure helpers, public for tests.
-  // `stored_url` must be https; its path (and query) is resolved against
-  // `services_origin`. nullopt when either is unusable.
+  // `stored_url` is a path ("/filters/easylist.txt"; an https URL stored by
+  // an older build also works, only its path and query count); it is
+  // resolved against `services_origin`. nullopt when either is unusable,
+  // including an empty origin (updates off).
   static std::optional<GURL> ResolveListUrl(const GURL& services_origin,
                                             std::string_view stored_url);
   // Rejects invalid and non-https origins (localhost may be http), and

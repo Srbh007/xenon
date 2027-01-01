@@ -35,8 +35,8 @@ inline constexpr char kThemeDensity[] = "eg.theme.density";
 inline constexpr char kThemeRadius[] = "eg.theme.radius";
 // Percent, 90 to 130.
 inline constexpr char kThemeFontScale[] = "eg.theme.font_scale";
-// List of FilterList dicts (architecture section 4.1): id, url (https,
-// eg-services only), enabled, sha256, last_updated, size_kb. The default is
+// List of FilterList dicts (architecture section 4.1): id, url (a path on
+// eg-services, such as /filters/easylist.txt), enabled, sha256, last_updated, size_kb. The default is
 // browser/eg/resources/filters/lists.json (kDefaultFilterLists below).
 inline constexpr char kFilterLists[] = "eg.filters.lists";
 // Hours between filter list updates (a +/- 1 h jitter is added).
@@ -125,17 +125,17 @@ struct DefaultFilterList {
   std::string_view id;
   std::string_view url;
 };
-// The host is the eg-services placeholder (EG_SERVICES_DOMAIN, as in
-// core/services-endpoints.patch); the updater keeps only the path and asks
-// the current services origin, so lists always come from eg-services.
+// Paths only, no host: the updater joins each with the current eg-services
+// origin at run time, so lists always come from eg-services. With no usable
+// origin (empty until the domain, Q3) no request is sent and the bundled
+// lists keep blocking.
 inline constexpr DefaultFilterList kDefaultFilterLists[] = {
-    {"easylist", "https://svc.example.com/filters/easylist.txt"},
-    {"easyprivacy", "https://svc.example.com/filters/easyprivacy.txt"},
-    {"ublock-filters", "https://svc.example.com/filters/ublock-filters.txt"},
-    {"ublock-unbreak", "https://svc.example.com/filters/ublock-unbreak.txt"},
+    {"easylist", "/filters/easylist.txt"},
+    {"easyprivacy", "/filters/easyprivacy.txt"},
+    {"ublock-filters", "/filters/ublock-filters.txt"},
+    {"ublock-unbreak", "/filters/ublock-unbreak.txt"},
     // P5-03 (F35): EasyList Cookie hides cookie-consent banners.
-    {"easylist-cookie",
-     "https://svc.example.com/filters/easylist-cookie.txt"},
+    {"easylist-cookie", "/filters/easylist-cookie.txt"},
 };
 
 inline constexpr int kFilterUpdateHoursDefault = 24;

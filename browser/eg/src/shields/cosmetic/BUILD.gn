@@ -71,8 +71,7 @@ source_set("renderer") {
   ]
 }
 
-# Why not yet in //chrome/test:unit_tests: as links:unit_tests, the browser
-# test run that adds it comes later; the target is ready for that dep.
+# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
 source_set("unit_tests") {
   testonly = true
   sources = [ "eg_cosmetic_resources_unittest.cc" ]

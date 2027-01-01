@@ -231,15 +231,24 @@ void EgFilterListUpdater::Start() {
 std::optional<GURL> EgFilterListUpdater::ResolveListUrl(
     const GURL& services_origin,
     std::string_view stored_url) {
-  const GURL stored(stored_url);
-  if (!stored.is_valid() || !stored.SchemeIs(url::kHttpsScheme) ||
-      !IsAllowedServicesOrigin(services_origin)) {
+  if (!IsAllowedServicesOrigin(services_origin)) {
     return std::nullopt;
   }
-  std::string path(stored.path());
-  if (stored.has_query()) {
-    path += "?";
-    path += stored.query();
+  std::string path;
+  if (stored_url.starts_with('/') && !stored_url.starts_with("//")) {
+    // The default: a path on eg-services.
+    path = std::string(stored_url);
+  } else {
+    // Why still read: a list stored by an older build has a full https URL.
+    const GURL stored(stored_url);
+    if (!stored.is_valid() || !stored.SchemeIs(url::kHttpsScheme)) {
+      return std::nullopt;
+    }
+    path = stored.path();
+    if (stored.has_query()) {
+      path += "?";
+      path += stored.query();
+    }
   }
   const GURL resolved = services_origin.Resolve(path);
   if (!resolved.is_valid() ||
@@ -252,7 +261,10 @@ std::optional<GURL> EgFilterListUpdater::ResolveListUrl(
 
 // static
 bool EgFilterListUpdater::IsAllowedServicesOrigin(const GURL& services_origin) {
-  if (!services_origin.is_valid() || !services_origin.has_host()) {
+  // Why first: an empty origin means updates are off (no eg-services domain
+  // yet, Q3); the bundled lists keep blocking.
+  if (services_origin.is_empty() || !services_origin.is_valid() ||
+      !services_origin.has_host()) {
     return false;
   }
   if (!services_origin.SchemeIs(url::kHttpsScheme) &&
@@ -261,7 +273,7 @@ bool EgFilterListUpdater::IsAllowedServicesOrigin(const GURL& services_origin) {
   }
   // Helium's default origin stays in the tree until core/services-endpoints
   // lands; our lists are not there and the host is banned. example.com is
-  // the EG_SERVICES_DOMAIN placeholder and qjz9zk Helium's "disabled" host.
+  // the old EG_SERVICES_DOMAIN placeholder and qjz9zk Helium's "disabled" host.
   for (const char* banned :
        {"helium.imput.net", "helium.computer", "example.com", "qjz9zk"}) {
     if (services_origin.DomainIs(banned)) {

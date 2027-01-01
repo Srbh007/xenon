@@ -42,6 +42,10 @@ profiles/startup-set.patch
 # (chrome/browser/eg/webui/eg_webui_configs.cc) called from RegisterChromeWebUIConfigs() and
 # PopulateChromeWebUIFrameBinders(), the shared tokens.css/global.css pak, the pak list
 # (eg_webui_paks.gni) and resource_ids for all five pages. eg-profiles-page: chrome://eg-profiles.
+# eg-webui-host also owns every EG dep of //chrome/browser:core in one hunk (build 5 join), including
+# //chrome/browser/eg/profile_lock:unlock and //chrome/browser/eg/shields/net, whose BUILD.gn files
+# come from profiles/profile-lock.patch (lane 17) and shields/request-proxy.patch (lane 8): those two
+# must stay in this series while eg-webui-host lists them, or gn gen fails on a missing target.
 webui/eg-webui-host.patch
 webui/eg-profiles-page.patch
 # Build 5 lane 17 (P5-05, P5-06). profile-lock: a profile with EgProfileMeta.lock_with_hello asks for

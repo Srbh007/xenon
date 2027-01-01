@@ -191,9 +191,10 @@ jobs:
       # Why (B5-D8): one run must list every compile error, not stop at the first. build.py calls
       # `python third_party\depot_tools\autoninja.py -j N -C out\Default <targets>` (scripts/gn.py),
       # autoninja passes unknown flags through to siso/ninja, and neither reads -k from the
-      # environment. So this sitecustomize, on PYTHONPATH for the stage only, appends
-      # EG_AUTONINJA_EXTRA_ARGS (-k 0: keep going past any number of failures) to autoninja.py's
-      # arguments; every other Python process is left alone and windows/ stays unedited (W2-D2).
+      # environment. So this sitecustomize, put on PYTHONPATH through GITHUB_ENV (so it holds for
+      # every later step of this job: the stage and packaging), appends EG_AUTONINJA_EXTRA_ARGS
+      # (-k 0: keep going past any number of failures) to autoninja.py's arguments only; every
+      # other Python process is left alone and windows/ stays unedited (W2-D2).
       - name: Keep going past compile errors (siso/ninja -k 0)
         shell: pwsh
         run: |
@@ -208,7 +209,9 @@ jobs:
             "        print('autoninja: added ' + ' '.join(_extra), flush=True)"
           )
           [IO.File]::WriteAllText((Join-Path $dir 'sitecustomize.py'), (($py -join "`n") + "`n"))
-          "PYTHONPATH=$dir" >> $env:GITHUB_ENV
+          # Why append: keep any PYTHONPATH the runner or an earlier step set.
+          $pp = if ($env:PYTHONPATH) { "$dir;$env:PYTHONPATH" } else { $dir }
+          "PYTHONPATH=$pp" >> $env:GITHUB_ENV
           'EG_AUTONINJA_EXTRA_ARGS=-k 0' >> $env:GITHUB_ENV
 
       - uses: ./.github/actions/stage

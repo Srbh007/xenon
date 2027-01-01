@@ -34,8 +34,7 @@ source_set("capture") {
   ]
 }
 
-# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
-# comes later; the target is ready for that one-line dep.
+# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
 source_set("unit_tests") {
   testonly = true
   sources = [ "eg_capture_plan_unittest.cc" ]

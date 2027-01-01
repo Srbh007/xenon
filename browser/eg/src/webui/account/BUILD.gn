@@ -99,8 +99,7 @@ source_set("account") {
   }
 }
 
-# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
-# comes later (as for //chrome/browser/eg/links:unit_tests).
+# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
 source_set("unit_tests") {
   testonly = true
   sources = [

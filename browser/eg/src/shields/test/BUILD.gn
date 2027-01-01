@@ -3,9 +3,8 @@
 # found in the LICENSE file.
 
 # EgAdblockEngine and EgOnceReply unit tests (P3-10, P3-08) with small fixture lists in data/, read
-# from the source tree at test time (no downloads). Why not yet in
-# //chrome/test:unit_tests: as links:unit_tests, the browser test run that
-# adds it comes later; the target is ready for that one-line dep.
+# from the source tree at test time (no downloads). Linked into
+# //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
 source_set("unit_tests") {
   testonly = true
   sources = [

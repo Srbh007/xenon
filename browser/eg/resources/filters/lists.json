@@ -1,10 +1,10 @@
 {
-  "comment": "Default eg.filters.lists (architecture 4.1 FilterList, 6.1). Mirrored by kDefaultFilterLists in browser/eg/src/prefs/eg_prefs.h; tests/scripts/shields-filters.Tests.ps1 keeps them equal. The host is the eg-services placeholder; the updater asks the current services origin for the path.",
+  "comment": "Default eg.filters.lists (architecture 4.1 FilterList, 6.1). Mirrored by kDefaultFilterLists in browser/eg/src/prefs/eg_prefs.h; tests/scripts/shields-filters.Tests.ps1 keeps them equal. Each url is a path only: the updater joins it with the current eg-services origin at run time, and with no usable origin (until the domain, Q3) it sends no request and the bundled lists keep blocking.",
   "lists": [
-    { "id": "easylist", "url": "https://svc.example.com/filters/easylist.txt", "enabled": true, "sha256": "", "last_updated": "0", "size_kb": 0 },
-    { "id": "easyprivacy", "url": "https://svc.example.com/filters/easyprivacy.txt", "enabled": true, "sha256": "", "last_updated": "0", "size_kb": 0 },
-    { "id": "ublock-filters", "url": "https://svc.example.com/filters/ublock-filters.txt", "enabled": true, "sha256": "", "last_updated": "0", "size_kb": 0 },
-    { "id": "ublock-unbreak", "url": "https://svc.example.com/filters/ublock-unbreak.txt", "enabled": true, "sha256": "", "last_updated": "0", "size_kb": 0 },
-    { "id": "easylist-cookie", "url": "https://svc.example.com/filters/easylist-cookie.txt", "enabled": true, "sha256": "", "last_updated": "0", "size_kb": 0 }
+    { "id": "easylist", "url": "/filters/easylist.txt", "enabled": true, "sha256": "", "last_updated": "0", "size_kb": 0 },
+    { "id": "easyprivacy", "url": "/filters/easyprivacy.txt", "enabled": true, "sha256": "", "last_updated": "0", "size_kb": 0 },
+    { "id": "ublock-filters", "url": "/filters/ublock-filters.txt", "enabled": true, "sha256": "", "last_updated": "0", "size_kb": 0 },
+    { "id": "ublock-unbreak", "url": "/filters/ublock-unbreak.txt", "enabled": true, "sha256": "", "last_updated": "0", "size_kb": 0 },
+    { "id": "easylist-cookie", "url": "/filters/easylist-cookie.txt", "enabled": true, "sha256": "", "last_updated": "0", "size_kb": 0 }
   ]
 }

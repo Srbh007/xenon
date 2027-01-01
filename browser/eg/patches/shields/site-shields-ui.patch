@@ -37,7 +37,7 @@
    permissions_view_->SetLayoutManager(std::make_unique<views::FlexLayout>())
 --- /dev/null
 +++ b/chrome/browser/eg/shields_ui/BUILD.gn
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,60 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -85,8 +85,7 @@
 +  ]
 +}
 +
-+# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
-+# comes later; the target is ready for that one-line dep.
++# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
 +source_set("unit_tests") {
 +  testonly = true
 +  sources = [ "eg_shields_site_mode_unittest.cc" ]
@@ -607,9 +606,9 @@
 +
 +namespace eg::shields_ui {
 +
-+class EgShieldsSiteModeTest : public testing::Test {
++class EgShieldsUiSiteModeTest : public testing::Test {
 + protected:
-+  EgShieldsSiteModeTest() {
++  EgShieldsUiSiteModeTest() {
 +    prefs_.registry()->RegisterBooleanPref(eg::pref_names::kShieldsEnabled,
 +                                           true);
 +    prefs_.registry()->RegisterDictionaryPref(eg::pref_names::kShieldsSites);
@@ -618,20 +617,20 @@
 +  TestingPrefServiceSimple prefs_;
 +};
 +
-+TEST_F(EgShieldsSiteModeTest, KeysByOrigin) {
++TEST_F(EgShieldsUiSiteModeTest, KeysByOrigin) {
 +  EXPECT_EQ("https://shop.test", SiteKey(GURL("https://shop.test/a?b=1")));
 +  EXPECT_EQ("http://shop.test:8080", SiteKey(GURL("http://shop.test:8080/")));
 +  EXPECT_EQ("", SiteKey(GURL("chrome://settings")));
 +  EXPECT_FALSE(CanSetShieldsForUrl(GURL("file:///c:/a.html")));
 +}
 +
-+TEST_F(EgShieldsSiteModeTest, DefaultsToStandard) {
++TEST_F(EgShieldsUiSiteModeTest, DefaultsToStandard) {
 +  EXPECT_EQ(ShieldsMode::kStandard,
 +            GetSiteMode(prefs_, GURL("https://shop.test/")));
 +  EXPECT_TRUE(IsShieldsEnabled(prefs_));
 +}
 +
-+TEST_F(EgShieldsSiteModeTest, SavesAndClearsMode) {
++TEST_F(EgShieldsUiSiteModeTest, SavesAndClearsMode) {
 +  const GURL page("https://shop.test/p");
 +  SetSiteMode(prefs_, page, ShieldsMode::kOff);
 +  EXPECT_EQ(ShieldsMode::kOff, GetSiteMode(prefs_, page));
@@ -651,7 +650,7 @@
 +  EXPECT_TRUE(prefs_.GetDict(eg::pref_names::kShieldsSites).empty());
 +}
 +
-+TEST_F(EgShieldsSiteModeTest, UnknownModeReadsAsStandard) {
++TEST_F(EgShieldsUiSiteModeTest, UnknownModeReadsAsStandard) {
 +  base::DictValue site;
 +  site.Set(kSiteModeKey, "loud");
 +  base::DictValue sites;
@@ -661,7 +660,7 @@
 +            GetSiteMode(prefs_, GURL("https://shop.test/")));
 +}
 +
-+TEST_F(EgShieldsSiteModeTest, ModeStringsRoundTrip) {
++TEST_F(EgShieldsUiSiteModeTest, ModeStringsRoundTrip) {
 +  for (ShieldsMode mode :
 +       {ShieldsMode::kStandard, ShieldsMode::kStrict, ShieldsMode::kOff}) {
 +    EXPECT_EQ(mode, ModeFromString(ModeToString(mode)));

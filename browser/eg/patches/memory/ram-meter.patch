@@ -99,7 +99,7 @@
  bool NetworkStateIsAnimated(tabs::TabNetworkState network_state) {
 --- /dev/null
 +++ b/chrome/browser/eg/ram_meter/BUILD.gn
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,54 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -144,8 +144,7 @@
 +  ]
 +}
 +
-+# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
-+# comes later; the target is ready for that one-line dep.
++# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
 +source_set("unit_tests") {
 +  testonly = true
 +  sources = [ "eg_memory_meter_unittest.cc" ]

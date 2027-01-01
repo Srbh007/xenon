@@ -108,7 +108,7 @@ TEST(EgLinkRulesTest, MostSpecificWins) {
                           rules, GURL("https://crm.electroglobal.in/x?y=1")));
   EXPECT_EQ("office",
             FindProfileIdForUrl(rules, GURL("http://ELECTROGLOBAL.in./")));
-  EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("https://example.com/")));
+  EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("https://xenon.test/")));
 
   base::ListValue unicode;
   unicode.Append(Rule("*.b\u00fccher.example", "books"));
@@ -120,21 +120,21 @@ TEST(EgLinkRulesTest, MostSpecificWins) {
 TEST(EgLinkRulesTest, DisabledAndNonWebIgnored) {
   base::ListValue list;
   list.Append(Rule("mail.google.com", "office", /*enabled=*/false));
-  list.Append(Rule("*.example.com", "p"));
+  list.Append(Rule("*.xenon.test", "p"));
   std::vector<LinkRule> rules = ParseLinkRules(list);
 
   EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("https://mail.google.com/")));
-  EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("ftp://a.example.com/")));
+  EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("ftp://a.xenon.test/")));
   EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("file:///C:/a.html")));
   EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("not a url")));
 }
 
 TEST(EgLinkRulesTest, TieGoesToFirstRule) {
   base::ListValue list;
-  list.Append(Rule("*.example.com", "first"));
-  list.Append(Rule("*.example.com", "second"));
+  list.Append(Rule("*.xenon.test", "first"));
+  list.Append(Rule("*.xenon.test", "second"));
   EXPECT_EQ("first", FindProfileIdForUrl(ParseLinkRules(list),
-                                         GURL("https://a.example.com/")));
+                                         GURL("https://a.xenon.test/")));
 }
 
 }  // namespace eg::links

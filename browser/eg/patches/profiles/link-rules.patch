@@ -83,7 +83,7 @@
              GetPlaceholderAvatarIconParamsVisibleAgainstColor(
 --- /dev/null
 +++ b/chrome/browser/eg/links/BUILD.gn
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,51 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -124,8 +124,7 @@
 +  ]
 +}
 +
-+# Why not yet in //chrome/test:unit_tests: the browser test run that adds it
-+# comes later; the target is ready for that one-line dep.
++# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
 +source_set("unit_tests") {
 +  testonly = true
 +  sources = [ "eg_link_rules_unittest.cc" ]
@@ -586,7 +585,7 @@
 +                          rules, GURL("https://crm.electroglobal.in/x?y=1")));
 +  EXPECT_EQ("office",
 +            FindProfileIdForUrl(rules, GURL("http://ELECTROGLOBAL.in./")));
-+  EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("https://example.com/")));
++  EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("https://xenon.test/")));
 +
 +  base::ListValue unicode;
 +  unicode.Append(Rule("*.b\u00fccher.example", "books"));
@@ -598,21 +597,21 @@
 +TEST(EgLinkRulesTest, DisabledAndNonWebIgnored) {
 +  base::ListValue list;
 +  list.Append(Rule("mail.google.com", "office", /*enabled=*/false));
-+  list.Append(Rule("*.example.com", "p"));
++  list.Append(Rule("*.xenon.test", "p"));
 +  std::vector<LinkRule> rules = ParseLinkRules(list);
 +
 +  EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("https://mail.google.com/")));
-+  EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("ftp://a.example.com/")));
++  EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("ftp://a.xenon.test/")));
 +  EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("file:///C:/a.html")));
 +  EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("not a url")));
 +}
 +
 +TEST(EgLinkRulesTest, TieGoesToFirstRule) {
 +  base::ListValue list;
-+  list.Append(Rule("*.example.com", "first"));
-+  list.Append(Rule("*.example.com", "second"));
++  list.Append(Rule("*.xenon.test", "first"));
++  list.Append(Rule("*.xenon.test", "second"));
 +  EXPECT_EQ("first", FindProfileIdForUrl(ParseLinkRules(list),
-+                                         GURL("https://a.example.com/")));
++                                         GURL("https://a.xenon.test/")));
 +}
 +
 +}  // namespace eg::links

@@ -118,7 +118,7 @@ Helium features we keep and have confirmed in its series: MRU tab cycling (`heli
 | **LinkRule** | `id` (uuid), `pattern` (string, e.g. `*.electroglobal.in`), `eg_profile_id` (uuid), `enabled` (bool), `created_at` (time) | Local State → `eg.link_rules` | The most specific pattern wins; at most 200 rules |
 | **TabSleepState** (memory only) | `tab_id`, `eg_profile_id`, `last_active`, `pinned`, `audible`, `in_call`, `has_form_input`, `keep_awake`, `est_mb` | RAM only | Never sleeps if any of the flags is true |
 | **ShieldsSiteSetting** | `origin`, `mode` (standard, strict, off), `updated_at` | Profile prefs → `eg.shields.sites` | Default: standard |
-| **FilterList** | `id`, `url` (https, eg-services only), `enabled`, `sha256`, `last_updated`, `size_kb` | Local State → `eg.filters.lists` | A wrong sha256 keeps the old list |
+| **FilterList** | `id`, `url` (a path such as `/filters/easylist.txt`, joined with the eg-services origin at run time), `enabled`, `sha256`, `last_updated`, `size_kb` | Local State → `eg.filters.lists` | A wrong sha256 keeps the old list |
 | **SyncState** (local) | `account_id`, `device_id`, `email` (shown on the account page), `wrapped_kek` (OSCrypt/DPAPI-encrypted), `refresh_token` (OSCrypt) | Local State → `eg.sync.state` | Never stored in plain text. Rollback/fork detection uses Helium's per-profile checkpoint pref (`helium.private_sync.checkpoint`) |
 | PasswordForm | Chromium's own | Login Data (Windows-encrypted) | Unchanged except defaults (§3) |
 | **ThemeSettings** | `mode` (system, light, dark), `density` (comfortable, compact), `radius` (normal, ...), `font_scale` (int %, 100), `accent` (hex) | Local State → `eg.theme.*` (mode, density, radius, font_scale); profile prefs → `eg.theme.accent`, `eg.toolbar.buttons` | Enum values stored as strings. Colours come from design/tokens.json through `eg::AddEgColorMixer` (`kColorEg*` ids); the profile's accent reaches the native mixer through `ColorProviderKey::eg_accent` (done, `ui/theme-mode.patch`; writes must be debounced, see design.md §6). WebUI pages still use the static token `--eg-accent`; follow-up card: pass the profile accent to chrome:// pages as a CSS variable. `mode` is applied by `eg::WatchThemeMode` from `ThemeService::Init()` (ui/theme-mode.patch): it sets each profile's browser colour scheme, so Settings → Appearance writes `eg.theme.mode`, not Chromium's own scheme pref |
@@ -225,7 +225,7 @@ Phase 4: eg-sync gets its server block through our own copy of `nginx.conf.j2` i
 | `eg.shields.enabled` | bool | true | Profile |
 | `eg.shields.sites` | dict | {} | Profile |
 | `eg.shields.clean_links` | bool | true | Profile |
-| `eg.filters.lists` | list | from browser/eg/resources/filters | Local State |
+| `eg.filters.lists` | list | from browser/eg/resources/filters (paths only; the eg-services origin is empty until Q3, and with none the updater sends no request and the bundled lists keep blocking) | Local State |
 | `eg.filters.update_hours` | int | 24 | Local State |
 | `eg.profiles.<eg_profile_id>` | dict | {} | Local State |
 | `eg.link_rules` | list | [] | Local State |
