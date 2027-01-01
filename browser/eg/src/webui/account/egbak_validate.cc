@@ -30,7 +30,8 @@ constexpr size_t kMaxSearchIdChars = 64;
 constexpr size_t kMaxLinkRules = 200;
 // A DNS name is at most 253 characters; "*." adds two.
 constexpr size_t kMaxPatternChars = 255;
-constexpr size_t kMaxShieldsSites = 10000;
+// Same cap as the shields page and the Shields service (lanes 8, 14).
+constexpr size_t kMaxShieldsSites = 5000;
 constexpr size_t kMaxToolbarButtons = 16;
 constexpr size_t kMaxButtonIdChars = 32;
 constexpr size_t kMaxTimeChars = 32;
@@ -271,6 +272,24 @@ std::optional<base::Value> IfOneOf(
 
 }  // namespace
 
+int ShieldsRank(const base::Value& setting) {
+  const base::DictValue* dict = setting.GetIfDict();
+  const std::string* mode = dict ? dict->FindString(kSiteMode) : nullptr;
+  if (!mode) {
+    return -1;
+  }
+  if (*mode == pn::kShieldsModeOff) {
+    return 0;
+  }
+  if (*mode == pn::kShieldsModeStandard) {
+    return 1;
+  }
+  if (*mode == pn::kShieldsModeStrict) {
+    return 2;
+  }
+  return -1;
+}
+
 bool IsHexColor(std::string_view text) {
   return text.size() == 7 && text[0] == '#' &&
          std::all_of(text.begin() + 1, text.end(), base::IsHexDigit<char>);
@@ -408,6 +427,20 @@ base::DictValue MergeShieldsSites(const base::DictValue& local,
                                   const base::DictValue& restored) {
   base::DictValue merged = local.Clone();
   for (const auto [origin, setting] : restored) {
+    const int restored_rank = ShieldsRank(setting);
+    if (restored_rank < 0) {
+      continue;
+    }
+    const base::Value* mine = merged.Find(origin);
+    if (!mine) {
+      // Why: an "off" entry for a site this PC has no rule for would lower
+      // protection; room is capped like the shields page.
+      if (restored_rank == 0 || merged.size() >= kMaxShieldsSites) {
+        continue;
+      }
+    } else if (restored_rank <= ShieldsRank(*mine)) {
+      continue;
+    }
     merged.Set(origin, setting.Clone());
   }
   return merged;

@@ -146,6 +146,9 @@ base::DictValue FilterPrefs(const base::DictValue& in,
   return out;
 }
 
+// signon_realm of a login saved by an Android app (android://hash@package/).
+constexpr std::string_view kAndroidRealmPrefix = "android://";
+
 // A saved login's url or action: empty, or a valid http(s) URL.
 bool IsLoginUrl(const GURL& url) {
   return url.is_valid() &&
@@ -200,9 +203,14 @@ std::optional<BackupPassword> ParsePassword(const base::DictValue& dict) {
   }
   const GURL parsed_url(*url);
   const GURL parsed_action(*action);
-  if (!IsLoginUrl(parsed_url) ||
-      (!action->empty() && !IsLoginUrl(parsed_action)) ||
-      !RealmMatchesUrl(*realm, parsed_url, *scheme)) {
+  if (realm->starts_with(kAndroidRealmPrefix)) {
+    // An Android app login: kept as saved, with no url or the realm's own.
+    if (!url->empty() && *url != *realm && parsed_url.spec() != *realm) {
+      return std::nullopt;
+    }
+  } else if (!IsLoginUrl(parsed_url) ||
+             (!action->empty() && !IsLoginUrl(parsed_action)) ||
+             !RealmMatchesUrl(*realm, parsed_url, *scheme)) {
     return std::nullopt;
   }
   pw.scheme = *scheme;

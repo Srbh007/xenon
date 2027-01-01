@@ -24,6 +24,7 @@
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/common/pref_names.h"
 #include "components/keyed_service/core/service_access_type.h"
 #include "components/password_manager/core/browser/password_form.h"
 #include "components/password_manager/core/browser/password_store/password_store_consumer.h"
@@ -50,9 +51,9 @@ ProfileAttributesStorage& Storage() {
 
 ProfileAttributesEntry* FindEntryByEgId(const std::string& eg_profile_id) {
   for (ProfileAttributesEntry* entry : Storage().GetAllProfilesAttributes()) {
-    // Why skip omitted: those are hidden from the profile picker (half-made
-    // or being deleted), never a restore target.
-    if (!entry->IsOmitted() && entry->GetEgProfileId() == eg_profile_id) {
+    // Omitted entries count too: the restore un-omits one with the file's
+    // id rather than creating a second profile with the same id.
+    if (entry->GetEgProfileId() == eg_profile_id) {
       return entry;
     }
   }
@@ -87,6 +88,11 @@ void WritePref(PrefService& prefs,
     prefs.SetDict(name, MergeProfileMeta(prefs.GetDict(name), value.GetDict()));
   } else if (name == eg::pref_names::kLinkRules) {
     prefs.SetList(name, MergeLinkRules(prefs.GetList(name), value.GetList()));
+  } else if (name == eg::pref_names::kShieldsEnabled) {
+    // Why: a restore may turn shields on, never off.
+    if (value.GetBool()) {
+      prefs.SetBoolean(name, true);
+    }
   } else if (name == eg::pref_names::kShieldsSites) {
     prefs.SetDict(name,
                   MergeShieldsSites(prefs.GetDict(name), value.GetDict()));
@@ -385,8 +391,13 @@ void EgBackupJob::RestoreNextProfile() {
   }
   const BackupProfile& saved = doc_.profiles[next_index_];
   ProfileManager* manager = g_browser_process->profile_manager();
+  unomitted_ = false;
   if (ProfileAttributesEntry* entry = FindEntryByEgId(saved.eg_profile_id)) {
     creating_ = false;
+    if (entry->IsOmitted()) {
+      entry->SetIsOmitted(false);
+      unomitted_ = true;
+    }
     if (Profile* loaded = manager->GetProfileByPath(entry->GetPath())) {
       OnRestoreProfileReady(loaded);
       return;
@@ -418,6 +429,15 @@ void EgBackupJob::OnRestoreProfileReady(Profile* profile) {
     return;
   }
   current_profile_ = profile;
+  if (unomitted_ && !profile->GetPrefs()->GetBoolean(
+                        prefs::kForceEphemeralProfiles)) {
+    // Why: an omitted entry is ephemeral, and its data (the restored
+    // passwords included) would be deleted when it closes.
+    if (ProfileAttributesEntry* entry =
+            Storage().GetProfileAttributesWithPath(profile->GetPath())) {
+      entry->SetIsEphemeral(false);
+    }
+  }
   if (creating_) {
     // A restored profile gets its old id back, or sync and the next restore
     // can't match it; the helper also moves what was keyed by the new id.

@@ -112,6 +112,8 @@ TEST(EgbakFormatTest, BadLoginsAndPrefValuesAreDropped) {
   add("https://b.xenon.test/", "https://a.xenon.test/login", "");
   add("javascript:x", "javascript:alert(1)", "");
   add("https://a.xenon.test/", "https://a.xenon.test/", "file:///c/x");
+  add("android://aGFzaA==@test.xenon.app/", "", "");
+  add("android://aGFzaA==@test.xenon.app/", "https://a.xenon.test/", "");
   doc.profiles.push_back(std::move(profile));
 
   std::optional<BackupDocument> back = ParseDocument(SerializeDocument(doc));
@@ -122,9 +124,11 @@ TEST(EgbakFormatTest, BadLoginsAndPrefValuesAreDropped) {
   ASSERT_EQ(back->profiles.size(), 1u);
   EXPECT_EQ(back->profiles[0].name.size(), kMaxProfileNameChars);
   EXPECT_FALSE(back->profiles[0].prefs.Find("eg.theme.accent"));
-  ASSERT_EQ(back->profiles[0].passwords.size(), 1u);
+  ASSERT_EQ(back->profiles[0].passwords.size(), 2u);
   EXPECT_EQ(back->profiles[0].passwords[0].url,
             "https://a.xenon.test/login");
+  EXPECT_EQ(back->profiles[0].passwords[1].signon_realm,
+            "android://aGFzaA==@test.xenon.app/");
 }
 
 TEST(EgbakFormatTest, DocumentRoundTripKeepsOnlyAllowedPrefs) {

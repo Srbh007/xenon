@@ -1141,7 +1141,7 @@
 +#endif  // CHROME_BROWSER_EG_WEBUI_ACCOUNT_EG_ACCOUNT_UI_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/account/eg_backup_job.cc
-@@ -0,0 +1,471 @@
+@@ -0,0 +1,491 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1168,6 +1168,7 @@
 +#include "chrome/browser/profiles/profile_attributes_entry.h"
 +#include "chrome/browser/profiles/profile_attributes_storage.h"
 +#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/common/pref_names.h"
 +#include "components/keyed_service/core/service_access_type.h"
 +#include "components/password_manager/core/browser/password_form.h"
 +#include "components/password_manager/core/browser/password_store/password_store_consumer.h"
@@ -1194,9 +1195,9 @@
 +
 +ProfileAttributesEntry* FindEntryByEgId(const std::string& eg_profile_id) {
 +  for (ProfileAttributesEntry* entry : Storage().GetAllProfilesAttributes()) {
-+    // Why skip omitted: those are hidden from the profile picker (half-made
-+    // or being deleted), never a restore target.
-+    if (!entry->IsOmitted() && entry->GetEgProfileId() == eg_profile_id) {
++    // Omitted entries count too: the restore un-omits one with the file's
++    // id rather than creating a second profile with the same id.
++    if (entry->GetEgProfileId() == eg_profile_id) {
 +      return entry;
 +    }
 +  }
@@ -1231,6 +1232,11 @@
 +    prefs.SetDict(name, MergeProfileMeta(prefs.GetDict(name), value.GetDict()));
 +  } else if (name == eg::pref_names::kLinkRules) {
 +    prefs.SetList(name, MergeLinkRules(prefs.GetList(name), value.GetList()));
++  } else if (name == eg::pref_names::kShieldsEnabled) {
++    // Why: a restore may turn shields on, never off.
++    if (value.GetBool()) {
++      prefs.SetBoolean(name, true);
++    }
 +  } else if (name == eg::pref_names::kShieldsSites) {
 +    prefs.SetDict(name,
 +                  MergeShieldsSites(prefs.GetDict(name), value.GetDict()));
@@ -1529,8 +1535,13 @@
 +  }
 +  const BackupProfile& saved = doc_.profiles[next_index_];
 +  ProfileManager* manager = g_browser_process->profile_manager();
++  unomitted_ = false;
 +  if (ProfileAttributesEntry* entry = FindEntryByEgId(saved.eg_profile_id)) {
 +    creating_ = false;
++    if (entry->IsOmitted()) {
++      entry->SetIsOmitted(false);
++      unomitted_ = true;
++    }
 +    if (Profile* loaded = manager->GetProfileByPath(entry->GetPath())) {
 +      OnRestoreProfileReady(loaded);
 +      return;
@@ -1562,6 +1573,15 @@
 +    return;
 +  }
 +  current_profile_ = profile;
++  if (unomitted_ && !profile->GetPrefs()->GetBoolean(
++                        prefs::kForceEphemeralProfiles)) {
++    // Why: an omitted entry is ephemeral, and its data (the restored
++    // passwords included) would be deleted when it closes.
++    if (ProfileAttributesEntry* entry =
++            Storage().GetProfileAttributesWithPath(profile->GetPath())) {
++      entry->SetIsEphemeral(false);
++    }
++  }
 +  if (creating_) {
 +    // A restored profile gets its old id back, or sync and the next restore
 +    // can't match it; the helper also moves what was keyed by the new id.
@@ -1615,7 +1635,7 @@
 +}  // namespace eg::backup
 --- /dev/null
 +++ b/chrome/browser/eg/webui/account/eg_backup_job.h
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,100 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1697,6 +1717,10 @@
 +  raw_ptr<Profile> current_profile_ = nullptr;
 +  // Restore: the current profile is being created (not found by id).
 +  bool creating_ = false;
++  // Restore: the current profile was an omitted (ephemeral) entry with the
++  // file's id, now un-omitted; made non-ephemeral once loaded if policy
++  // allows.
++  bool unomitted_ = false;
 +  std::unique_ptr<PasswordReader> reader_;
 +
 +  std::string passphrase_;
@@ -1896,7 +1920,7 @@
 +#endif  // CHROME_BROWSER_EG_WEBUI_ACCOUNT_EG_SYNC_SERVER_PROBE_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/account/egbak_format.cc
-@@ -0,0 +1,461 @@
+@@ -0,0 +1,469 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2045,6 +2069,9 @@
 +  return out;
 +}
 +
++// signon_realm of a login saved by an Android app (android://hash@package/).
++constexpr std::string_view kAndroidRealmPrefix = "android://";
++
 +// A saved login's url or action: empty, or a valid http(s) URL.
 +bool IsLoginUrl(const GURL& url) {
 +  return url.is_valid() &&
@@ -2099,9 +2126,14 @@
 +  }
 +  const GURL parsed_url(*url);
 +  const GURL parsed_action(*action);
-+  if (!IsLoginUrl(parsed_url) ||
-+      (!action->empty() && !IsLoginUrl(parsed_action)) ||
-+      !RealmMatchesUrl(*realm, parsed_url, *scheme)) {
++  if (realm->starts_with(kAndroidRealmPrefix)) {
++    // An Android app login: kept as saved, with no url or the realm's own.
++    if (!url->empty() && *url != *realm && parsed_url.spec() != *realm) {
++      return std::nullopt;
++    }
++  } else if (!IsLoginUrl(parsed_url) ||
++             (!action->empty() && !IsLoginUrl(parsed_action)) ||
++             !RealmMatchesUrl(*realm, parsed_url, *scheme)) {
 +    return std::nullopt;
 +  }
 +  pw.scheme = *scheme;
@@ -2520,7 +2552,7 @@
 +#endif  // CHROME_BROWSER_EG_WEBUI_ACCOUNT_EGBAK_FORMAT_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/account/egbak_format_unittest.cc
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,184 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2635,6 +2667,8 @@
 +  add("https://b.xenon.test/", "https://a.xenon.test/login", "");
 +  add("javascript:x", "javascript:alert(1)", "");
 +  add("https://a.xenon.test/", "https://a.xenon.test/", "file:///c/x");
++  add("android://aGFzaA==@test.xenon.app/", "", "");
++  add("android://aGFzaA==@test.xenon.app/", "https://a.xenon.test/", "");
 +  doc.profiles.push_back(std::move(profile));
 +
 +  std::optional<BackupDocument> back = ParseDocument(SerializeDocument(doc));
@@ -2645,9 +2679,11 @@
 +  ASSERT_EQ(back->profiles.size(), 1u);
 +  EXPECT_EQ(back->profiles[0].name.size(), kMaxProfileNameChars);
 +  EXPECT_FALSE(back->profiles[0].prefs.Find("eg.theme.accent"));
-+  ASSERT_EQ(back->profiles[0].passwords.size(), 1u);
++  ASSERT_EQ(back->profiles[0].passwords.size(), 2u);
 +  EXPECT_EQ(back->profiles[0].passwords[0].url,
 +            "https://a.xenon.test/login");
++  EXPECT_EQ(back->profiles[0].passwords[1].signon_realm,
++            "android://aGFzaA==@test.xenon.app/");
 +}
 +
 +TEST(EgbakFormatTest, DocumentRoundTripKeepsOnlyAllowedPrefs) {
@@ -2703,7 +2739,7 @@
 +}  // namespace eg::backup
 --- /dev/null
 +++ b/chrome/browser/eg/webui/account/egbak_validate.cc
-@@ -0,0 +1,416 @@
+@@ -0,0 +1,449 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2736,7 +2772,8 @@
 +constexpr size_t kMaxLinkRules = 200;
 +// A DNS name is at most 253 characters; "*." adds two.
 +constexpr size_t kMaxPatternChars = 255;
-+constexpr size_t kMaxShieldsSites = 10000;
++// Same cap as the shields page and the Shields service (lanes 8, 14).
++constexpr size_t kMaxShieldsSites = 5000;
 +constexpr size_t kMaxToolbarButtons = 16;
 +constexpr size_t kMaxButtonIdChars = 32;
 +constexpr size_t kMaxTimeChars = 32;
@@ -2977,6 +3014,24 @@
 +
 +}  // namespace
 +
++int ShieldsRank(const base::Value& setting) {
++  const base::DictValue* dict = setting.GetIfDict();
++  const std::string* mode = dict ? dict->FindString(kSiteMode) : nullptr;
++  if (!mode) {
++    return -1;
++  }
++  if (*mode == pn::kShieldsModeOff) {
++    return 0;
++  }
++  if (*mode == pn::kShieldsModeStandard) {
++    return 1;
++  }
++  if (*mode == pn::kShieldsModeStrict) {
++    return 2;
++  }
++  return -1;
++}
++
 +bool IsHexColor(std::string_view text) {
 +  return text.size() == 7 && text[0] == '#' &&
 +         std::all_of(text.begin() + 1, text.end(), base::IsHexDigit<char>);
@@ -3114,6 +3169,20 @@
 +                                  const base::DictValue& restored) {
 +  base::DictValue merged = local.Clone();
 +  for (const auto [origin, setting] : restored) {
++    const int restored_rank = ShieldsRank(setting);
++    if (restored_rank < 0) {
++      continue;
++    }
++    const base::Value* mine = merged.Find(origin);
++    if (!mine) {
++      // Why: an "off" entry for a site this PC has no rule for would lower
++      // protection; room is capped like the shields page.
++      if (restored_rank == 0 || merged.size() >= kMaxShieldsSites) {
++        continue;
++      }
++    } else if (restored_rank <= ShieldsRank(*mine)) {
++      continue;
++    }
 +    merged.Set(origin, setting.Clone());
 +  }
 +  return merged;
@@ -3122,7 +3191,7 @@
 +}  // namespace eg::backup
 --- /dev/null
 +++ b/chrome/browser/eg/webui/account/egbak_validate.h
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,70 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -3173,9 +3242,15 @@
 +base::ListValue MergeLinkRules(const base::ListValue& local,
 +                               const base::ListValue& restored);
 +
-+// eg.shields.sites: the backup's origins over this PC's.
++// eg.shields.sites, keep-stricter: a restored site may only raise
++// protection (off < standard < strict) over this PC's entry, never adds
++// "off" for a site this PC has no entry for, and the result holds at most
++// 5000 sites.
 +base::DictValue MergeShieldsSites(const base::DictValue& local,
 +                                  const base::DictValue& restored);
++
++// 0 off, 1 standard, 2 strict; -1 for a value that is not a site setting.
++int ShieldsRank(const base::Value& setting);
 +
 +// True for "#RRGGBB" (hex digits, either case).
 +bool IsHexColor(std::string_view text);
@@ -3189,7 +3264,7 @@
 +#endif  // CHROME_BROWSER_EG_WEBUI_ACCOUNT_EGBAK_VALIDATE_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/account/egbak_validate_unittest.cc
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,155 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -3202,6 +3277,7 @@
 +#include <string>
 +
 +#include "base/json/json_reader.h"
++#include "base/strings/string_number_conversions.h"
 +#include "base/values.h"
 +#include "testing/gtest/include/gtest/gtest.h"
 +
@@ -3299,6 +3375,39 @@
 +      Parse(R"(["passwords","passwords","history"])"));
 +  ASSERT_TRUE(types && types->is_list());
 +  EXPECT_EQ(types->GetList().size(), 1u);
++}
++
++TEST(EgbakValidateTest, ShieldsMergeKeepsTheStricterMode) {
++  base::DictValue local;
++  local.Set("https://a.xenon.test", base::DictValue().Set("mode", "strict"));
++  local.Set("https://b.xenon.test", base::DictValue().Set("mode", "off"));
++  base::DictValue restored;
++  restored.Set("https://a.xenon.test", base::DictValue().Set("mode", "off"));
++  restored.Set("https://b.xenon.test",
++               base::DictValue().Set("mode", "standard"));
++  restored.Set("https://c.xenon.test", base::DictValue().Set("mode", "off"));
++  restored.Set("https://d.xenon.test",
++               base::DictValue().Set("mode", "strict"));
++  base::DictValue merged = MergeShieldsSites(local, restored);
++  EXPECT_EQ(merged.size(), 3u);
++  EXPECT_EQ(*merged.FindDict("https://a.xenon.test")->FindString("mode"),
++            "strict");
++  EXPECT_EQ(*merged.FindDict("https://b.xenon.test")->FindString("mode"),
++            "standard");
++  EXPECT_FALSE(merged.Find("https://c.xenon.test"));
++  EXPECT_TRUE(merged.Find("https://d.xenon.test"));
++}
++
++TEST(EgbakValidateTest, ShieldsMergeIsCapped) {
++  base::DictValue local;
++  for (int i = 0; i < 5000; ++i) {
++    local.Set("https://s" + base::NumberToString(i) + ".xenon.test",
++              base::DictValue().Set("mode", "standard"));
++  }
++  base::DictValue restored;
++  restored.Set("https://new.xenon.test",
++               base::DictValue().Set("mode", "strict"));
++  EXPECT_EQ(MergeShieldsSites(local, restored).size(), 5000u);
 +}
 +
 +TEST(EgbakValidateTest, ProfileNameIsCapped) {

@@ -10,6 +10,7 @@
 #include <string>
 
 #include "base/json/json_reader.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/values.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -107,6 +108,39 @@ TEST(EgbakValidateTest, ScalarPrefsAreRangeChecked) {
       Parse(R"(["passwords","passwords","history"])"));
   ASSERT_TRUE(types && types->is_list());
   EXPECT_EQ(types->GetList().size(), 1u);
+}
+
+TEST(EgbakValidateTest, ShieldsMergeKeepsTheStricterMode) {
+  base::DictValue local;
+  local.Set("https://a.xenon.test", base::DictValue().Set("mode", "strict"));
+  local.Set("https://b.xenon.test", base::DictValue().Set("mode", "off"));
+  base::DictValue restored;
+  restored.Set("https://a.xenon.test", base::DictValue().Set("mode", "off"));
+  restored.Set("https://b.xenon.test",
+               base::DictValue().Set("mode", "standard"));
+  restored.Set("https://c.xenon.test", base::DictValue().Set("mode", "off"));
+  restored.Set("https://d.xenon.test",
+               base::DictValue().Set("mode", "strict"));
+  base::DictValue merged = MergeShieldsSites(local, restored);
+  EXPECT_EQ(merged.size(), 3u);
+  EXPECT_EQ(*merged.FindDict("https://a.xenon.test")->FindString("mode"),
+            "strict");
+  EXPECT_EQ(*merged.FindDict("https://b.xenon.test")->FindString("mode"),
+            "standard");
+  EXPECT_FALSE(merged.Find("https://c.xenon.test"));
+  EXPECT_TRUE(merged.Find("https://d.xenon.test"));
+}
+
+TEST(EgbakValidateTest, ShieldsMergeIsCapped) {
+  base::DictValue local;
+  for (int i = 0; i < 5000; ++i) {
+    local.Set("https://s" + base::NumberToString(i) + ".xenon.test",
+              base::DictValue().Set("mode", "standard"));
+  }
+  base::DictValue restored;
+  restored.Set("https://new.xenon.test",
+               base::DictValue().Set("mode", "strict"));
+  EXPECT_EQ(MergeShieldsSites(local, restored).size(), 5000u);
 }
 
 TEST(EgbakValidateTest, ProfileNameIsCapped) {

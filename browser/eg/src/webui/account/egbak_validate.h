@@ -48,9 +48,15 @@ base::DictValue MergeProfileMeta(const base::DictValue& local,
 base::ListValue MergeLinkRules(const base::ListValue& local,
                                const base::ListValue& restored);
 
-// eg.shields.sites: the backup's origins over this PC's.
+// eg.shields.sites, keep-stricter: a restored site may only raise
+// protection (off < standard < strict) over this PC's entry, never adds
+// "off" for a site this PC has no entry for, and the result holds at most
+// 5000 sites.
 base::DictValue MergeShieldsSites(const base::DictValue& local,
                                   const base::DictValue& restored);
+
+// 0 off, 1 standard, 2 strict; -1 for a value that is not a site setting.
+int ShieldsRank(const base::Value& setting);
 
 // True for "#RRGGBB" (hex digits, either case).
 bool IsHexColor(std::string_view text);

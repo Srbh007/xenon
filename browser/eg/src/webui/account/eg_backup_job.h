@@ -79,6 +79,10 @@ class EgBackupJob {
   raw_ptr<Profile> current_profile_ = nullptr;
   // Restore: the current profile is being created (not found by id).
   bool creating_ = false;
+  // Restore: the current profile was an omitted (ephemeral) entry with the
+  // file's id, now un-omitted; made non-ephemeral once loaded if policy
+  // allows.
+  bool unomitted_ = false;
   std::unique_ptr<PasswordReader> reader_;
 
   std::string passphrase_;
