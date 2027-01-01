@@ -74,6 +74,19 @@ class EgAdblockEngine {
   // True after a Load*() call succeeded with at least one list.
   bool has_rules() const;
 
+  // Cosmetic resources (P3-08) for a document at `url`: adblock-rust's
+  // UrlSpecificResources as JSON (hide_selectors, procedural_actions,
+  // exceptions, injected_script with the scriptlets, generichide). Empty
+  // when there are no rules or `url` is not http(s).
+  std::string UrlCosmeticResources(const GURL& url);
+
+  // Generic hide selectors (P3-08) for the classes and ids a page uses,
+  // minus the page's `exceptions`. Empty on a bad input string.
+  std::vector<std::string> HiddenClassIdSelectors(
+      const std::vector<std::string>& classes,
+      const std::vector<std::string>& ids,
+      const std::vector<std::string>& exceptions);
+
   // Should a request for `url`, made by a document at `source_url`, be
   // blocked? `request_type` uses adblock-rust names ("script", "image",
   // "stylesheet", "xmlhttprequest", "sub_frame", "main_frame", "font",

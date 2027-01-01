@@ -21,6 +21,7 @@
 #include "base/time/time.h"
 #include "chrome/browser/eg/prefs/eg_prefs.h"
 #include "chrome/browser/eg/shields/eg_adblock_engine.h"
+#include "chrome/browser/eg/shields/eg_once_reply.h"
 #include "chrome/common/chrome_paths.h"
 #include "components/prefs/pref_service.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
@@ -231,6 +232,65 @@ void EgAdblockService::Start() {
   updater_->Start();
 }
 
+void EgAdblockService::GetUrlCosmeticResources(
+    const GURL& url,
+    CosmeticResourcesCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!CosmeticQueriesReady()) {
+    std::move(callback).Run(std::string());
+    return;
+  }
+  // Why a 50 ms cap: the renderer waits on this answer synchronously; if
+  // the engine sequence is busy (a long network query queue), the page gets
+  // no cosmetics rather than a stall. The late engine reply is dropped.
+  constexpr base::TimeDelta kCosmeticReplyTimeout = base::Milliseconds(50);
+  auto reply =
+      base::MakeRefCounted<EgOnceReply<std::string>>(std::move(callback));
+  reply->StartTimeout(kCosmeticReplyTimeout, std::string());
+  // Why Unretained: as in Match(), engine_ outlives every task posted here.
+  engine_task_runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(
+          [](EgAdblockEngine* engine, const GURL& document_url) {
+            return engine->UrlCosmeticResources(document_url);
+          },
+          base::Unretained(engine_.get()), url),
+      base::BindOnce(&EgOnceReply<std::string>::Run, std::move(reply)));
+}
+
+void EgAdblockService::GetHiddenClassIdSelectors(
+    std::vector<std::string> classes,
+    std::vector<std::string> ids,
+    std::vector<std::string> exceptions,
+    SelectorsCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!CosmeticQueriesReady()) {
+    std::move(callback).Run(std::vector<std::string>());
+    return;
+  }
+  // Why Unretained: as in Match(), engine_ outlives every task posted here.
+  engine_task_runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(
+          [](EgAdblockEngine* engine,
+             const std::vector<std::string>& page_classes,
+             const std::vector<std::string>& page_ids,
+             const std::vector<std::string>& page_exceptions) {
+            return engine->HiddenClassIdSelectors(page_classes, page_ids,
+                                                  page_exceptions);
+          },
+          base::Unretained(engine_.get()), std::move(classes), std::move(ids),
+          std::move(exceptions)),
+      std::move(callback));
+}
+
+bool EgAdblockService::CosmeticQueriesReady() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return engine_loads_in_flight_ == 0 &&
+         (load_state_ == LoadState::kFromCache ||
+          load_state_ == LoadState::kCompiled);
+}
+
 void EgAdblockService::Match(const GURL& url,
                              const GURL& source_url,
                              const std::string& request_type,
@@ -285,6 +345,7 @@ void EgAdblockService::LoadEngine() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const std::vector<FilterListEntry> lists = ReadFilterLists(*local_state_);
   cache_key_ = CacheKey(lists);
+  ++engine_loads_in_flight_;  // P3-08
   engine_task_runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
       base::BindOnce(&LoadOnEngineSequence, base::Unretained(engine_.get()),
@@ -295,6 +356,7 @@ void EgAdblockService::LoadEngine() {
 
 void EgAdblockService::OnEngineLoaded(LoadState state) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  --engine_loads_in_flight_;  // P3-08
   if (state == LoadState::kFailed && load_state_ != LoadState::kNotLoaded) {
     // The previous rules stay in the engine; keep their state too.
     LOG(ERROR) << "EG Shields: engine rebuild failed; old rules kept";
@@ -316,11 +378,21 @@ void EgAdblockService::OnFilterListsChanged() {
 
 void EgAdblockService::OnResourcesChanged() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  engine_task_runner_->PostTask(
+  // P3-08: a scriptlet bundle reload counts as engine work, so cosmetic
+  // queries answer at once until it is done.
+  ++engine_loads_in_flight_;
+  engine_task_runner_->PostTaskAndReply(
       FROM_HERE,
       base::BindOnce(&UseResourcesOnEngineSequence,
                      base::Unretained(engine_.get()),
-                     data_dir_.Append(kResourcesFile)));
+                     data_dir_.Append(kResourcesFile)),
+      base::BindOnce(&EgAdblockService::OnEngineWorkDone,
+                     weak_ptr_factory_.GetWeakPtr()));
+}
+
+void EgAdblockService::OnEngineWorkDone() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  --engine_loads_in_flight_;
 }
 
 }  // namespace eg::shields

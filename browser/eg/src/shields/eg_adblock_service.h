@@ -103,6 +103,26 @@ class EgAdblockService {
   // Loads the engine and starts the list updater.
   void Start();
 
+  // P3-08: cosmetic resources for a document at `url` (the engine's
+  // UrlCosmeticResources() JSON). While the engine is not loaded or a
+  // (re)load is queued, `callback` runs at once with "" so a renderer
+  // waiting on it never waits behind a list compile. Otherwise `callback`
+  // runs on this (UI) sequence after the engine query.
+  using CosmeticResourcesCallback = base::OnceCallback<void(std::string)>;
+  void GetUrlCosmeticResources(const GURL& url,
+                               CosmeticResourcesCallback callback);
+  // P3-08: generic class and id hide selectors for one batch of a page's
+  // classes and ids; empty at once while the engine is loading, as above.
+  // `callback` runs on this (UI) sequence.
+  using SelectorsCallback =
+      base::OnceCallback<void(std::vector<std::string>)>;
+  void GetHiddenClassIdSelectors(std::vector<std::string> classes,
+                                 std::vector<std::string> ids,
+                                 std::vector<std::string> exceptions,
+                                 SelectorsCallback callback);
+  // P3-08: rules are loaded and no (re)load is queued on the engine.
+  bool CosmeticQueriesReady() const;
+
   // Asks the engine about one request; `callback` runs on this (UI)
   // sequence. Before the first load finishes the answer is "not matched".
   void Match(const GURL& url,
@@ -132,6 +152,8 @@ class EgAdblockService {
   void OnEngineLoaded(LoadState state);
   void OnFilterListsChanged();
   void OnResourcesChanged();
+  // P3-08: a resources reload finished on the engine sequence.
+  void OnEngineWorkDone();
 
   raw_ptr<PrefService> local_state_;
   const base::FilePath data_dir_;
@@ -143,6 +165,9 @@ class EgAdblockService {
   base::OneShotTimer rebuild_timer_;
   std::string cache_key_;
   LoadState load_state_ = LoadState::kNotLoaded;
+  // P3-08: engine loads posted and not yet answered; cosmetic queries answer
+  // at once while any is pending.
+  int engine_loads_in_flight_ = 0;
 
   SEQUENCE_CHECKER(sequence_checker_);
   base::WeakPtrFactory<EgAdblockService> weak_ptr_factory_{this};

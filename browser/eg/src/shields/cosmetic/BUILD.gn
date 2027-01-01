@@ -1,0 +1,95 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon cosmetic filters and scriptlets (P3-08). "browser" answers from the
+# browser-wide EgAdblockService (bound in chrome_browser_interface_binders.cc);
+# "renderer" is the frame agent ChromeContentRendererClient creates. Why
+# renderer code under chrome/browser/eg: every EG source ships from
+# browser/eg/src into chrome/browser/eg (tests/scripts/eg-src-sync.Tests.ps1).
+
+import("//mojo/public/tools/bindings/mojom.gni")
+
+mojom("mojom") {
+  sources = [ "eg_cosmetic_filters.mojom" ]
+}
+
+# Pure logic (JSON, CSS, site mode), so the unit test needs no browser.
+source_set("resources") {
+  visibility = [ ":*" ]
+  sources = [
+    "eg_cosmetic_resources.cc",
+    "eg_cosmetic_resources.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [ "//url" ]
+}
+
+source_set("browser") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_cosmetic_filters_host.cc",
+    "eg_cosmetic_filters_host.h",
+  ]
+  public_deps = [
+    ":mojom",
+    "//content/public/browser",
+    "//mojo/public/cpp/bindings",
+  ]
+  deps = [
+    ":resources",
+    "//base",
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/eg/shields:service",
+    "//components/prefs",
+    "//components/user_prefs",
+    "//url",
+  ]
+}
+
+source_set("renderer") {
+  # Why: only chrome/renderer creates the agent.
+  visibility = [ "//chrome/renderer/*" ]
+  sources = [
+    "eg_cosmetic_filters_agent.cc",
+    "eg_cosmetic_filters_agent.h",
+  ]
+  public_deps = [
+    ":mojom",
+    "//base",
+    "//content/public/renderer",
+    "//mojo/public/cpp/bindings",
+  ]
+  deps = [
+    ":resources",
+
+    # Why: chrome_isolated_world_ids.h (the DOM-change observer's world).
+    "//chrome/common",
+    "//third_party/blink/public:blink",
+    "//url",
+  ]
+}
+
+# Why not yet in //chrome/test:unit_tests: as links:unit_tests, the browser
+# test run that adds it comes later; the target is ready for that dep.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_cosmetic_resources_unittest.cc" ]
+  deps = [
+    ":resources",
+    "//base",
+    "//testing/gtest",
+    "//url",
+  ]
+}
+
+# Why: names every EG Shields test target, so gn loads shields/test/BUILD.gn
+# and quick-check compiles the tests with the rest of //chrome/browser/eg.
+group("all_unit_tests") {
+  testonly = true
+  deps = [
+    ":unit_tests",
+    "//chrome/browser/eg/shields/test:unit_tests",
+  ]
+}

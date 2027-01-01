@@ -156,3 +156,10 @@ ui/picker-ntp-look.patch
 # the list updater skips downloads while helium.services.ublock_assets is off (filter-list-updater).
 shields/request-proxy.patch
 shields/site-shields-mode.patch
+# Build 5 lane 9 (P3-08, P3-10). cosmetic-filters: a renderer agent asks the browser-wide engine
+# (eg::mojom::EgCosmeticFilters, a frame binder) for the page's cosmetic resources when the document
+# element is created, runs the scriptlets in the main world before page scripts (YouTube ads) and
+# inserts the hide rules as a user stylesheet; generic class and id rules follow after DOMContentLoaded.
+# adblock-tests: EgAdblockEngine unit tests on small EasyList and YouTube fixture lists (no downloads).
+shields/cosmetic-filters.patch
+shields/adblock-tests.patch

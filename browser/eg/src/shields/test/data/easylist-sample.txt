@@ -1,0 +1,12 @@
+[Adblock Plus 2.0]
+! Title: Xenon EasyList sample (P3-10 test fixture, not a real list)
+! Network rules
+||ads.adnet.test^
+||track.adnet.test^$third-party
+@@||ads.adnet.test/allowed.js
+! Generic cosmetic rules (class and id)
+##.ad-banner
+###ad-top
+! Site cosmetic rules
+news.site.test##.sponsored-box
+news.site.test#@#.ad-banner
