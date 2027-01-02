@@ -37,16 +37,17 @@ source_set("host") {
     "//chrome/browser/eg/webui/profiles",
     "//chrome/browser/eg/webui/shields",
     "//chrome/browser/eg/webui/welcome",
+
+    # L2 newtab (build 6).
+    "//chrome/browser/eg/webui/newtab",
   ]
 }
 
 # The host names alone, for page targets (a page can't depend on :host,
 # which depends on every page).
 source_set("hosts") {
-  # Why startup: it opens chrome://eg-welcome on first run (P2-15).
-  visibility = [
-    "//chrome/browser/eg/*",
-    "//chrome/browser/ui/startup:impl",
-  ]
+  # Why chrome/browser/*: startup opens chrome://eg-welcome on first run
+  # (P2-15); build 6 L3 (search, new tab URL) and L19 (picker) use the hosts.
+  visibility = [ "//chrome/browser/*" ]
   sources = [ "eg_webui_hosts.h" ]
 }

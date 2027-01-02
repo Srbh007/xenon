@@ -15,6 +15,12 @@ eg_webui_paks = [
   "$root_gen_dir/chrome/eg_account_resources.pak",
   "$root_gen_dir/chrome/eg_shields_resources.pak",
   "$root_gen_dir/chrome/eg_welcome_resources.pak",
+
+  # L6 shared rail (build 6).
+  "$root_gen_dir/chrome/eg_shared_rail_resources.pak",
+
+  # L2 newtab (build 6).
+  "$root_gen_dir/chrome/eg_newtab_resources.pak",
 ]
 
 eg_webui_pak_deps = [
@@ -26,4 +32,10 @@ eg_webui_pak_deps = [
   "//chrome/browser/eg/webui/account/resources:resources",
   "//chrome/browser/eg/webui/shields/resources:resources",
   "//chrome/browser/eg/webui/welcome/resources:resources",
+
+  # L6 shared rail (build 6).
+  "//chrome/browser/eg/webui/shared/rail:resources",
+
+  # L2 newtab (build 6).
+  "//chrome/browser/eg/webui/newtab/resources:resources",
 ]

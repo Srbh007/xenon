@@ -10,7 +10,7 @@
      "//chrome/browser/ui/webui/accessibility",
 --- /dev/null
 +++ b/chrome/browser/eg/webui/BUILD.gn
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,53 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -50,22 +50,23 @@
 +    "//chrome/browser/eg/webui/profiles",
 +    "//chrome/browser/eg/webui/shields",
 +    "//chrome/browser/eg/webui/welcome",
++
++    # L2 newtab (build 6).
++    "//chrome/browser/eg/webui/newtab",
 +  ]
 +}
 +
 +# The host names alone, for page targets (a page can't depend on :host,
 +# which depends on every page).
 +source_set("hosts") {
-+  # Why startup: it opens chrome://eg-welcome on first run (P2-15).
-+  visibility = [
-+    "//chrome/browser/eg/*",
-+    "//chrome/browser/ui/startup:impl",
-+  ]
++  # Why chrome/browser/*: startup opens chrome://eg-welcome on first run
++  # (P2-15); build 6 L3 (search, new tab URL) and L19 (picker) use the hosts.
++  visibility = [ "//chrome/browser/*" ]
 +  sources = [ "eg_webui_hosts.h" ]
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/eg_pages.mojom
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,472 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -102,6 +103,14 @@
 +  // True for a temporary profile (P5-06): its data is deleted when its last
 +  // window closes.
 +  bool is_temporary;
++  // Build 6 (L8, L15). google_email from EgProfileMeta, or "".
++  string email;
++  // 64 px PNG data URL of the profile's avatar, or "".
++  string avatar_data_url;
++  // True while the profile has an open window.
++  bool is_open;
++  // Private memory of the profile's processes in MB; 0 when closed or unknown.
++  uint32 memory_mb;
 +};
 +
 +// LinkRule (architecture section 4.1).
@@ -150,6 +159,10 @@
 +  // so one profile's page can't unlock another. False, nothing changed,
 +  // otherwise or for an unknown id.
 +  SetLockWithHello(string eg_profile_id, bool locked) => (bool success);
++  // Build 6 (L15). Opens the profile picker window.
++  OpenProfilePicker();
++  // Closes every window of that profile; unknown ids are ignored.
++  CloseProfile(string eg_profile_id);
 +};
 +
 +// Page side of chrome://eg-profiles.
@@ -165,6 +178,8 @@
 +  // Opaque id from the importer; passed back to ImportChromeProfiles().
 +  string source_id;
 +  string name;
++  // Build 6 (L8). The Chrome profile's signed-in email, or "".
++  string email;
 +};
 +
 +interface WelcomePageHandlerFactory {
@@ -292,6 +307,18 @@
 +  bool metrics_available;
 +  array<ProfileMemory> profiles;
 +  array<SleepingTab> sleeping_tabs;
++  // Build 6 (L10, L13). eg.memory.awake_cap.
++  uint32 awake_cap;
++  // Tabs awake (not discarded) right now, all profiles together.
++  uint32 awake_tab_count;
++  // eg.memory.idle_sleep_min.
++  uint32 idle_sleep_min;
++  // eg.memory.battery_sleep_min.
++  uint32 battery_sleep_min;
++  // eg.memory.never_sleep_pinned.
++  bool never_sleep_pinned;
++  // Browser, GPU, network and utility processes together, in MB (D25).
++  uint32 shared_mb;
 +};
 +
 +interface MemoryPageHandlerFactory {
@@ -307,6 +334,14 @@
 +  // the active, pinned, audible or capturing tab). Returns how many slept;
 +  // fresh numbers follow on MemoryPage.OnPageDataChanged.
 +  FreeMemoryNow() => (uint32 tabs_slept);
++  // Build 6 (L10, L13). Sets eg.memory.budget_mb; false when out of range.
++  SetBudgetMb(uint32 mb) => (bool success);
++  // Sets eg.memory.awake_cap; false outside 2 to 30.
++  SetAwakeCap(uint32 cap) => (bool success);
++  // Sets eg.memory.idle_sleep_min; false when out of range.
++  SetIdleSleepMin(uint32 minutes) => (bool success);
++  // Sets eg.memory.never_sleep_pinned.
++  SetNeverSleepPinned(bool never) => (bool success);
 +};
 +
 +// Page side of chrome://eg-memory.
@@ -358,6 +393,16 @@
 +  array<FilterListInfo> filter_lists;
 +  // eg.filters.update_hours.
 +  uint32 update_hours;
++  // Build 6 (L14, L16). Blocked requests per day, oldest first, today last.
++  array<uint32> last_7_days;
++  // Sum of last_7_days.
++  uint32 week_total;
++  // Chromium pref https_only_mode_enabled.
++  bool https_only;
++  // Chromium cookie controls mode blocks third-party cookies.
++  bool block_third_party_cookies;
++  // Default JavaScript content setting is block.
++  bool block_scripts;
 +};
 +
 +interface ShieldsPageHandlerFactory {
@@ -375,10 +420,122 @@
 +  SetSiteMode(string origin, ShieldsMode mode) => (bool success);
 +  // Turns Shields on or off for the whole profile.
 +  SetShieldsEnabled(bool enabled);
++  // Build 6 (L14, L16). Sets https_only_mode_enabled.
++  SetHttpsOnly(bool on) => (bool success);
++  // Sets the cookie controls mode to block (or allow) third-party cookies.
++  SetBlockThirdPartyCookies(bool on) => (bool success);
++  // Sets the default JavaScript content setting to block (or allow).
++  SetBlockScripts(bool on) => (bool success);
++  // Turns one filter list on or off; false for an unknown id.
++  SetFilterListEnabled(string id, bool enabled) => (bool success);
 +};
 +
 +// Page side of chrome://eg-shields.
 +interface ShieldsPage {
 +  // A pref the page shows changed (in this or another window).
 +  OnPageDataChanged(ShieldsPageData data);
++};
++
++// ---- chrome://eg-newtab (build 6, L2) --------------------------------------
++
++// One shortcut or most-visited tile.
++struct NtpTile {
++  // At most 100 characters.
++  string title;
++  // http or https only (checked in C++).
++  string url;
++};
++
++// A profile as the new tab page shows it.
++struct NtpProfile {
++  // Lowercase uuid.
++  string eg_profile_id;
++  string name;
++  // Google given name for the greeting, or "".
++  string given_name;
++  // google_email, or "".
++  string email;
++  // "#RRGGBB".
++  string color;
++  // 64 px PNG data URL, or "".
++  string avatar_data_url;
++  // True while the profile has an open window.
++  bool is_open;
++};
++
++// A search engine the page can pick.
++struct NtpEngine {
++  // "google", "bing" or another keyword.
++  string id;
++  string name;
++};
++
++struct NewTabPageData {
++  // The profile that owns this page.
++  NtpProfile me;
++  // Other profiles with an open window.
++  array<NtpProfile> open_profiles;
++  // Every profile, open or closed.
++  uint32 profile_count;
++  // Every browser process, in MB.
++  uint32 memory_total_mb;
++  // Browser, GPU, network and utility processes, in MB (D25).
++  uint32 memory_shared_mb;
++  // eg.memory.budget_mb.
++  uint32 memory_budget_mb;
++  // False when memory metrics were not available; the MB fields are 0 then.
++  bool memory_available;
++  // Blocked requests per day, oldest first, today last.
++  array<uint32> shields_last_7_days;
++  // Sum of shields_last_7_days.
++  uint32 shields_week_total;
++  // eg.ntp.shortcuts, at most 12.
++  array<NtpTile> shortcuts;
++  // From history; removed entries left out.
++  array<NtpTile> most_visited;
++  // Id of the default search engine.
++  string engine_id;
++  // Engines the page offers.
++  array<NtpEngine> engines;
++  // True when the profile has a Google session.
++  bool google_signed_in;
++};
++
++interface NewTabPageHandlerFactory {
++  CreateNewTabPageHandler(pending_remote<NewTabPage> page,
++                          pending_receiver<NewTabPageHandler> handler);
++};
++
++// Browser side of chrome://eg-newtab.
++interface NewTabPageHandler {
++  // The one call on load.
++  GetPageData() => (NewTabPageData data);
++  // Adds a shortcut; false for a bad URL, a duplicate or when 12 exist.
++  AddShortcut(string title, string url) => (bool success);
++  // Replaces the shortcut with `old_url`; false when missing or the URL is bad.
++  UpdateShortcut(string old_url, string title, string url) => (bool success);
++  // Removes a shortcut; false when missing.
++  RemoveShortcut(string url) => (bool success);
++  // Moves a shortcut to `new_index`; false when missing or out of range.
++  MoveShortcut(string url, uint32 new_index) => (bool success);
++  // Hides a most-visited tile.
++  RemoveMostVisited(string url);
++  // Shows a hidden most-visited tile again (the toast's Undo).
++  UndoRemoveMostVisited(string url);
++  // Sets the default search engine; false for an unknown id.
++  SetSearchEngine(string engine_id) => (bool success);
++  // Main action: moves the typed text into the omnibox and focuses it.
++  FocusOmnibox(string text);
++  // Puts background tabs to sleep, as MemoryPageHandler.FreeMemoryNow().
++  FreeMemoryNow() => (uint32 tabs_slept);
++  // Opens the profile picker window.
++  OpenProfilePicker();
++  // Opens (or focuses) a window of that profile.
++  OpenProfile(string eg_profile_id);
++};
++
++// Page side of chrome://eg-newtab.
++interface NewTabPage {
++  // New data; the browser pushes at most every 2 s, the page never polls.
++  OnPageDataChanged(NewTabPageData data);
 +};

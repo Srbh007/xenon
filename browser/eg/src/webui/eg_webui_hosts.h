@@ -16,6 +16,8 @@ inline constexpr char kMemoryHost[] = "eg-memory";
 inline constexpr char kShieldsHost[] = "eg-shields";
 inline constexpr char kWelcomeHost[] = "eg-welcome";
 inline constexpr char kAccountHost[] = "eg-account";
+// Build 6 (L2): the Xenon new tab page, chrome://eg-newtab/.
+inline constexpr char kNewTabHost[] = "eg-newtab";
 
 }  // namespace eg::webui
 
