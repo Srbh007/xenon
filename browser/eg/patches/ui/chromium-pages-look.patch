@@ -1,0 +1,640 @@
+--- a/chrome/browser/resources/extensions/extensions.html
++++ b/chrome/browser/resources/extensions/extensions.html
+@@ -7,15 +7,19 @@
+   <title>$i18n{title}</title>
+   <base href="chrome://extensions">
+   <link rel="stylesheet" href="chrome://resources/css/md_colors.css">
++  <!-- EG (build 6): Xenon fonts (bundled, no network) and design tokens. -->
++  <link rel="stylesheet" href="chrome://resources/css/eg_fonts.css">
++  <link rel="stylesheet" href="chrome://resources/css/eg_tokens.css">
+   <style>
+     html {
++      background: var(--eg-bg);  /* EG (build 6) */
+       /* Remove 300ms delay for 'click' event, when using touch interface. */
+       touch-action: manipulation;
+     }
+ 
+     @media (prefers-color-scheme: dark) {
+       html {
+-        background: var(--md-background-color);
++        background: var(--eg-bg);  /* EG (build 6) */
+       }
+     }
+ 
+@@ -39,7 +43,21 @@
+     }
+ 
+     html[webui-refresh-2026] {
+-      background: var(--color-webui-page-background);
++      background: var(--eg-bg);  /* EG (build 6) */
++    }
++
++    /* EG (build 6): the Xenon look. Ambient light in the accent colours
++     * behind the page, as on the Xenon pages; every value is a token. */
++    body {
++      background:
++        radial-gradient(760px 520px at 8% -8%,
++            color-mix(in srgb, var(--eg-accent) 18%, transparent),
++            transparent 70%),
++        radial-gradient(680px 560px at 96% 4%,
++            color-mix(in srgb, var(--eg-accent-2) 12%, transparent),
++            transparent 70%),
++        var(--eg-bg);
++      color: var(--eg-text);
+     }
+   </style>
+   <script type="module" src="extensions.js"></script>
+--- a/chrome/browser/resources/extensions/item.css
++++ b/chrome/browser/resources/extensions/item.css
+@@ -51,6 +51,9 @@
+ 
+ #icon-wrapper {
+   align-self: flex-start;
++  /* EG (build 6): the icon sits in a radius 16 tile, as in the prototype. */
++  background: var(--eg-fill-1);
++  border-radius: var(--eg-radius-lg);
+   display: flex;
+   padding: 6px;
+   position: relative;
+@@ -62,9 +65,12 @@
+ }
+ 
+ #card {
+-  background-color: var(--cr-card-background-color);
+-  border-radius: var(--cr-card-border-radius);
+-  box-shadow: var(--cr-card-shadow);
++  /* EG (build 6): Xenon card (prototype .g2 r24): surface, 1 px border in
++   * the shadow (the fixed card heights stay), radius 24. */
++  background-color: var(--eg-surface);
++  border-radius: var(--eg-radius-xl);
++  box-shadow: var(--eg-shadow-inset), 0 0 0 1px var(--eg-border),
++      var(--eg-shadow-sm);
+   display: flex;
+   flex-direction: column;
+   height: var(--extensions-card-height);
+@@ -108,7 +114,9 @@
+ }
+ 
+ #name-and-version {
+-  color: var(--cr-primary-text-color);
++  color: var(--eg-text);  /* EG (build 6) */
++  font-size: var(--eg-size-2);  /* EG (build 6): 16 px name */
++  font-weight: var(--eg-weight-strong);  /* EG (build 6) */
+   margin-bottom: 4px;
+ }
+ 
+--- a/chrome/browser/resources/extensions/shared_vars.css
++++ b/chrome/browser/resources/extensions/shared_vars.css
+@@ -30,3 +30,42 @@
+     --warning-color: var(--google-yellow-300);
+   }
+ }
++
++/* EG (build 6): the Xenon look (design/tokens.json, docs/design.md, the
++ * prototype's EXTENSIONS page). Chromium's colours, radii and font map to the
++ * Xenon design tokens from chrome://resources/css/eg_tokens.css, which is
++ * linked in the page html. Set on body so they win over the colour
++ * pipeline's :root values and over cr_shared_vars' html values by
++ * inheritance, and reach every shadow root below; the tokens carry their
++ * own dark values, so light and dark both follow. No control is hidden. */
++html body {
++  --cr-primary-text-color: var(--eg-text);
++  --cr-secondary-text-color: var(--eg-text-muted);
++  --cr-link-color: var(--eg-accent-text);
++  --cr-focus-outline-color: var(--eg-focus);
++  --cr-card-background-color: var(--eg-surface);
++  --cr-card-border-radius: var(--eg-radius-xl);
++  --cr-card-shadow: var(--eg-shadow-inset), 0 0 0 1px var(--eg-border),
++      var(--eg-shadow-sm);
++  --cr-hover-background-color: var(--eg-fill-2);
++  --cr-active-background-color: var(--eg-fill-3);
++  --cr-separator-color: var(--eg-border);
++  --cr-separator-line: 1px solid var(--eg-border);
++  --cr-checked-color: var(--eg-accent);
++  --cr-button-height: var(--eg-control-height);
++  --cr-toolbar-search-field-background: var(--eg-well);
++  --color-button-background-prominent: var(--eg-accent);
++  --color-button-foreground-prominent: var(--eg-on-accent);
++  --color-button-foreground: var(--eg-accent-text);
++  --color-button-border: var(--eg-border-strong);
++  --color-checkbox-foreground-checked: var(--eg-accent);
++  --color-toggle-button-track-on: var(--eg-accent);
++  --color-toggle-button-thumb-on: var(--eg-on-accent);
++  --color-toggle-button-track-off: var(--eg-fill-4);
++  --color-toggle-button-thumb-off: var(--eg-border-strong);
++  --color-webui-card-background: var(--eg-surface);
++  color: var(--eg-text);
++  font-family: var(--eg-font-ui);
++  letter-spacing: var(--eg-tracking-2);
++  -webkit-font-smoothing: antialiased;
++}
+--- a/chrome/browser/resources/extensions/sidebar.css
++++ b/chrome/browser/resources/extensions/sidebar.css
+@@ -14,7 +14,7 @@
+  * #css_wrapper_metadata_end */
+ 
+ :host {
+-  --sidebar-inactive-color: #5a5a5a;
++  --sidebar-inactive-color: var(--eg-text-muted);  /* EG (build 6) */
+   color: var(--sidebar-inactive-color);
+   display: flex;
+   flex-direction: column;
+@@ -26,23 +26,44 @@
+ 
+ @media (prefers-color-scheme: dark) {
+   :host {
+-    --sidebar-inactive-color: var(--cr-primary-text-color);
++    --sidebar-inactive-color: var(--eg-text-muted);  /* EG (build 6) */
+   }
+ }
+ 
+ #sectionMenu {
+-  padding-top: 8px;
++  padding-top: var(--eg-space-2);  /* EG (build 6) */
+ }
+ 
+ .separator {
+-  border-top: var(--cr-separator-line);
+-  margin: 8px 0;
++  border-top: 1px solid var(--eg-border);  /* EG (build 6) */
++  margin: var(--eg-space-2) var(--eg-space-4);  /* EG (build 6) */
+ }
+ 
+ #moreExtensions {
+   align-items: center;
+   display: flex;
+   margin-bottom: 8px;
++  /* EG (build 6): "Chrome Web Store" is the page's one primary control, as
++   * in the prototype EXTENSIONS page: accent gradient, radius 24 (its text
++   * takes two lines). The link, its click handler and the ripple are
++   * Chromium's. */
++  background: var(--eg-accent-gradient);
++  border-radius: var(--eg-radius-xl);
++  box-shadow: var(--eg-shadow-sm);
++  color: var(--eg-on-accent);
++  margin-inline: var(--eg-space-2);
++  min-height: var(--eg-control-height-lg);
++}
++
++#moreExtensions:hover {
++  background: var(--eg-accent-hover);
++}
++
++#moreExtensions .cr-secondary-text,
++#moreExtensions #discover-more-text a {
++  color: var(--eg-on-accent);
++  font-size: var(--eg-size-1);
++  font-weight: var(--eg-weight-strong);
+ }
+ 
+ #web-store-icon {
+@@ -75,3 +96,28 @@
+   hyphens: auto;
+ }
+ 
++
++/* EG (build 6): menu items like the prototype rail and menu (.rail.on,
++ * .mitem): pill, 13 px medium, fill-3 when selected. The id in the
++ * selector outranks cr_nav_menu_item_style_lit's variables, which are set
++ * on .cr-nav-menu-item itself (and under :host-context for the 2026
++ * refresh). Chromium's structure, icons and focus ring stay. */
++#sectionMenu .cr-nav-menu-item {
++  --cr-nav-menu-item-color: var(--eg-text-muted);
++  --cr-nav-menu-item-color-selected: var(--eg-text);
++  --cr-nav-menu-item-background-color-hover: var(--eg-fill-1);
++  --cr-nav-menu-item-background-color-selected: var(--eg-fill-3);
++  --cr-nav-menu-item-icon-color: var(--eg-text-subtle);
++  --cr-nav-menu-item-icon-color-hover: var(--eg-text);
++  --cr-nav-menu-item-icon-color-selected: var(--eg-accent-text);
++  border-radius: var(--eg-radius-full);
++  font-family: var(--eg-font-ui);
++  font-size: var(--eg-size-1);
++  font-weight: var(--eg-weight-medium);
++  margin-inline: var(--eg-space-2);
++  min-height: var(--eg-control-height-lg);
++}
++
++#sectionMenu .cr-nav-menu-item[selected] {
++  box-shadow: var(--eg-shadow-inset);
++}
+--- a/chrome/browser/resources/extensions/toolbar.css
++++ b/chrome/browser/resources/extensions/toolbar.css
+@@ -26,8 +26,8 @@
+ }
+ 
+ #devDrawer {
+-  background: #fff;
+-  border-bottom: 1px solid var(--google-grey-300);
++  background: transparent;  /* EG (build 6): the page's ambient light shows */
++  border-bottom: 1px solid var(--eg-border);  /* EG (build 6) */
+   height: 0;
+   overflow-x: hidden;
+   overflow-y: auto;
+@@ -38,7 +38,7 @@
+ @media (prefers-color-scheme: dark) {
+   #devDrawer {
+     background: none;
+-    border-bottom-color: var(--cr-separator-color);
++    border-bottom-color: var(--eg-border);  /* EG (build 6) */
+   }
+ }
+ 
+@@ -60,6 +60,7 @@
+ 
+ #buttonStrip cr-button {
+   margin-inline-end: 16px;
++  min-height: var(--eg-control-height);  /* EG (build 6) */
+ }
+ 
+ .more-actions {
+@@ -78,6 +79,16 @@
+   --cr-toolbar-field-max-width: var(--cr-toolbar-center-basis);
+   --cr-toolbar-field-width: 100%;
+   --cr-toolbar-header-white-space: nowrap;
++  /* EG (build 6): the search field is the prototype's .field pill (well
++   * background; cr-toolbar-search-field is a pill already). The developer
++   * mode toggle in this toolbar takes the accent from shared_vars.css. */
++  --cr-toolbar-search-field-background: var(--eg-well);
++  --cr-toolbar-search-field-input-text-color: var(--eg-text);
++  --cr-toolbar-search-field-prompt-color: var(--eg-text-subtle);
++  --cr-toolbar-search-field-input-icon-color: var(--eg-text-muted);
++  --cr-toolbar-search-field-icon-color: var(--eg-text-muted);
++  background: transparent;
++  color: var(--eg-text);
+ }
+ 
+ cr-toolbar[narrow] picture[slot='product-logo'] {
+--- a/chrome/browser/resources/password_manager/password_list_item.css
++++ b/chrome/browser/resources/password_manager/password_list_item.css
+@@ -21,21 +21,23 @@
+   display: grid;
+   flex: 1;
+   grid-template-columns: auto 1fr;
+-  min-height: var(--section-min-height);
++  min-height: var(--eg-row-height);  /* EG (build 6): 56 px rows */
+ }
+ 
+ #favicon {
+-  margin-inline-end: 20px;
+-  margin-inline-start: 20px;
++  margin-inline-end: var(--eg-space-4);  /* EG (build 6) */
++  margin-inline-start: var(--eg-space-5);  /* EG (build 6) */
+ }
+ 
+ .label {
++  font-size: var(--eg-size-2);  /* EG (build 6): 16 px site name */
+   overflow: hidden;
+   text-overflow: ellipsis;
+   white-space: nowrap;
+ }
+ 
+ #numberOfAccounts {
++  font-size: var(--eg-size-1);  /* EG (build 6): 13 px, like the user line */
+   margin-inline-start: 8px;
+   unicode-bidi: embed;
+ }
+@@ -61,5 +63,5 @@
+ }
+ 
+ span {
+-  color: var(--cr-secondary-text-color);
++  color: var(--eg-text-subtle);  /* EG (build 6) */
+ }
+--- a/chrome/browser/resources/password_manager/password_manager.html
++++ b/chrome/browser/resources/password_manager/password_manager.html
+@@ -7,6 +7,9 @@
+   <title>$i18n{passwordManagerTitle}</title>
+   <link rel="stylesheet" href="chrome://resources/css/md_colors.css">
+   <link rel="stylesheet" href="chrome://resources/css/text_defaults_md.css">
++  <!-- EG (build 6): Xenon fonts (bundled, no network) and design tokens. -->
++  <link rel="stylesheet" href="chrome://resources/css/eg_fonts.css">
++  <link rel="stylesheet" href="chrome://resources/css/eg_tokens.css">
+   <if expr="_google_chrome">
+     <link rel="manifest" href="chrome_branded_manifest.webmanifest">
+   </if>
+@@ -16,12 +19,13 @@
+ 
+   <style>
+     html {
++      background: var(--eg-bg);  /* EG (build 6) */
+       overflow: hidden;
+     }
+ 
+     @media (prefers-color-scheme: dark) {
+       html {
+-        background: var(--md-background-color);
++        background: var(--eg-bg);  /* EG (build 6) */
+       }
+     }
+ 
+@@ -32,7 +36,21 @@
+     }
+ 
+     html[webui-refresh-2026] {
+-      background: var(--color-webui-page-background);
++      background: var(--eg-bg);  /* EG (build 6) */
++    }
++
++    /* EG (build 6): the Xenon look. Ambient light in the accent colours
++     * behind the page, as on the Xenon pages; every value is a token. */
++    body {
++      background:
++        radial-gradient(760px 520px at 8% -8%,
++            color-mix(in srgb, var(--eg-accent) 18%, transparent),
++            transparent 70%),
++        radial-gradient(680px 560px at 96% 4%,
++            color-mix(in srgb, var(--eg-accent-2) 12%, transparent),
++            transparent 70%),
++        var(--eg-bg);
++      color: var(--eg-text);
+     }
+   </style>
+ </head>
+--- a/chrome/browser/resources/password_manager/passwords_section.css
++++ b/chrome/browser/resources/password_manager/passwords_section.css
+@@ -19,11 +19,15 @@
+ }
+ 
+ #addPasswordButton {
+-  padding: 3px 16px;
++  /* EG (build 6): pill control on the 8 px grid; Chromium draws it as a
++   * secondary button, so it stays one (no primary on this page). */
++  border-radius: var(--eg-radius-full);
++  min-height: var(--eg-control-height);
++  padding: 0 var(--eg-space-4);
+ }
+ 
+ #passwords {
+-  margin-top: 20px;
++  margin-top: var(--eg-space-5);  /* EG (build 6) */
+ }
+ 
+ notification-card {
+@@ -33,4 +37,9 @@
+ 
+ .page-title {
+   flex: 1;
++  /* EG (build 6): the prototype's t40 page title. */
++  font-size: var(--eg-size-4);
++  font-weight: var(--eg-weight-display);
++  letter-spacing: var(--eg-tracking-4);
++  line-height: var(--eg-line-height-4);
+ }
+--- a/chrome/browser/resources/password_manager/shared_vars.css
++++ b/chrome/browser/resources/password_manager/shared_vars.css
+@@ -39,3 +39,42 @@
+     --sys-color-on-error-container: var(--ref-palette-error90);
+   }
+ }
++
++/* EG (build 6): the Xenon look (design/tokens.json, docs/design.md, the
++ * prototype's PASSWORDS page). Chromium's colours, radii and font map to the
++ * Xenon design tokens from chrome://resources/css/eg_tokens.css, which is
++ * linked in the page html. Set on body so they win over the colour
++ * pipeline's :root values and over cr_shared_vars' html values by
++ * inheritance, and reach every shadow root below; the tokens carry their
++ * own dark values, so light and dark both follow. No control is hidden. */
++html body {
++  --cr-primary-text-color: var(--eg-text);
++  --cr-secondary-text-color: var(--eg-text-muted);
++  --cr-link-color: var(--eg-accent-text);
++  --cr-focus-outline-color: var(--eg-focus);
++  --cr-card-background-color: var(--eg-surface);
++  --cr-card-border-radius: var(--eg-radius-xl);
++  --cr-card-shadow: var(--eg-shadow-inset), 0 0 0 1px var(--eg-border),
++      var(--eg-shadow-sm);
++  --cr-hover-background-color: var(--eg-fill-2);
++  --cr-active-background-color: var(--eg-fill-3);
++  --cr-separator-color: var(--eg-border);
++  --cr-separator-line: 1px solid var(--eg-border);
++  --cr-checked-color: var(--eg-accent);
++  --cr-button-height: var(--eg-control-height);
++  --cr-toolbar-search-field-background: var(--eg-well);
++  --color-button-background-prominent: var(--eg-accent);
++  --color-button-foreground-prominent: var(--eg-on-accent);
++  --color-button-foreground: var(--eg-accent-text);
++  --color-button-border: var(--eg-border-strong);
++  --color-checkbox-foreground-checked: var(--eg-accent);
++  --color-toggle-button-track-on: var(--eg-accent);
++  --color-toggle-button-thumb-on: var(--eg-on-accent);
++  --color-toggle-button-track-off: var(--eg-fill-4);
++  --color-toggle-button-thumb-off: var(--eg-border-strong);
++  --color-webui-card-background: var(--eg-surface);
++  color: var(--eg-text);
++  font-family: var(--eg-font-ui);
++  letter-spacing: var(--eg-tracking-2);
++  -webkit-font-smoothing: antialiased;
++}
+--- a/chrome/browser/resources/password_manager/side_bar.css
++++ b/chrome/browser/resources/password_manager/side_bar.css
+@@ -14,7 +14,7 @@
+   height: 100%;
+   overflow: visible;
+   overscroll-behavior: contain;
+-  padding-top: 8px;
++  padding-top: var(--eg-space-2);  /* EG (build 6) */
+   width: 250px;
+ }
+ 
+@@ -22,3 +22,28 @@
+   margin-inline-end: 20px;
+   margin-inline-start: auto;
+ }
++
++/* EG (build 6): menu items like the prototype rail and menu (.rail.on,
++ * .mitem): pill, 13 px medium, fill-3 when selected. The id in the
++ * selector outranks cr_nav_menu_item_style_lit's variables, which are set
++ * on .cr-nav-menu-item itself (and under :host-context for the 2026
++ * refresh). Chromium's structure, icons and focus ring stay. */
++#menu .cr-nav-menu-item {
++  --cr-nav-menu-item-color: var(--eg-text-muted);
++  --cr-nav-menu-item-color-selected: var(--eg-text);
++  --cr-nav-menu-item-background-color-hover: var(--eg-fill-1);
++  --cr-nav-menu-item-background-color-selected: var(--eg-fill-3);
++  --cr-nav-menu-item-icon-color: var(--eg-text-subtle);
++  --cr-nav-menu-item-icon-color-hover: var(--eg-text);
++  --cr-nav-menu-item-icon-color-selected: var(--eg-accent-text);
++  border-radius: var(--eg-radius-full);
++  font-family: var(--eg-font-ui);
++  font-size: var(--eg-size-1);
++  font-weight: var(--eg-weight-medium);
++  margin-inline: var(--eg-space-2);
++  min-height: var(--eg-control-height-lg);
++}
++
++#menu .cr-nav-menu-item[selected] {
++  box-shadow: var(--eg-shadow-inset);
++}
+--- a/chrome/browser/resources/password_manager/toolbar.css
++++ b/chrome/browser/resources/password_manager/toolbar.css
+@@ -13,6 +13,15 @@
+   min-height: 56px;
+   --cr-toolbar-center-basis: var(--password-manager-main-basis);
+   --cr-toolbar-header-white-space: nowrap;
++  /* EG (build 6): the search field is the prototype's .field pill (well
++   * background; cr-toolbar-search-field is a pill already). */
++  --cr-toolbar-search-field-background: var(--eg-well);
++  --cr-toolbar-search-field-input-text-color: var(--eg-text);
++  --cr-toolbar-search-field-prompt-color: var(--eg-text-subtle);
++  --cr-toolbar-search-field-input-icon-color: var(--eg-text-muted);
++  --cr-toolbar-search-field-icon-color: var(--eg-text-muted);
++  background: transparent;
++  color: var(--eg-text);
+ }
+ 
+ cr-toolbar:not([narrow]) {
+--- a/chrome/browser/resources/settings/autofill_page/contact_info/contact_info_page.css
++++ b/chrome/browser/resources/settings/autofill_page/contact_info/contact_info_page.css
+@@ -81,3 +81,52 @@
+ #otpFillingLoadingSubLabel a {
+   color: var(--cr-link-color);
+ }
++
++/* EG (build 6): chrome://settings/addresses in the Xenon look (the
++ * prototype PASSWORDS page's Addresses tab): cards like .g2 (surface,
++ * border, radius 24), pill controls, 20/16/13 type, 56 px rows. Tokens come
++ * from chrome://resources/css/eg_tokens.css, linked in settings.html. Every
++ * toggle, button, menu and dialog stays. */
++:host {
++  --cr-checked-color: var(--eg-accent);
++  --cr-link-color: var(--eg-accent-text);
++  --color-toggle-button-track-on: var(--eg-accent);
++  --color-toggle-button-thumb-on: var(--eg-on-accent);
++  --color-toggle-button-track-off: var(--eg-fill-4);
++  --color-toggle-button-thumb-off: var(--eg-border-strong);
++  font-family: var(--eg-font-ui);
++}
++
++/* Outranks autofill_shared_lit's .multi-card > .card. */
++settings-subpage.multi-card > .card {
++  background-color: var(--eg-surface);
++  border-radius: var(--eg-radius-xl);
++  box-shadow: var(--eg-shadow-inset), 0 0 0 1px var(--eg-border),
++      var(--eg-shadow-sm);
++}
++
++.card h2 {
++  color: var(--eg-text);
++  font-size: var(--eg-size-3);
++  font-weight: var(--eg-weight-strong);
++  line-height: var(--eg-line-height-3);
++}
++
++#addAddress {
++  min-height: var(--eg-control-height);
++  padding: 0 var(--eg-space-4);
++}
++
++#addressList .list-item {
++  min-height: var(--eg-row-height);
++}
++
++#addressSummary .ellipses:first-child {
++  color: var(--eg-text);
++  font-size: var(--eg-size-2);
++}
++
++#addressSummary .ellipses:not(:first-child) {
++  color: var(--eg-text-subtle);
++  font-size: var(--eg-size-1);
++}
+--- a/chrome/browser/resources/settings/settings.html
++++ b/chrome/browser/resources/settings/settings.html
+@@ -7,6 +7,10 @@
+   <title>$i18n{settings}</title>
+   <base href="chrome://settings">
+   <link rel="stylesheet" href="chrome://resources/css/md_colors.css">
++  <!-- EG (build 6): Xenon fonts (bundled, no network) and design tokens for
++       the settings menu and the addresses page (ui/chromium-pages-look.patch). -->
++  <link rel="stylesheet" href="chrome://resources/css/eg_fonts.css">
++  <link rel="stylesheet" href="chrome://resources/css/eg_tokens.css">
+   <style>
+     html {
+       overflow: hidden;
+--- a/chrome/browser/resources/settings/settings_menu/settings_menu.css
++++ b/chrome/browser/resources/settings/settings_menu/settings_menu.css
+@@ -15,6 +15,7 @@
+ :host {
+   box-sizing: border-box;
+   display: block;
++  font-family: var(--eg-font-ui);  /* EG (build 6) */
+   padding-bottom: 5px; /* Prevents focus outlines from being cropped. */
+   padding-top: 8px;
+ }
+@@ -27,12 +28,12 @@
+   padding-inline-end: 24px;
+   padding-inline-start: 16px;
+ 
+-  /* Colors */
+-  --cr-nav-menu-item-background-color-selected: var(--color-settings-nav-menu-item-background);
+-  --cr-nav-menu-item-color: var(--color-settings-nav-menu-item-foreground);
+-  --cr-nav-menu-item-color-selected: var(--color-settings-nav-menu-item-foreground-selected);
+-  --cr-nav-menu-item-icon-color: var(--color-settings-nav-menu-item-icon);
+-  --cr-nav-menu-item-icon-color-selected: var(--color-settings-nav-menu-item-foreground-selected);
++  /* Colors. EG (build 6): Xenon tokens (see the EG rules at the end). */
++  --cr-nav-menu-item-background-color-selected: var(--eg-fill-3);
++  --cr-nav-menu-item-color: var(--eg-text-muted);
++  --cr-nav-menu-item-color-selected: var(--eg-text);
++  --cr-nav-menu-item-icon-color: var(--eg-text-subtle);
++  --cr-nav-menu-item-icon-color-selected: var(--eg-accent-text);
+ }
+ 
+ :host-context([settings-refresh-2026]) .cr-nav-menu-item:focus {
+@@ -50,7 +51,7 @@
+ }
+ 
+ #menu {
+-  color: var(--google-grey-700);
++  color: var(--eg-text-muted);  /* EG (build 6) */
+   display: flex;
+   flex-direction: column;
+   min-width: fit-content;
+@@ -68,18 +69,18 @@
+ 
+ .menu-separator {
+   /* Per bettes@, this is different from the other separator lines. */
+-  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
++  border-bottom: 1px solid var(--eg-border);  /* EG (build 6) */
+   margin-bottom: 8px;
+   margin-top: 8px;
+ }
+ 
+ @media (prefers-color-scheme: dark) {
+   #menu {
+-    color: var(--cr-primary-text-color);
++    color: var(--eg-text-muted);  /* EG (build 6) */
+   }
+ 
+   .menu-separator {
+-    border-bottom: var(--cr-separator-line);  /* override */
++    border-bottom: 1px solid var(--eg-border);  /* EG (build 6) */
+   }
+ }
+ 
+@@ -99,3 +100,26 @@
+   transition-delay: 0ms;
+   opacity: 0;
+ }
++
++/* EG (build 6): menu items like the prototype rail and menu (.rail.on,
++ * .mitem): pill, 13 px medium, fill-3 when selected, with or without the
++ * 2026 settings refresh. The id in the selector outranks
++ * cr_nav_menu_item_style_lit's variables, which are set on
++ * .cr-nav-menu-item itself. No margin change: the collapsed menu keeps its
++ * width. Every item, icon, label and the focus ring stay. */
++#menu .cr-nav-menu-item {
++  --cr-nav-menu-item-color: var(--eg-text-muted);
++  --cr-nav-menu-item-color-selected: var(--eg-text);
++  --cr-nav-menu-item-background-color-hover: var(--eg-fill-1);
++  --cr-nav-menu-item-background-color-selected: var(--eg-fill-3);
++  --cr-nav-menu-item-icon-color: var(--eg-text-subtle);
++  --cr-nav-menu-item-icon-color-hover: var(--eg-text);
++  --cr-nav-menu-item-icon-color-selected: var(--eg-accent-text);
++  border-radius: var(--eg-radius-full);
++  font-size: var(--eg-size-1);
++  font-weight: var(--eg-weight-medium);
++}
++
++#menu .cr-nav-menu-item[selected] {
++  box-shadow: var(--eg-shadow-inset);
++}
