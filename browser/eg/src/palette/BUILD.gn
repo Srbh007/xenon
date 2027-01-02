@@ -1,0 +1,78 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon command palette (build 6, R8, D17): Ctrl+K opens a small dialog with
+# a search field over pages, profiles, open tabs and actions. "commands" is
+# pure logic (no browser deps) so its unit test runs without a browser;
+# "palette" is the Views dialog that browser_command_controller.cc shows.
+source_set("commands") {
+  visibility = [ ":*" ]
+  sources = [
+    "eg_palette_commands.cc",
+    "eg_palette_commands.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [ "//chrome/browser/eg/switcher:match" ]
+}
+
+source_set("palette") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_command_palette.cc",
+    "eg_command_palette.h",
+  ]
+  public_deps = [ "//base" ]
+
+  # Why no //chrome/browser/ui:browser_header or :ui dep: the caller,
+  # browser_command_controller_impl, depends on this target, and Browser is
+  # visible to a few Chromium targets only; the palette works through
+  # BrowserWindowInterface (//chrome/browser/ui/browser_window), which
+  # depends on nothing in //chrome.
+  deps = [
+    ":commands",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/memory",
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/eg/profiles",
+    "//chrome/browser/eg/search",
+    "//chrome/browser/eg/shields_ui:site_mode",
+    "//chrome/browser/eg/switcher",
+    "//chrome/browser/eg/ui",
+    "//chrome/browser/eg/ui:theme_mode",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_util",
+    "//chrome/browser/search_engines",
+    "//chrome/browser/ui:singleton_tabs",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/color:color_headers",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//components/constrained_window",
+    "//components/favicon/content",
+    "//components/prefs",
+    "//components/search_engines",
+    "//components/vector_icons",
+    "//content/public/browser",
+    "//skia",
+    "//ui/accessibility",
+    "//ui/base",
+    "//ui/color",
+    "//ui/events",
+    "//ui/gfx",
+    "//ui/views",
+    "//url",
+  ]
+}
+
+# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_palette_commands_unittest.cc" ]
+  deps = [
+    ":commands",
+    "//base",
+    "//testing/gtest",
+  ]
+}
