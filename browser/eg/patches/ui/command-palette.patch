@@ -159,7 +159,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/palette/eg_command_palette.cc
-@@ -0,0 +1,901 @@
+@@ -0,0 +1,903 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -179,6 +179,7 @@
 +#include <utility>
 +#include <vector>
 +
++#include "base/containers/span.h"
 +#include "base/files/file_path.h"
 +#include "base/functional/bind.h"
 +#include "base/functional/callback.h"
@@ -825,18 +826,19 @@
 +      return;
 +    }
 +    shown_ = FilterPaletteItems(items_, search_->GetText());
++    // Why drop rows without an entry: row_views_[i] must run shown_[i]
++    // (ids are unique, so this removes nothing today).
++    std::erase_if(shown_, [this](const PaletteItem& item) {
++      return FindEntry(item.id) == nullptr;
++    });
 +    // Why clear the pointers first: they must not dangle while the rows go.
 +    row_views_.clear();
 +    empty_ = nullptr;
 +    rows_->RemoveAllChildViews();
 +    const int set_size = static_cast<int>(shown_.size());
 +    for (size_t i = 0; i < shown_.size(); ++i) {
-+      const Entry* entry = FindEntry(shown_[i].id);
-+      if (!entry) {
-+        continue;
-+      }
 +      row_views_.push_back(rows_->AddChildView(std::make_unique<RowView>(
-+          *entry,
++          *FindEntry(shown_[i].id),
 +          base::BindRepeating(&CommandPalette::RunRowSoon,
 +                              weak_factory_.GetWeakPtr(), i),
 +          static_cast<int>(i) + 1, set_size)));

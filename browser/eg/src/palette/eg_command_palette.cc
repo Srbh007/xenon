@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
@@ -663,18 +664,19 @@ class CommandPalette : public views::TextfieldController,
       return;
     }
     shown_ = FilterPaletteItems(items_, search_->GetText());
+    // Why drop rows without an entry: row_views_[i] must run shown_[i]
+    // (ids are unique, so this removes nothing today).
+    std::erase_if(shown_, [this](const PaletteItem& item) {
+      return FindEntry(item.id) == nullptr;
+    });
     // Why clear the pointers first: they must not dangle while the rows go.
     row_views_.clear();
     empty_ = nullptr;
     rows_->RemoveAllChildViews();
     const int set_size = static_cast<int>(shown_.size());
     for (size_t i = 0; i < shown_.size(); ++i) {
-      const Entry* entry = FindEntry(shown_[i].id);
-      if (!entry) {
-        continue;
-      }
       row_views_.push_back(rows_->AddChildView(std::make_unique<RowView>(
-          *entry,
+          *FindEntry(shown_[i].id),
           base::BindRepeating(&CommandPalette::RunRowSoon,
                               weak_factory_.GetWeakPtr(), i),
           static_cast<int>(i) + 1, set_size)));
