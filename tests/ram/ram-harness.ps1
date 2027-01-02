@@ -706,7 +706,8 @@ function Wait-Updating([int]$Seconds) {
 function Remove-OwnFolder([string]$Dir) {
     if (-not (Test-Path -LiteralPath (Join-Path $Dir $markerName) -PathType Leaf)) { return }
     # Rescan first: a link inside would let a recursive delete reach outside the test folder.
-    if (Test-LinkInside $Dir) { Write-Warning "Left in place (contains a link): $Dir"; return }
+    $tempRoot = (Get-LongPath ([IO.Path]::GetTempPath()))
+    if ((Test-LinkOnPath $Dir $tempRoot) -or (Test-LinkInside $Dir)) { Write-Warning "Left in place (is or contains a link): $Dir"; return }
     for ($i = 0; $i -lt 60; $i++) {
         try { [IO.Directory]::Delete($Dir, $true) } catch { }
         if (-not (Test-Path -LiteralPath $Dir)) { return }
@@ -752,7 +753,7 @@ function Invoke-OneRun([string]$Dir, [object[]]$TabPlan, [int]$Port, [bool]$Remo
             $profileArg = $starts[$i][0]
             $proc = Start-OurBrowser ($common + @($profileArg) + $flags + @($starts[$i] | Select-Object -Skip 1))
             if (-not (Wait-Started $proc ($i -eq 0) 60)) {
-                Write-Host "Start $($i + 1) of $($starts.Count) did not finish within 60 s (a dialog or a hung browser); this run is stopped."
+                $script:FailReason = "Start $($i + 1) of $($starts.Count) did not finish within 60 s (a dialog or a hung browser); the run was stopped."
                 return
             }
             [void](Update-Ours)
@@ -776,6 +777,7 @@ $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $plan = $null
 $script:Profile1Url = @()
 $script:LoginWaitSec = 0
+$script:FailReason = $null
 if ($Scenario) {
     if (-not $ScenarioFile) { $ScenarioFile = Join-Path $PSScriptRoot 'scenarios.json' }
     try { $plan = Get-ScenarioPlan $ScenarioFile $Scenario }
@@ -787,10 +789,10 @@ if ($Scenario) {
         $Tabs = $plan.Tabs
         $SettleSec = $plan.SettleSec
         $LaunchGapSec = $plan.LaunchGapSec
+        if ($Runs -eq 0) { $Runs = $plan.Runs }
     }
     catch { Stop-Refused "scenario '$Scenario' has a value out of range ($($_.Exception.Message))" }
     if ($plan.Gradual) { $Gradual = [switch]$true }
-    if ($Runs -eq 0) { $Runs = $plan.Runs }
     $Url = $plan.Urls
     $script:Profile1Url = $plan.Profile1Urls
     $BrowserSwitch = @($plan.Switches) + @($BrowserSwitch)
@@ -814,8 +816,9 @@ if ($Scripted) {
     $failed = $false
     try {
         if ($Pages) {
-            $assetsDir = Join-Path ([IO.Path]::GetTempPath()) ('xenon-ram-pages-{0}' -f $PID)
-            New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
+            # A fresh name every time: a folder this run did not make is never reused or deleted.
+            $assetsDir = Join-Path ([IO.Path]::GetTempPath()) ('xenon-ram-pages-{0}-{1}' -f $PID, [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $assetsDir | Out-Null
             [IO.File]::WriteAllText((Join-Path $assetsDir $markerName), "Made by tests/ram/ram-harness.ps1. Safe to delete.`r`n")
             $maker = Join-Path (Get-LongPath $Pages) 'make-assets.ps1'
             if (Test-Path -LiteralPath $maker -PathType Leaf) { & $maker -OutDir $assetsDir -Seed 7 }
@@ -835,7 +838,8 @@ if ($Scripted) {
         if ($assetsDir) { Remove-OwnFolder $assetsDir }
     }
     if ($failed) {
-        Write-Host "The Xenon build exited on its own before it could be measured."
+        if ($script:FailReason) { Write-Host $script:FailReason }
+        else { Write-Host "The Xenon build exited on its own before it could be measured." }
         exit 4
     }
 }

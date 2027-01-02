@@ -401,7 +401,7 @@ Describe 'ram-harness scenarios and page set (build 6 L12)' {
         (Get-FakeProcess $fake).Count | Should Be 0
         # The pictures folder of the run is gone.
         @(Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter 'xenon-ram-pages-*' |
-            Where-Object { $_.CreationTime -ge $began -and -not (Get-Process -Id ([int]($_.Name -replace '\D', '')) -ErrorAction SilentlyContinue) }).Count | Should Be 0
+            Where-Object { $_.CreationTime -ge $began -and -not (Get-Process -Id ([int]($_.Name -split '-')[3]) -ErrorAction SilentlyContinue) }).Count | Should Be 0
     }
     It 'refuses an unknown scenario, a bad switch, and page names without -Pages (exit 2)' {
         $r = Invoke-Script $script @('-Browser', 'eg', '-Scenario', 'no-such', '-Exe', 'x.exe')
