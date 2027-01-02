@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 180
     steps:
       # Why no submodules: windows/helium-chromium is filled from browser/helium by our prepare step.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: xenon
           persist-credentials: false
