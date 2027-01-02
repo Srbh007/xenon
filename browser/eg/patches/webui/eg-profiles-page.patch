@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/chrome/browser/eg/webui/profiles/BUILD.gn
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,50 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -21,6 +21,8 @@
 +    "//base",
 +    "//chrome/browser/eg/webui:mojo_bindings",
 +    "//chrome/browser/profiles:profile_util",
++    # Why public: the handler header observes GlobalBrowserCollection.
++    "//chrome/browser/ui/browser_window",
 +    "//components/prefs",
 +    "//content/public/browser",
 +    "//mojo/public/cpp/bindings",
@@ -29,8 +31,11 @@
 +  deps = [
 +    "//chrome/browser:browser_process",
 +    "//chrome/browser/device_reauth",
++    "//chrome/browser/eg/google_account:avatar",
++    "//chrome/browser/eg/google_account:meta",
 +    "//chrome/browser/eg/links",
 +    "//chrome/browser/eg/links:rules",
++    "//chrome/browser/eg/memory",
 +    "//chrome/browser/eg/prefs",
 +    "//chrome/browser/eg/profile_lock",
 +    "//chrome/browser/eg/profile_lock:unlock",
@@ -42,12 +47,13 @@
 +    "//chrome/browser/eg/webui/shared",
 +    "//chrome/browser/profiles:profile",
 +    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/ui/profiles",
 +    "//components/device_reauth",
 +  ]
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/profiles/eg_profiles_page_handler.cc
-@@ -0,0 +1,378 @@
+@@ -0,0 +1,555 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -55,13 +61,18 @@
 +#include "chrome/browser/eg/webui/profiles/eg_profiles_page_handler.h"
 +
 +#include <algorithm>
++#include <cstdint>
++#include <limits>
 +#include <optional>
 +#include <set>
 +#include <utility>
 +
 +#include "base/functional/bind.h"
++#include "base/functional/callback.h"
 +#include "base/json/values_util.h"
++#include "base/location.h"
 +#include "base/logging.h"
++#include "base/memory/raw_ptr.h"
 +#include "base/strings/string_util.h"
 +#include "base/strings/utf_string_conversion_utils.h"
 +#include "base/strings/utf_string_conversions.h"
@@ -70,8 +81,11 @@
 +#include "base/uuid.h"
 +#include "base/values.h"
 +#include "chrome/browser/device_reauth/chrome_device_authenticator_factory.h"
++#include "chrome/browser/eg/google_account/eg_google_account_avatar.h"
++#include "chrome/browser/eg/google_account/eg_google_account_meta.h"
 +#include "chrome/browser/eg/links/eg_link_profile.h"
 +#include "chrome/browser/eg/links/eg_link_rules.h"
++#include "chrome/browser/eg/memory/eg_memory_policy.h"
 +#include "chrome/browser/eg/prefs/eg_prefs.h"
 +#include "chrome/browser/eg/profile_lock/eg_profile_lock.h"
 +#include "chrome/browser/eg/profile_lock/eg_profile_unlock.h"
@@ -82,6 +96,8 @@
 +#include "chrome/browser/profiles/profile_attributes_entry.h"
 +#include "chrome/browser/profiles/profile_manager.h"
 +#include "chrome/browser/profiles/profile_window.h"
++#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
++#include "chrome/browser/ui/profiles/profile_picker.h"
 +#include "components/device_reauth/device_authenticator.h"
 +#include "components/device_reauth/device_reauth_metrics_util.h"
 +#include "components/prefs/pref_service.h"
@@ -99,6 +115,30 @@
 +constexpr char kIconKey[] = "icon";
 +constexpr char kLockWithHelloKey[] = "lock_with_hello";
 +constexpr char kDefaultSearchKey[] = "default_search";
++
++// Avatar size sent to the page (build-6 plan: 64 px PNG data URL).
++constexpr int kAvatarSizePx = 64;
++// Why 500 ms: a window close and the memory check that follows it arrive
++// close together; one push covers both, well inside the 2 s rule.
++constexpr base::TimeDelta kNotifyDelay = base::Milliseconds(500);
++constexpr uint64_t kBytesPerMb = 1024 * 1024;
++
++uint32_t ToMb(uint64_t bytes) {
++  const uint64_t mb = bytes / kBytesPerMb;
++  return mb > std::numeric_limits<uint32_t>::max()
++             ? std::numeric_limits<uint32_t>::max()
++             : static_cast<uint32_t>(mb);
++}
++
++// True while `profile` has at least one browser window.
++bool HasWindow(Profile* profile) {
++  if (!profile) {
++    return false;
++  }
++  ProfileBrowserCollection* const windows =
++      ProfileBrowserCollection::GetForProfile(profile);
++  return windows && !windows->IsEmpty();
++}
 +
 +bool IsValidUuid(const std::string& id) {
 +  return base::Uuid::ParseLowercase(id).is_valid();
@@ -146,6 +186,51 @@
 +
 +}  // namespace
 +
++// Pushes the page after every memory check (about every 30 s). The policy
++// belongs to the Performance Manager graph and may go away first, so it is
++// only touched while it is still the live one (same rule as the memory
++// page's DefaultMemorySource).
++class EgProfilesPageHandler::MemoryWatcher
++    : public eg::memory::EgMemoryPolicy::Observer {
++ public:
++  explicit MemoryWatcher(base::RepeatingClosure on_changed)
++      : on_changed_(std::move(on_changed)) {
++    Attach();
++  }
++  MemoryWatcher(const MemoryWatcher&) = delete;
++  MemoryWatcher& operator=(const MemoryWatcher&) = delete;
++  ~MemoryWatcher() override {
++    if (observed_ && eg::memory::EgMemoryPolicy::Get() == observed_) {
++      observed_->RemoveObserver(this);
++    }
++  }
++
++  // Observes the live policy. Why again later: the page may open before the
++  // policy exists (a restored tab at startup), or the graph may replace it;
++  // a stale policy is never touched (it may be freed).
++  void Attach() {
++    eg::memory::EgMemoryPolicy* policy = eg::memory::EgMemoryPolicy::Get();
++    if (policy == observed_) {
++      return;
++    }
++    observed_ = policy;
++    if (policy) {
++      policy->AddObserver(this);
++    }
++  }
++
++  // eg::memory::EgMemoryPolicy::Observer:
++  void OnMemorySnapshotUpdated(
++      const eg::memory::EgMemorySnapshot& snapshot) override {
++    on_changed_.Run();
++  }
++
++ private:
++  base::RepeatingClosure on_changed_;
++  raw_ptr<eg::memory::EgMemoryPolicy, DisableDanglingPtrDetection> observed_ =
++      nullptr;
++};
++
 +EgProfilesPageHandler::EgProfilesPageHandler(
 +    ProfileManager* profile_manager,
 +    PrefService* local_state,
@@ -169,6 +254,13 @@
 +  pref_registrar_.Add(eg::pref_names::kLinkRules,
 +                      base::BindRepeating(&EgProfilesPageHandler::NotifyPage,
 +                                          base::Unretained(this)));
++  if (GlobalBrowserCollection* windows =
++          GlobalBrowserCollection::GetInstance()) {
++    browser_observation_.Observe(windows);
++  }
++  // Why Unretained: the watcher is a member, destroyed before this handler.
++  memory_watcher_ = std::make_unique<MemoryWatcher>(base::BindRepeating(
++      &EgProfilesPageHandler::ScheduleNotify, base::Unretained(this)));
 +}
 +
 +EgProfilesPageHandler::~EgProfilesPageHandler() = default;
@@ -177,6 +269,15 @@
 +  auto data = eg::mojom::ProfilesPageData::New();
 +  const base::DictValue& all_meta =
 +      local_state_->GetDict(eg::pref_names::kProfiles);
++  // Memory per profile path from the last check; empty without the policy
++  // (early startup, tests), and then every profile shows 0.
++  std::map<base::FilePath, uint64_t> bytes_by_path;
++  if (eg::memory::EgMemoryPolicy* policy = eg::memory::EgMemoryPolicy::Get()) {
++    for (const eg::memory::EgProfileMemory& p :
++         policy->GetSnapshot().profiles) {
++      bytes_by_path[p.profile_path] += p.bytes;
++    }
++  }
 +  for (ProfileAttributesEntry* entry : storage_->GetAllProfilesAttributes()) {
 +    // Why: omitted entries are half-created or being deleted; Chromium's
 +    // own profile picker hides them too.
@@ -192,6 +293,22 @@
 +    Profile* loaded = profile_manager_->GetProfileByPath(entry->GetPath());
 +    info->is_temporary = loaded ? eg::temp_profile::IsTemporary(loaded)
 +                                : entry->IsEphemeral();
++    info->is_open = HasWindow(loaded);
++    if (info->is_open) {
++      auto it = bytes_by_path.find(entry->GetPath());
++      info->memory_mb = it == bytes_by_path.end() ? 0 : ToMb(it->second);
++    }
++    // Why the Chromium user name as a fallback: a profile signed in to
++    // Chrome (or imported from Chrome) has its email there before the
++    // Google account service has read it.
++    info->email =
++        eg::google_account::ReadGoogleAccountMeta(*local_state_,
++                                                  info->eg_profile_id)
++            .email;
++    if (info->email.empty()) {
++      info->email = base::UTF16ToUTF8(entry->GetUserName());
++    }
++    info->avatar_data_url = AvatarDataUrl(entry->GetPath());
 +    // Why FindDict and not a dotted path: the keys are uuids, kept whole.
 +    if (const base::DictValue* meta = all_meta.FindDict(info->eg_profile_id)) {
 +      if (const std::string* color = meta->FindString(kColorKey)) {
@@ -237,10 +354,32 @@
 +}
 +
 +void EgProfilesPageHandler::NotifyPage() {
++  notify_timer_.Stop();
 +  page_->OnPageDataChanged(BuildPageData());
 +}
 +
++void EgProfilesPageHandler::ScheduleNotify() {
++  memory_watcher_->Attach();
++  if (!notify_timer_.IsRunning()) {
++    notify_timer_.Start(FROM_HERE, kNotifyDelay, this,
++                        &EgProfilesPageHandler::NotifyPage);
++  }
++}
++
++const std::string& EgProfilesPageHandler::AvatarDataUrl(
++    const base::FilePath& path) const {
++  auto it = avatar_cache_.find(path);
++  if (it == avatar_cache_.end()) {
++    it = avatar_cache_
++             .emplace(path, eg::google_account::GetAvatarDataUrl(
++                                path, kAvatarSizePx))
++             .first;
++  }
++  return it->second;
++}
++
 +void EgProfilesPageHandler::GetPageData(GetPageDataCallback callback) {
++  memory_watcher_->Attach();
 +  std::move(callback).Run(BuildPageData());
 +}
 +
@@ -255,6 +394,27 @@
 +  }
 +  // Why always_create false: focus the profile's window if one is open.
 +  profiles::SwitchToProfile(path, /*always_create=*/false);
++}
++
++void EgProfilesPageHandler::OpenProfilePicker() {
++  // Same entry point as the profile menu's "Manage profiles": the picker
++  // with every profile and its "Add" card.
++  ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
++      ProfilePicker::EntryPoint::kProfileMenuManageProfiles));
++}
++
++void EgProfilesPageHandler::CloseProfile(const std::string& eg_profile_id) {
++  ProfileAttributesEntry* entry = FindEntry(eg_profile_id);
++  Profile* loaded =
++      entry ? profile_manager_->GetProfileByPath(entry->GetPath()) : nullptr;
++  if (!HasWindow(loaded)) {
++    return;
++  }
++  // Why CloseProfileWindows: it closes every window of the profile and
++  // still runs the pages' beforeunload prompts, so no typed text is lost
++  // without asking. It deletes nothing (a temporary profile deletes its own
++  // data when its last window closes; the page warns first).
++  profiles::CloseProfileWindows(loaded);
 +}
 +
 +void EgProfilesPageHandler::UpdateProfile(eg::mojom::ProfileInfoPtr info,
@@ -416,6 +576,7 @@
 +void EgProfilesPageHandler::OnProfileWasRemoved(
 +    const base::FilePath& profile_path,
 +    const std::u16string& profile_name) {
++  avatar_cache_.erase(profile_path);
 +  NotifyPage();
 +}
 +
@@ -425,10 +586,32 @@
 +  NotifyPage();
 +}
 +
++void EgProfilesPageHandler::OnProfileAvatarChanged(
++    const base::FilePath& profile_path) {
++  avatar_cache_.erase(profile_path);
++  NotifyPage();
++}
++
++void EgProfilesPageHandler::OnProfileHighResAvatarLoaded(
++    const base::FilePath& profile_path) {
++  avatar_cache_.erase(profile_path);
++  ScheduleNotify();
++}
++
++void EgProfilesPageHandler::OnBrowserCreated(BrowserWindowInterface* browser) {
++  ScheduleNotify();
++}
++
++void EgProfilesPageHandler::OnBrowserClosed(BrowserWindowInterface* browser) {
++  // Why later: the closing window may still count in its profile's
++  // collection while observers run.
++  ScheduleNotify();
++}
++
 +}  // namespace eg::webui
 --- /dev/null
 +++ b/chrome/browser/eg/webui/profiles/eg_profiles_page_handler.h
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,148 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -437,11 +620,15 @@
 +// docs/architecture.md section 5.1). Reads every profile from Chromium's
 +// ProfileAttributesStorage, its EgProfileMeta from Local State eg.profiles
 +// and the rules from eg.link_rules; pushes the whole page data again when
-+// any of them changes (rule W2: events, no polling). One handler per page.
++// any of them changes (rule W2: events, no polling). Build 6 (L16) adds the
++// Google email and photo, open state and RAM of every profile; window and
++// memory events that arrive within 500 ms are merged into one push. One
++// handler per page.
 +
 +#ifndef CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_PAGE_HANDLER_H_
 +#define CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_PAGE_HANDLER_H_
 +
++#include <map>
 +#include <memory>
 +#include <string>
 +#include <vector>
@@ -450,8 +637,11 @@
 +#include "base/memory/raw_ptr.h"
 +#include "base/memory/weak_ptr.h"
 +#include "base/scoped_observation.h"
++#include "base/timer/timer.h"
 +#include "chrome/browser/eg/webui/eg_pages.mojom.h"
 +#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 +#include "components/prefs/pref_change_registrar.h"
 +#include "mojo/public/cpp/bindings/pending_receiver.h"
 +#include "mojo/public/cpp/bindings/pending_remote.h"
@@ -473,7 +663,8 @@
 +inline constexpr size_t kMaxSearchIdChars = 64;
 +
 +class EgProfilesPageHandler : public eg::mojom::ProfilesPageHandler,
-+                              public ProfileAttributesStorage::Observer {
++                              public ProfileAttributesStorage::Observer,
++                              public BrowserCollectionObserver {
 + public:
 +  // `profile_manager` and `local_state` outlive every WebUI (both belong to
 +  // the browser process). `current_profile_path` marks is_current.
@@ -498,6 +689,8 @@
 +  void SetLockWithHello(const std::string& eg_profile_id,
 +                        bool locked,
 +                        SetLockWithHelloCallback callback) override;
++  void OpenProfilePicker() override;
++  void CloseProfile(const std::string& eg_profile_id) override;
 +
 +  // ProfileAttributesStorage::Observer:
 +  void OnProfileAdded(const base::FilePath& profile_path) override;
@@ -505,8 +698,19 @@
 +                           const std::u16string& profile_name) override;
 +  void OnProfileNameChanged(const base::FilePath& profile_path,
 +                            const std::u16string& old_profile_name) override;
++  void OnProfileAvatarChanged(const base::FilePath& profile_path) override;
++  void OnProfileHighResAvatarLoaded(
++      const base::FilePath& profile_path) override;
++
++  // BrowserCollectionObserver: a window opened or closed changes is_open.
++  void OnBrowserCreated(BrowserWindowInterface* browser) override;
++  void OnBrowserClosed(BrowserWindowInterface* browser) override;
 +
 + private:
++  // Watches eg::memory::EgMemoryPolicy (defined in the .cc so this header
++  // does not pull in the Performance Manager).
++  class MemoryWatcher;
++
 +  eg::mojom::ProfilesPageDataPtr BuildPageData() const;
 +  // The listed (not omitted) entry with this id, or nullptr.
 +  ProfileAttributesEntry* FindEntry(const std::string& eg_profile_id) const;
@@ -515,6 +719,10 @@
 +  }
 +  // Sends the whole page data; the page replaces what it shows.
 +  void NotifyPage();
++  // Coalesces window and memory events into one NotifyPage().
++  void ScheduleNotify();
++  // The cached 64 px avatar data URL of the profile at `path`.
++  const std::string& AvatarDataUrl(const base::FilePath& path) const;
 +  void OnUnlockAuthenticated(const std::string& eg_profile_id,
 +                             SetLockWithHelloCallback callback,
 +                             bool success);
@@ -535,6 +743,13 @@
 +  base::ScopedObservation<ProfileAttributesStorage,
 +                          ProfileAttributesStorage::Observer>
 +      storage_observation_{this};
++  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
++      browser_observation_{this};
++  std::unique_ptr<MemoryWatcher> memory_watcher_;
++  base::OneShotTimer notify_timer_;
++  // Why a cache: encoding a PNG per profile on every push is wasted work;
++  // an entry is dropped when that profile's avatar changes.
++  mutable std::map<base::FilePath, std::string> avatar_cache_;
 +  mojo::Remote<eg::mojom::ProfilesPage> page_;
 +  mojo::Receiver<eg::mojom::ProfilesPageHandler> receiver_;
 +  // Set while the turn-off prompt is on screen; one prompt at a time.
@@ -688,7 +903,7 @@
 +#endif  // CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_UI_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/profiles/resources/BUILD.gn
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,44 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -717,10 +932,17 @@
 +  mojo_files = [ "$root_gen_dir/chrome/browser/eg/webui/eg_pages.mojom-webui.ts" ]
 +
 +  ts_deps = [
++    "//chrome/browser/eg/webui/shared/rail:build_ts",
 +    "//third_party/lit/v3_0:build_ts",
 +    "//ui/webui/resources/js:build_ts",
 +    "//ui/webui/resources/mojo:build_ts",
 +  ]
++
++  # Why: <eg-page-shell> and <eg-toast> (served at /eg-shared/rail/ by
++  # AddSharedResources) are type-checked against the rail's own output.
++  ts_path_mappings = [ "/eg-shared/rail/*|" + rebase_path(
++                           "$root_gen_dir/chrome/browser/eg/webui/shared/rail/tsc/*",
++                           target_gen_dir) ]
 +
 +  ts_composite = true
 +
@@ -779,7 +1001,7 @@
 +</html>
 --- /dev/null
 +++ b/chrome/browser/eg/webui/profiles/resources/eg_profiles_app.css
-@@ -0,0 +1,266 @@
+@@ -0,0 +1,579 @@
 +/* Copyright 2026 Electro Global. All rights reserved.
 + * Use of this source code is governed by a BSD-style license that can be
 + * found in the LICENSE file. */
@@ -788,10 +1010,12 @@
 + * #type=style-lit
 + * #css_wrapper_metadata_end */
 +
-+/* chrome://eg-profiles: the page's one stylesheet. Tokens only (rule W1):
-+   every value is a var(--eg-*) from eg-shared/tokens.css, which the document
-+   loads; custom properties inherit into this shadow root. Class names follow
-+   design/global.css, whose rules can't reach inside a shadow root. */
++/* chrome://eg-profiles: the page's one stylesheet, the prototype PROFILES
++   layout. Tokens only (rule W1): every value is a var(--eg-*) from
++   eg-shared/tokens.css, which the document loads; custom properties inherit
++   into this shadow root. <eg-page-shell> draws the ambient light, the rail
++   and the glass panel; this sheet styles what sits inside it. Class names
++   follow design/global.css, whose rules can't reach inside a shadow root. */
 +
 +:host {
 +  display: block;
@@ -808,42 +1032,50 @@
 +}
 +
 +.page {
++  display: flex;
++  flex-direction: column;
++  gap: var(--eg-space-6);
 +  max-width: var(--eg-page-max);
 +  margin: 0 auto;
-+  padding: var(--eg-space-6) var(--eg-space-5);
-+}
-+
-+.page > * + * {
-+  margin-top: var(--eg-space-5);
 +}
 +
 +h1,
 +h2 {
-+  margin: 0 0 var(--eg-space-3);
++  margin: 0;
 +  font-weight: var(--eg-weight-strong);
 +  overflow-wrap: anywhere;
 +}
 +
 +h1 {
-+  font-size: var(--eg-size-xl);
++  font-size: var(--eg-size-4);
++  line-height: var(--eg-line-height-4);
++  letter-spacing: var(--eg-tracking-4);
 +}
 +
 +h2 {
-+  font-size: var(--eg-size-lg);
++  font-size: var(--eg-size-3);
++  line-height: var(--eg-line-height-3);
 +}
 +
-+.panel {
-+  background: var(--eg-surface);
-+  border: 1px solid var(--eg-border);
-+  border-radius: var(--eg-radius-lg);
-+  padding: var(--eg-space-5);
++.lead {
++  margin: 0;
++  color: var(--eg-text-muted);
++  font-size: var(--eg-size-2);
 +}
 +
-+.row {
-+  display: flex;
-+  flex-wrap: wrap;
-+  align-items: flex-end;
-+  gap: var(--eg-space-3);
++.muted,
++.count {
++  margin: 0;
++  color: var(--eg-text-subtle);
++  font-size: var(--eg-size-1);
++}
++
++.num {
++  font-variant-numeric: tabular-nums;
++}
++
++.mono {
++  font-family: var(--eg-font-mono);
 +}
 +
 +.spacer,
@@ -851,73 +1083,88 @@
 +  flex: 1;
 +}
 +
-+.field {
-+  display: grid;
-+  gap: var(--eg-space-1);
++.row {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: var(--eg-space-3);
 +}
 +
-+.label {
-+  font-size: var(--eg-size-sm);
-+  font-weight: var(--eg-weight-strong);
++/* ---- Header ------------------------------------------------------------ */
++
++.head {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: flex-end;
++  gap: var(--eg-space-5);
 +}
 +
-+.input {
-+  min-height: var(--eg-control-height);
-+  padding: 0 var(--eg-space-3);
-+  border: 1px solid var(--eg-border);
-+  border-radius: var(--eg-radius-md);
-+  background: var(--eg-bg);
-+  color: var(--eg-text);
-+  font: inherit;
++.intro {
++  display: flex;
++  flex: 1 1 calc(var(--eg-size-grid-min) * 1.5);
++  flex-direction: column;
++  gap: var(--eg-space-2);
 +}
 +
-+.input[aria-invalid='true'] {
-+  border-color: var(--eg-danger);
++.head-actions {
++  display: flex;
++  flex-wrap: wrap;
++  gap: var(--eg-space-2);
 +}
 +
-+.error {
-+  color: var(--eg-danger);
-+  font-size: var(--eg-size-sm);
-+}
-+
-+.error:empty {
-+  display: none;
-+}
-+
-+.muted {
-+  color: var(--eg-text-muted);
-+  font-size: var(--eg-size-sm);
-+}
++/* ---- Buttons: pill shape, one primary per page ------------------------ */
 +
 +.btn {
 +  display: inline-flex;
 +  align-items: center;
 +  justify-content: center;
-+  min-height: var(--eg-control-height);
++  gap: var(--eg-space-2);
++  min-height: var(--eg-touch-min);
 +  min-width: var(--eg-touch-min);
-+  padding: 0 var(--eg-space-4);
-+  border: 1px solid var(--eg-border);
-+  border-radius: var(--eg-radius-md);
-+  background: var(--eg-surface-2);
++  padding: 0 var(--eg-space-5);
++  border: 1px solid var(--eg-border-strong);
++  border-radius: var(--eg-radius-full);
++  background: var(--eg-fill-1);
 +  color: var(--eg-text);
 +  font: inherit;
-+  font-size: var(--eg-size-sm);
++  font-size: var(--eg-size-1);
 +  font-weight: var(--eg-weight-strong);
++  text-decoration: none;
++  white-space: nowrap;
 +  cursor: pointer;
++  transition: transform var(--eg-motion-fast) var(--eg-ease),
++      opacity var(--eg-motion-fast) var(--eg-ease);
 +}
 +
 +.btn:hover {
-+  background: var(--eg-border);
++  background: var(--eg-fill-3);
++}
++
++.btn:active {
++  transform: scale(.97);
++}
++
++.btn-sm {
++  min-height: var(--eg-control-height);
++  padding: 0 var(--eg-space-4);
 +}
 +
 +.btn-primary {
-+  background: var(--eg-accent);
-+  border-color: var(--eg-accent);
++  border-color: transparent;
++  background: var(--eg-accent-gradient);
 +  color: var(--eg-on-accent);
++  font-size: var(--eg-size-2);
++  box-shadow: var(--eg-shadow-sm);
 +}
 +
 +.btn-primary:hover {
 +  background: var(--eg-accent-hover);
++}
++
++.btn-open,
++.btn-strong {
++  border-color: var(--eg-accent);
++  color: var(--eg-accent-text);
 +}
 +
 +.btn-danger {
@@ -925,14 +1172,49 @@
 +}
 +
 +.btn:disabled {
++  opacity: .5;
 +  cursor: not-allowed;
-+  background: var(--eg-surface-2);
-+  border-color: var(--eg-border);
-+  color: var(--eg-text-muted);
++  transform: none;
 +}
 +
 +.btn[aria-busy='true'] {
 +  cursor: progress;
++  opacity: .8;
++}
++
++.icon {
++  flex: none;
++  inline-size: var(--eg-size-2);
++  block-size: var(--eg-size-2);
++  fill: none;
++  stroke: currentcolor;
++  stroke-width: 2;
++  stroke-linecap: round;
++  stroke-linejoin: round;
++}
++
++.accent {
++  color: var(--eg-accent-text);
++}
++
++.icon-btn {
++  display: inline-flex;
++  flex: none;
++  align-items: center;
++  justify-content: center;
++  inline-size: var(--eg-touch-min);
++  block-size: var(--eg-touch-min);
++  border: 0;
++  border-radius: var(--eg-radius-full);
++  background: transparent;
++  color: var(--eg-text-muted);
++  cursor: pointer;
++}
++
++.icon-btn:hover,
++.icon-btn[aria-expanded='true'] {
++  background: var(--eg-fill-3);
++  color: var(--eg-text);
 +}
 +
 +:focus-visible {
@@ -940,66 +1222,323 @@
 +  outline-offset: var(--eg-focus-ring);
 +}
 +
-+.table {
++/* ---- Search and group segment ---------------------------------------- */
++
++.filters {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: var(--eg-space-4);
++}
++
++.search {
++  position: relative;
++  flex: 1 1 var(--eg-size-grid-min);
++  max-width: calc(var(--eg-size-grid-min) * 1.5);
++}
++
++.search .icon {
++  position: absolute;
++  inset-block-start: 50%;
++  inset-inline-start: var(--eg-space-4);
++  color: var(--eg-text-subtle);
++  transform: translateY(-50%);
++  pointer-events: none;
++}
++
++.search .input {
 +  width: 100%;
-+  border-collapse: collapse;
++  padding-inline-start: var(--eg-space-7);
 +}
 +
-+.table th,
-+.table td {
-+  height: var(--eg-row-height);
-+  padding: var(--eg-space-2) var(--eg-space-3);
-+  border-bottom: 1px solid var(--eg-border);
-+  text-align: start;
-+  font-weight: var(--eg-weight-regular);
-+  vertical-align: middle;
++.input {
++  min-height: var(--eg-control-height);
++  padding: 0 var(--eg-space-4);
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-full);
++  background: var(--eg-well);
++  color: var(--eg-text);
++  font: inherit;
++  font-size: var(--eg-size-1);
 +}
 +
-+.table thead th,
-+.group-row th {
-+  font-size: var(--eg-size-sm);
++.input::placeholder {
++  color: var(--eg-text-subtle);
++}
++
++.input:focus-visible {
++  border-color: var(--eg-focus);
++}
++
++.input[aria-invalid='true'] {
++  border-color: var(--eg-danger);
++}
++
++.seg {
++  display: inline-flex;
++  flex-wrap: wrap;
++  gap: var(--eg-space-half);
++  padding: var(--eg-space-half);
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-full);
++  background: var(--eg-well);
++}
++
++.seg button {
++  min-height: var(--eg-control-height-sm);
++  padding: 0 var(--eg-space-3);
++  border: 0;
++  border-radius: var(--eg-radius-full);
++  background: transparent;
++  color: var(--eg-text-muted);
++  font: inherit;
++  font-size: var(--eg-size-1);
++  font-weight: var(--eg-weight-medium);
++  cursor: pointer;
++}
++
++.seg button:hover {
++  color: var(--eg-text);
++}
++
++.seg .on {
++  background: var(--eg-fill-4);
++  color: var(--eg-text);
++  box-shadow: var(--eg-shadow-inset);
++}
++
++/* ---- Profile cards (.g2, radius 24) ---------------------------------- */
++
++.cards {
++  display: grid;
++  grid-template-columns:
++      repeat(auto-fill, minmax(min(100%, var(--eg-size-grid-min)), 1fr));
++  gap: var(--eg-space-5);
++  margin: 0;
++  padding: 0;
++  list-style: none;
++}
++
++.card,
++.panel {
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-xl);
++  background: var(--eg-glass-2);
++  box-shadow: var(--eg-shadow-inset), var(--eg-shadow-sm);
++}
++
++.card {
++  display: flex;
++  flex-direction: column;
++  gap: var(--eg-space-4);
++  min-width: 0;
++  padding: var(--eg-space-5);
++}
++
++.card.current {
++  border-color: var(--eg-profile-color, var(--eg-accent));
++}
++
++.who {
++  display: flex;
++  align-items: center;
++  gap: var(--eg-space-4);
++  min-width: 0;
++}
++
++.av {
++  display: inline-flex;
++  flex: none;
++  align-items: center;
++  justify-content: center;
++  inline-size: var(--eg-control-height-lg);
++  block-size: var(--eg-control-height-lg);
++  border-radius: var(--eg-radius-full);
++  object-fit: cover;
++}
++
++.av-initial {
++  background: var(--eg-profile-color, var(--eg-accent));
++  color: var(--eg-on-accent);
++  font-size: var(--eg-size-2);
 +  font-weight: var(--eg-weight-strong);
 +}
 +
-+.group-row th {
-+  background: var(--eg-surface-2);
-+}
-+
-+.actions {
-+  text-align: end;
-+  white-space: nowrap;
-+}
-+
-+.actions .btn + .btn {
-+  margin-inline-start: var(--eg-space-2);
++.names {
++  display: flex;
++  flex: 1;
++  flex-direction: column;
++  min-width: 0;
 +}
 +
 +.name {
-+  display: inline-flex;
-+  align-items: center;
++  overflow: hidden;
++  font-size: var(--eg-size-2);
++  font-weight: var(--eg-weight-strong);
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++.mail {
++  overflow: hidden;
++  color: var(--eg-text-muted);
++  font-size: var(--eg-size-1);
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++.mail.none {
++  color: var(--eg-text-subtle);
++}
++
++.badges {
++  display: flex;
++  flex-wrap: wrap;
 +  gap: var(--eg-space-2);
 +}
 +
-+.dot {
-+  inline-size: var(--eg-size-dot);
-+  block-size: var(--eg-size-dot);
-+  border-radius: var(--eg-radius-full);
-+  background: var(--eg-profile-color, var(--eg-accent));
-+  flex: none;
-+}
-+
-+.badge {
++.chip {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--eg-space-1);
++  min-height: var(--eg-space-5);
 +  padding: 0 var(--eg-space-2);
 +  border-radius: var(--eg-radius-full);
-+  background: var(--eg-surface-2);
++  background: var(--eg-fill-2);
 +  color: var(--eg-text-muted);
-+  font-size: var(--eg-size-xs);
++  font-size: var(--eg-size-1);
++  font-weight: var(--eg-weight-medium);
++  white-space: nowrap;
++}
++
++.status {
++  display: flex;
++  align-items: center;
++  gap: var(--eg-space-2);
++  color: var(--eg-text-muted);
++  font-size: var(--eg-size-1);
++}
++
++.state {
++  flex: none;
++  inline-size: var(--eg-space-2);
++  block-size: var(--eg-space-2);
++  border-radius: var(--eg-radius-full);
++  background: var(--eg-text-subtle);
++}
++
++.state.open {
++  background: var(--eg-success);
++}
++
++.card-actions {
++  display: flex;
++  gap: var(--eg-space-2);
++}
++
++.card-actions .btn {
++  flex: 1;
++  min-height: var(--eg-touch-min);
++}
++
++/* The settings menu: a section of the card, not a card of its own. */
++.menu {
++  display: flex;
++  flex-direction: column;
++  gap: var(--eg-space-3);
++  padding-top: var(--eg-space-4);
++  border-top: 1px solid var(--eg-border);
++}
++
++.menu .input {
++  flex: 1;
++  min-width: 0;
++}
++
++.menu-end {
++  display: flex;
++  justify-content: flex-end;
++}
++
++.field {
++  display: grid;
++  gap: var(--eg-space-1);
++}
++
++.inline {
++  display: flex;
++  gap: var(--eg-space-2);
++}
++
++.label {
++  font-size: var(--eg-size-1);
++  font-weight: var(--eg-weight-strong);
++}
++
++.error {
++  color: var(--eg-danger);
++  font-size: var(--eg-size-1);
++}
++
++.error:empty {
++  display: none;
++}
++
++.check {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--eg-space-2);
++  min-height: var(--eg-touch-min);
++  font-size: var(--eg-size-1);
++}
++
++.swatch {
++  inline-size: var(--eg-touch-min);
++  block-size: var(--eg-touch-min);
++  padding: 0;
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-sm);
++  background: transparent;
++  cursor: pointer;
++}
++
++.note {
++  display: block;
++  color: var(--eg-text-subtle);
++  font-size: var(--eg-size-1);
++}
++
++/* ---- Link rules and backup ------------------------------------------- */
++
++.grid2 {
++  display: grid;
++  grid-template-columns: repeat(auto-fit,
++      minmax(min(100%, calc(var(--eg-size-grid-min) * 1.5)), 1fr));
++  gap: var(--eg-space-4);
++  align-items: start;
++}
++
++.panel {
++  display: flex;
++  flex-direction: column;
++  gap: var(--eg-space-3);
++  padding: var(--eg-space-5);
++}
++
++.panel-head {
++  display: flex;
++  align-items: center;
++  gap: var(--eg-space-3);
++}
++
++.panel-head h2 {
++  flex: 1;
 +}
 +
 +.rules {
-+  list-style: none;
-+  margin: 0 0 var(--eg-space-4);
++  margin: 0;
 +  padding: 0;
++  list-style: none;
 +}
 +
 +.rule {
@@ -1011,20 +1550,13 @@
 +  border-bottom: 1px solid var(--eg-border);
 +}
 +
-+.check {
-+  display: inline-flex;
-+  align-items: center;
-+  gap: var(--eg-space-2);
-+  min-height: var(--eg-control-height);
-+}
-+
 +.empty,
 +.loading,
 +.failed {
 +  margin: 0;
 +  padding: var(--eg-space-6);
-+  text-align: center;
 +  color: var(--eg-text-muted);
++  text-align: center;
 +}
 +
 +.failed {
@@ -1040,152 +1572,204 @@
 +  white-space: nowrap;
 +}
 +
-+.note {
-+  display: block;
-+  max-width: var(--eg-size-grid-min);
-+  color: var(--eg-text-muted);
-+  font-size: var(--eg-size-xs);
++@media (prefers-reduced-motion: reduce) {
++  .btn {
++    transition: none;
++  }
++
++  .btn:active {
++    transform: none;
++  }
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/profiles/resources/eg_profiles_app.html.ts
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,248 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+import {html, nothing} from '//resources/lit/v3_0/lit.rollup.js';
++import {html} from '//resources/lit/v3_0/lit.rollup.js';
 +
 +import type {ProfileInfo} from './eg_pages.mojom-webui.js';
-+import type {EgProfilesAppElement, ProfileGroup, RuleDraft} from
++import type {EgProfilesAppElement, GroupChoice, RuleDraft} from
 +    './eg_profiles_app.js';
 +
 +export function getHtml(this: EgProfilesAppElement) {
 +  // clang-format off
 +  return html`
-+<main class="page">
-+  <h1>Profiles</h1>
-+  <div class="row toolbar">
-+    <div class="field grow">
-+      <label class="label" for="search">Search profiles</label>
++<eg-page-shell current="profiles" .profileColor="${this.currentColor_()}">
++<div class="page">
++  <header class="head">
++    <div class="intro">
++      <h1>Profiles</h1>
++      <p class="lead">Each profile keeps its own Gmail, cookies, passwords
++        and history. A closed profile uses no memory.</p>
++    </div>
++    <div class="head-actions">
++      <button class="btn" @click="${this.onPickerClick_}">Profile picker</button>
++      <button class="btn" ?disabled="${this.saving_}"
++          aria-busy="${this.saving_ ? 'true' : 'false'}"
++          @click="${this.onNewTemporaryClick_}">New temporary profile</button>
++      <button class="btn btn-primary" @click="${this.onNewProfileClick_}">
++        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
++          <path d="M12 5v14M5 12h14"></path></svg>
++        New profile
++      </button>
++    </div>
++  </header>
++
++  <div class="filters">
++    <div class="search">
++      <label class="sr-only" for="search">Search profiles</label>
++      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
++        <path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35"></path>
++      </svg>
 +      <input id="search" class="input" type="search" .value="${this.query_}"
-+          placeholder="Name or group" @input="${this.onSearchInput_}">
++          placeholder="Search by name or email" @input="${this.onSearchInput_}">
 +    </div>
-+    <div class="field">
-+      <label class="label" for="group-filter">Group</label>
-+      <select id="group-filter" class="input"
-+          @change="${this.onGroupFilterChange_}">
-+        <option value="*" ?selected="${this.groupFilter_ === '*'}">All groups</option>
-+        ${this.groupNames_().map((name: string) => html`
-+          <option value="${name}" ?selected="${this.groupFilter_ === name}">${name}</option>`)}
-+        <option value="" ?selected="${this.groupFilter_ === ''}">No group</option>
-+      </select>
-+    </div>
-+    <button class="btn" ?disabled="${this.saving_}"
-+        aria-busy="${this.saving_ ? 'true' : 'false'}"
-+        @click="${this.onNewTemporaryClick_}">New temporary profile</button>
++    ${this.groupChoices_().length > 1 ? html`
++    <div class="seg" role="group" aria-label="Group">
++      ${this.groupChoices_().map((c: GroupChoice) => html`
++        <button class="${this.isGroupSelected_(c) ? 'on' : ''}"
++            data-group="${c.value}"
++            aria-pressed="${this.isGroupSelected_(c) ? 'true' : 'false'}"
++            @click="${this.onGroupClick_}">${c.label}</button>`)}
++    </div>` : ''}
++    <span class="count num">${this.countText_()}</span>
++    ${this.showOpenAll_() ? html`
++    <button class="btn btn-sm" ?disabled="${this.openingAll_}"
++        aria-busy="${this.openingAll_ ? 'true' : 'false'}"
++        @click="${this.onOpenAllClick_}">Open all of ${this.groupFilter_}</button>` :
++      ''}
 +  </div>
-+  <section class="panel" aria-label="Profiles">${this.loadFailed_ ? html`
++
++  <section aria-label="Profiles">${this.loadFailed_ ? html`
 +    <p class="failed" role="alert">
 +        Could not load your profiles. Reload the page to try again.</p>` : html`${
 +    this.data_ === null ? html`
 +    <p class="loading" role="status">Loading profiles&hellip;</p>` : html`${
 +    this.data_.profiles.length === 0 ? html`
 +    <p class="empty">No profiles yet.</p>` : html`${
-+    this.visibleGroups_().length === 0 ? html`
++    this.visibleProfiles_().length === 0 ? html`
 +    <p class="empty" role="status">No profile matches.</p>` : html`
-+<table class="table">
-+  <caption class="sr-only">Profiles by group</caption>
-+  <thead>
-+    <tr>
-+      <th scope="col">Profile</th>
-+      <th scope="col">Group</th>
-+      <th scope="col">Windows Hello lock</th>
-+      <th scope="col">RAM</th>
-+      <th scope="col"><span class="sr-only">Actions</span></th>
-+    </tr>
-+  </thead>
-+  ${this.visibleGroups_().map((g: ProfileGroup) => html`
-+  <tbody>
-+    <tr class="group-row">
-+      <th scope="rowgroup" colspan="5">
-+        ${g.name || 'No group'}
-+        <span class="muted">(${g.profiles.length})</span>
-+      </th>
-+    </tr>
-+    ${g.profiles.map((p: ProfileInfo) => html`
-+<tr>
-+  <th scope="row">
-+    <span class="name">
-+      <span class="dot" style="${this.dotStyle_(p)}" aria-hidden="true"></span>
-+      <span>${p.name}</span>
-+      ${p.isCurrent ? html`<span class="badge">This profile</span>` : nothing}
-+      ${p.isTemporary ? html`<span class="badge"
++<ul class="cards">
++  ${this.visibleProfiles_().map((p: ProfileInfo) => html`
++  <li class="card ${p.isCurrent ? 'current' : ''}" style="${this.colorStyle_(p)}">
++    <div class="who">
++      ${p.avatarDataUrl ? html`
++        <img class="av" src="${p.avatarDataUrl}" alt="">` : html`
++        <span class="av av-initial" aria-hidden="true">${this.initial_(p)}</span>`}
++      <div class="names">
++        <span class="name">${p.name}</span>
++        <span class="mail ${p.email ? '' : 'none'}">${this.emailText_(p)}</span>
++      </div>
++      <button class="icon-btn" data-id="${p.egProfileId}"
++          data-focus="menu-${p.egProfileId}"
++          aria-label="Settings of ${p.name}"
++          aria-expanded="${this.isMenuOpen_(p) ? 'true' : 'false'}"
++          aria-controls="menu-${p.egProfileId}"
++          @click="${this.onMenuClick_}">
++        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
++          <path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg>
++      </button>
++    </div>
++    ${p.isCurrent || p.isTemporary || p.lockWithHello ? html`
++    <div class="badges">
++      ${p.isCurrent ? html`<span class="chip">This profile</span>` : ''}
++      ${p.isTemporary ? html`<span class="chip"
 +          title="Its data is deleted when its last window closes">Temporary</span>` :
-+        nothing}
-+    </span>
-+  </th>
-+  <td>
-+    ${this.isEditing_(p) ? html`
-+      <label class="sr-only" for="group-input">Group for ${p.name}</label>
-+      <input id="group-input" class="input" type="text"
-+          .value="${this.groupDraft_}" maxlength="64"
-+          aria-invalid="${this.groupError_ ? 'true' : 'false'}"
-+          aria-describedby="group-error"
-+          @input="${this.onGroupInput_}" @keydown="${this.onGroupKeydown_}">
-+      <span id="group-error" class="error">${this.groupError_}</span>` :
-+      html`${p.group || html`<span class="muted">No group</span>`}`}
-+  </td>
-+  <td>
-+    <label class="check" title="${p.lockWithHello && !p.isCurrent ?
-+        'Open this profile to turn its lock off' : ''}">
-+      <input type="checkbox" role="switch" data-id="${p.egProfileId}"
-+          .checked="${p.lockWithHello}" ?disabled="${this.lockDisabled_(p)}"
-+          aria-label="Lock ${p.name} with Windows Hello"
-+          aria-describedby="lock-note-${p.egProfileId}"
-+          @change="${this.onLockChange_}">
-+      <span aria-hidden="true">${p.lockWithHello ? 'On' : 'Off'}</span>
-+    </label>
-+    <span id="lock-note-${p.egProfileId}" class="note">
-+      ${this.canLock_() ?
-+        'Asks for Windows Hello before this profile opens. It is a lock, ' +
-+            'not encryption.' :
-+        'Set up Windows Hello or a Windows password to lock profiles'}
-+    </span>
-+  </td>
-+  <td>
-+    <span class="muted" title="Per-profile memory use arrives with the RAM meter">
-+      <span aria-hidden="true">&ndash;</span><span class="sr-only">Not measured yet</span>
-+    </span>
-+  </td>
-+  <td class="actions">
-+    ${this.isEditing_(p) ? html`
-+      <button class="btn btn-primary" ?disabled="${this.saving_}"
-+          aria-busy="${this.saving_ ? 'true' : 'false'}"
-+          @click="${this.onGroupSaveClick_}">Save</button>
-+      <button class="btn" @click="${this.onGroupCancelClick_}">Cancel</button>` :
-+      html`
-+      <button class="btn" data-id="${p.egProfileId}"
-+          data-focus="edit-${p.egProfileId}"
-+          aria-label="Edit group of ${p.name}"
-+          @click="${this.onEditGroupClick_}">Edit group</button>
-+      <button class="btn btn-primary" data-id="${p.egProfileId}"
++        ''}
++      ${p.lockWithHello ? html`<span class="chip">Locked with Windows Hello</span>` :
++        ''}
++    </div>` : ''}
++    <div class="status">
++      <i class="state ${p.isOpen ? 'open' : ''}" aria-hidden="true"></i>
++      <span class="num">${this.statusText_(p)}</span>
++      <span class="spacer"></span>
++      ${p.group ? html`<span class="chip">${p.group}</span>` : ''}
++    </div>
++    <div class="card-actions">
++      ${p.isOpen ? html`
++      <button class="btn btn-sm" data-id="${p.egProfileId}"
++          aria-label="Close every window of ${p.name}"
++          @click="${this.onCloseClick_}">Close</button>
++      <button class="btn btn-sm" data-id="${p.egProfileId}"
++          ?disabled="${p.isCurrent}"
++          aria-label="${this.switchLabel_(p)}"
++          @click="${this.onOpenClick_}">${p.isCurrent ? 'This window' :
++            'Switch'}</button>` : html`
++      <button class="btn btn-sm btn-open" data-id="${p.egProfileId}"
 +          aria-label="Open ${p.name}" @click="${this.onOpenClick_}">Open</button>`}
-+  </td>
-+</tr>`)}
-+  </tbody>`)}
-+</table>`}`}`}`}</section>
++    </div>
++    ${this.isMenuOpen_(p) ? html`
++    <div class="menu" id="menu-${p.egProfileId}" role="group"
++        aria-label="Settings of ${p.name}" @keydown="${this.onMenuKeydown_}">
++      <div class="field">
++        <label class="label" for="group-input">Group</label>
++        <div class="inline">
++          <input id="group-input" class="input" type="text"
++              .value="${this.groupDraft_}" maxlength="64"
++              placeholder="Business, Personal&hellip;"
++              aria-invalid="${this.groupError_ ? 'true' : 'false'}"
++              aria-describedby="group-error"
++              @input="${this.onGroupInput_}" @keydown="${this.onGroupKeydown_}">
++          <button class="btn btn-sm" ?disabled="${this.saving_}"
++              aria-busy="${this.saving_ ? 'true' : 'false'}"
++              @click="${this.onGroupSaveClick_}">Save group</button>
++        </div>
++        <span id="group-error" class="error">${this.groupError_}</span>
++      </div>
++      <label class="check">
++        <input type="color" class="swatch" data-id="${p.egProfileId}"
++            .value="${this.colorValue_(p)}" ?disabled="${this.saving_}"
++            @change="${this.onColorChange_}">
++        <span>Colour</span>
++      </label>
++      <label class="check">
++        <input type="checkbox" role="switch" data-id="${p.egProfileId}"
++            .checked="${p.openAtStartup}" ?disabled="${this.saving_}"
++            @change="${this.onStartupChange_}">
++        <span>Open when Xenon starts</span>
++      </label>
++      <label class="check" title="${p.lockWithHello && !p.isCurrent ?
++          'Open this profile to turn its lock off' : ''}">
++        <input type="checkbox" role="switch" data-id="${p.egProfileId}"
++            .checked="${p.lockWithHello}" ?disabled="${this.lockDisabled_(p)}"
++            aria-describedby="lock-note-${p.egProfileId}"
++            @change="${this.onLockChange_}">
++        <span>Lock with Windows Hello</span>
++      </label>
++      <span id="lock-note-${p.egProfileId}" class="note">
++        ${this.canLock_() ?
++          'Asks for Windows Hello before this profile opens. It is a lock, ' +
++              'not encryption.' :
++          'Set up Windows Hello or a Windows password to lock profiles.'}
++      </span>
++      <div class="menu-end">
++        <button class="btn btn-sm" @click="${this.onMenuDoneClick_}">Done</button>
++      </div>
++    </div>` : ''}
++  </li>`)}
++</ul>`}`}`}`}</section>
++
 +  ${this.data_ !== null ? html`
-+<section class="panel" aria-labelledby="rules-title">
-+  <h2 id="rules-title">Link rules</h2>
-+  <p class="muted">A link from another app to a matching site opens in the
-+    chosen profile. The most specific site wins.</p>
-+  ${this.rules_.length === 0 ?
-+    html`<p class="empty">No link rules yet.</p>` :
-+    html`<ul class="rules">${this.rules_.map((d: RuleDraft, i: number) => html`
++  <div class="grid2">
++    <section class="panel" aria-labelledby="rules-title">
++      <div class="panel-head">
++        <h2 id="rules-title">Link rules</h2>
++        <button class="btn btn-sm" data-focus="add-rule"
++            @click="${this.onAddRuleClick_}"
++            ?disabled="${this.rules_.length >= this.maxRules_()}">Add rule</button>
++      </div>
++      <p class="muted">Links open in the right profile, whichever window you
++        click them in. The most specific site wins.</p>
++      ${this.rules_.length === 0 ?
++        html`<p class="empty">No link rules yet.</p>` :
++        html`<ul class="rules">${this.rules_.map((d: RuleDraft, i: number) => html`
 +<li class="rule">
-+  <div class="field">
++  <div class="field grow">
 +    <label class="label" for="pattern-${i}">Site</label>
-+    <input id="pattern-${i}" class="input" type="text" spellcheck="false"
++    <input id="pattern-${i}" class="input mono" type="text" spellcheck="false"
 +        .value="${d.rule.pattern}" data-index="${i}"
 +        placeholder="*.example.org"
 +        aria-invalid="${d.error ? 'true' : 'false'}"
@@ -1202,7 +1786,7 @@
 +            ?selected="${p.egProfileId === d.rule.egProfileId}">${p.name}</option>`)}
 +      ${!this.profileName_(d.rule.egProfileId) ? html`
 +        <option value="${d.rule.egProfileId}" selected>Deleted profile</option>` :
-+        nothing}
++        ''}
 +    </select>
 +  </div>
 +  <label class="check">
@@ -1210,38 +1794,63 @@
 +        @change="${this.onRuleEnabledChange_}">
 +    <span>On</span>
 +  </label>
-+  <button class="btn btn-danger" data-index="${i}"
++  <button class="btn btn-sm btn-danger" data-index="${i}"
 +      aria-label="Remove rule ${d.rule.pattern || i + 1}"
 +      @click="${this.onRemoveRuleClick_}">Remove</button>
 +</li>`)}</ul>`}
-+  <div class="row">
-+    <button class="btn" data-focus="add-rule" @click="${this.onAddRuleClick_}"
-+        ?disabled="${this.rules_.length >= 200}">Add rule</button>
-+    <span class="spacer"></span>
-+    <button class="btn" ?disabled="${!this.rulesDirty_ || this.saving_}"
-+        @click="${this.onDiscardRulesClick_}">Discard changes</button>
-+    <button class="btn btn-primary"
-+        ?disabled="${!this.rulesDirty_ || this.saving_}"
-+        aria-busy="${this.saving_ ? 'true' : 'false'}"
-+        @click="${this.onSaveRulesClick_}">Save rules</button>
-+  </div>
-+</section>` : nothing}
-+  <p class="sr-only" role="status" aria-live="polite">${this.status_}</p>
-+</main>`;
++      <div class="row">
++        <span class="spacer"></span>
++        <button class="btn btn-sm" ?disabled="${!this.rulesDirty_ || this.saving_}"
++            @click="${this.onDiscardRulesClick_}">Discard changes</button>
++        <button class="btn btn-sm btn-strong"
++            ?disabled="${!this.rulesDirty_ || this.saving_}"
++            aria-busy="${this.saving_ ? 'true' : 'false'}"
++            @click="${this.onSaveRulesClick_}">Save rules</button>
++      </div>
++    </section>
++
++    <section class="panel" aria-labelledby="backup-title">
++      <div class="panel-head">
++        <svg class="icon accent" viewBox="0 0 24 24" aria-hidden="true">
++          <path d="M18 10h-1.3A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path></svg>
++        <h2 id="backup-title">Log in once, get everything back</h2>
++      </div>
++      <p class="lead">Your Xenon account backs up every profile: passwords,
++        addresses, bookmarks and settings. It is encrypted on this PC before
++        it leaves, so the server can't read it.</p>
++      <div class="row">
++        <span class="muted">Sign-in and backup state live on the account
++          page.</span>
++        <span class="spacer"></span>
++        <a class="btn btn-sm" href="chrome://eg-account">Open Xenon account</a>
++      </div>
++    </section>
++  </div>` : ''}
++
++  <eg-toast id="toast"></eg-toast>
++</div>
++</eg-page-shell>`;
 +  // clang-format on
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/profiles/resources/eg_profiles_app.ts
-@@ -0,0 +1,412 @@
+@@ -0,0 +1,617 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+// <eg-profiles-app>: chrome://eg-profiles (P2-14). Every Xenon profile with
-+// search, groups, a RAM column (placeholder until P3-16) and the link-rule
-+// editor. One GetPageData() call on load, then OnPageDataChanged events
-+// (rule W2). Every list has loading, empty and error states (rule W3).
++// <eg-profiles-app>: chrome://eg-profiles (P2-14, build 6 L16). The
++// prototype PROFILES layout inside <eg-page-shell>: header, search, group
++// segment, one card per profile (Google photo or initial, name, email, open
++// state and RAM, group, Open/Close) with a menu for the profile's settings,
++// the link-rule editor and the Xenon account backup card. One GetPageData()
++// call on load, then OnPageDataChanged events (rule W2). Every list has
++// loading, empty and error states (rule W3).
 +
++import '/eg-shared/rail/eg_page_shell.js';
++import '/eg-shared/rail/eg_toast.js';
++
++import type {EgToastElement} from '/eg-shared/rail/eg_toast.js';
 +import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 +
 +import {ProfilesBrowserProxy} from './browser_proxy.js';
@@ -1253,16 +1862,24 @@
 +export const MAX_GROUP_CHARS = 32;
 +export const MAX_LINK_RULES = 200;
 +
++// Why a gap: each profile starts its own processes; opening them one at a
++// time keeps the PC responsive and lets the memory budget react.
++const OPEN_ALL_GAP_MS = 1000;
++
 +// Same shape eg_link_rules.cc NormalizePattern() accepts: "host.tld" or
 +// "*.host.tld"; no scheme, path, port or other "*". The browser decides.
 +const PATTERN_RE =
 +    /^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.?$/i;
 +const COLOR_RE = /^#[0-9a-f]{6}$/i;
++// tokens.css --eg-profile-1, for the colour field of a profile with none.
++const DEFAULT_COLOR = '#7C3AED';
 +
-+export interface ProfileGroup {
-+  // Empty for "No group".
-+  name: string;
-+  profiles: ProfileInfo[];
++// The group segment: '*' = every group, '' = profiles with no group.
++export const ALL_GROUPS = '*';
++
++export interface GroupChoice {
++  value: string;
++  label: string;
 +}
 +
 +// One row of the editor; `error` is shown under the row.
@@ -1290,13 +1907,13 @@
 +      loadFailed_: {type: Boolean},
 +      query_: {type: String},
 +      groupFilter_: {type: String},
-+      editingId_: {type: String},
++      menuId_: {type: String},
 +      groupDraft_: {type: String},
 +      groupError_: {type: String},
 +      rules_: {type: Array},
 +      rulesDirty_: {type: Boolean},
-+      status_: {type: String},
 +      saving_: {type: Boolean},
++      openingAll_: {type: Boolean},
 +    };
 +  }
 +
@@ -1304,17 +1921,15 @@
 +  protected accessor data_: ProfilesPageData|null = null;
 +  protected accessor loadFailed_: boolean = false;
 +  protected accessor query_: string = '';
-+  // '*' = every group, '' = profiles with no group.
-+  protected accessor groupFilter_: string = '*';
-+  // The profile whose group is being edited, or ''.
-+  protected accessor editingId_: string = '';
++  protected accessor groupFilter_: string = ALL_GROUPS;
++  // The profile whose settings menu is open, or ''.
++  protected accessor menuId_: string = '';
 +  protected accessor groupDraft_: string = '';
 +  protected accessor groupError_: string = '';
 +  protected accessor rules_: RuleDraft[] = [];
 +  protected accessor rulesDirty_: boolean = false;
-+  // Read by screen readers through the live region.
-+  protected accessor status_: string = '';
 +  protected accessor saving_: boolean = false;
++  protected accessor openingAll_: boolean = false;
 +
 +  private proxy_: ProfilesBrowserProxy = ProfilesBrowserProxy.getInstance();
 +  private listenerId_: number|null = null;
@@ -1347,103 +1962,115 @@
 +    if (!this.rulesDirty_) {
 +      this.rules_ = data.linkRules.map(rule => ({rule: {...rule}, error: ''}));
 +    }
++    // A group that no longer exists falls back to "All".
++    if (this.groupFilter_ !== ALL_GROUPS &&
++        !this.groupChoices_().some(c => c.value === this.groupFilter_)) {
++      this.groupFilter_ = ALL_GROUPS;
++    }
++    if (this.menuId_ && !this.findProfile_(this.menuId_)) {
++      this.menuId_ = '';
++    }
 +  }
 +
-+  // ---- Profiles list ------------------------------------------------------
++  // Shows `message` in the toast (its own role=status region reads it).
++  // Resolves true when `actionLabel` was clicked.
++  private say_(message: string, actionLabel?: string): Promise<boolean> {
++    const toast = this.shadowRoot.querySelector<EgToastElement>('#toast');
++    return toast ? toast.show(message, actionLabel) : Promise.resolve(false);
++  }
 +
-+  protected groupNames_(): string[] {
++  private findProfile_(id: string): ProfileInfo|undefined {
++    return this.data_?.profiles.find(p => p.egProfileId === id);
++  }
++
++  private profileOf_(e: Event): ProfileInfo|undefined {
++    return this.findProfile_(
++        (e.currentTarget as HTMLElement).dataset['id'] ?? '');
++  }
++
++  // ---- Header, search and groups -----------------------------------------
++
++  protected currentColor_(): string {
++    const color = this.data_?.profiles.find(p => p.isCurrent)?.color ?? '';
++    return COLOR_RE.test(color) ? color : '';
++  }
++
++  protected groupChoices_(): GroupChoice[] {
 +    const names = new Set<string>();
++    let ungrouped = false;
 +    for (const p of this.data_?.profiles ?? []) {
 +      if (p.group) {
 +        names.add(p.group);
++      } else {
++        ungrouped = true;
 +      }
 +    }
-+    return [...names].sort((a, b) => a.localeCompare(b));
++    const choices: GroupChoice[] = [{value: ALL_GROUPS, label: 'All'}];
++    for (const name of [...names].sort((a, b) => a.localeCompare(b))) {
++      choices.push({value: name, label: name});
++    }
++    // Why only next to named groups: with no group anywhere "No group"
++    // would equal "All".
++    if (ungrouped && names.size > 0) {
++      choices.push({value: '', label: 'No group'});
++    }
++    return choices;
 +  }
 +
-+  // The filtered profiles by group; named groups first, "No group" last.
-+  protected visibleGroups_(): ProfileGroup[] {
++  protected isGroupSelected_(choice: GroupChoice): boolean {
++    return this.groupFilter_ === choice.value;
++  }
++
++  // The profiles that match the search and the group, in the browser's
++  // order (by name).
++  protected visibleProfiles_(): ProfileInfo[] {
 +    const query = this.query_.trim().toLowerCase();
-+    const groups = new Map<string, ProfileInfo[]>();
-+    for (const p of this.data_?.profiles ?? []) {
-+      if (this.groupFilter_ !== '*' && p.group !== this.groupFilter_) {
-+        continue;
++    return (this.data_?.profiles ?? []).filter(p => {
++      if (this.groupFilter_ !== ALL_GROUPS && p.group !== this.groupFilter_) {
++        return false;
 +      }
-+      if (query && !p.name.toLowerCase().includes(query) &&
-+          !p.group.toLowerCase().includes(query)) {
-+        continue;
-+      }
-+      const list = groups.get(p.group) ?? [];
-+      list.push(p);
-+      groups.set(p.group, list);
-+    }
-+    return [...groups.entries()]
-+        .sort(([a], [b]) => a === '' ? 1 : b === '' ? -1 : a.localeCompare(b))
-+        .map(([name, profiles]) => ({name, profiles}));
++      return !query || p.name.toLowerCase().includes(query) ||
++          p.email.toLowerCase().includes(query) ||
++          p.group.toLowerCase().includes(query);
++    });
 +  }
 +
-+  protected isEditing_(p: ProfileInfo): boolean {
-+    return this.editingId_ === p.egProfileId;
++  protected countText_(): string {
++    const open = (this.data_?.profiles ?? []).filter(p => p.isOpen).length;
++    return `${this.visibleProfiles_().length} shown, ${open} open`;
 +  }
 +
-+  protected canLock_(): boolean {
-+    return !!this.data_ && this.data_.canLock;
++  // "Open all of <group>" shows for a named group with a closed profile
++  // that can open without a prompt.
++  protected showOpenAll_(): boolean {
++    return this.groupFilter_ !== ALL_GROUPS && this.groupFilter_ !== '' &&
++        this.openAllTargets_().length > 0;
 +  }
 +
-+  protected profiles_(): ProfileInfo[] {
-+    return this.data_ ? this.data_.profiles : [];
-+  }
-+
-+  protected profileName_(id: string): string {
-+    return this.data_?.profiles.find(p => p.egProfileId === id)?.name ?? '';
-+  }
-+
-+  // Why validate: the value goes into a style attribute.
-+  protected dotStyle_(p: ProfileInfo): string {
-+    return COLOR_RE.test(p.color) ? `--eg-profile-color: ${p.color}` : '';
++  private openAllTargets_(): ProfileInfo[] {
++    return (this.data_?.profiles ?? [])
++        .filter(
++            p => p.group === this.groupFilter_ && !p.isOpen &&
++                !p.lockWithHello);
 +  }
 +
 +  protected onSearchInput_(e: Event) {
 +    this.query_ = (e.target as HTMLInputElement).value;
 +  }
 +
-+  protected onGroupFilterChange_(e: Event) {
-+    this.groupFilter_ = (e.target as HTMLSelectElement).value;
++  protected onGroupClick_(e: Event) {
++    this.groupFilter_ = (e.currentTarget as HTMLElement).dataset['group'] ?? '';
 +  }
 +
-+  protected onOpenClick_(e: Event) {
-+    const id = (e.currentTarget as HTMLElement).dataset['id'];
-+    if (id) {
-+      this.proxy_.handler.openProfile(id);
-+    }
++  protected onPickerClick_() {
++    this.proxy_.handler.openProfilePicker();
 +  }
 +
-+  // Turning the lock off is allowed only for this page's own profile (the
-+  // browser refuses the rest), so that switch is disabled elsewhere.
-+  protected lockDisabled_(p: ProfileInfo): boolean {
-+    return this.saving_ || !this.data_?.canLock ||
-+        (p.lockWithHello && !p.isCurrent);
-+  }
-+
-+  protected async onLockChange_(e: Event) {
-+    const input = e.target as HTMLInputElement;
-+    const id = input.dataset['id'] ?? '';
-+    const p = this.data_?.profiles.find(x => x.egProfileId === id);
-+    if (!p) {
-+      return;
-+    }
-+    this.saving_ = true;
-+    const {success} =
-+        await this.proxy_.handler.setLockWithHello(id, input.checked);
-+    this.saving_ = false;
-+    if (!success) {
-+      // Why reset the box: the browser kept the old state.
-+      input.checked = p.lockWithHello;
-+      this.status_ = `Could not change the lock of ${p.name}.`;
-+      return;
-+    }
-+    this.status_ = input.checked ? `${p.name} now asks for Windows Hello.` :
-+                                   `${p.name} no longer asks for Windows Hello.`;
++  // Why the picker: it owns Chromium's "Add profile" flow (name, colour,
++  // Google sign-in), so a new profile is made the same way as in Chrome.
++  protected onNewProfileClick_() {
++    this.proxy_.handler.openProfilePicker();
++    this.say_('Pick Add in the profile picker to make a new profile.');
 +  }
 +
 +  protected async onNewTemporaryClick_() {
@@ -1451,28 +2078,144 @@
 +      return;
 +    }
 +    this.saving_ = true;
-+    this.status_ = 'Opening a temporary profile.';
++    this.say_('Opening a temporary profile.');
 +    const {success} = await this.proxy_.handler.createTemporaryProfile();
 +    this.saving_ = false;
-+    this.status_ = success ?
-+        'Temporary profile opened. Its data is deleted when you close its ' +
-+            'last window.' :
-+        'Could not create a temporary profile. Try again.';
++    this.say_(
++        success ? 'Temporary profile opened. Its data is deleted when you ' +
++                'close its last window.' :
++                  'Could not create a temporary profile. Try again.');
 +  }
 +
-+  protected onEditGroupClick_(e: Event) {
-+    const id = (e.currentTarget as HTMLElement).dataset['id'] ?? '';
-+    const p = this.data_?.profiles.find(x => x.egProfileId === id);
++  protected async onOpenAllClick_() {
++    const group = this.groupFilter_;
++    const targets = this.openAllTargets_();
++    if (this.openingAll_ || targets.length === 0) {
++      return;
++    }
++    this.openingAll_ = true;
++    this.say_(`Opening ${targets.length} profiles of ${group}.`);
++    for (const [i, p] of targets.entries()) {
++      if (i > 0) {
++        await new Promise(resolve => setTimeout(resolve, OPEN_ALL_GAP_MS));
++      }
++      this.proxy_.handler.openProfile(p.egProfileId);
++    }
++    this.openingAll_ = false;
++  }
++
++  // ---- Cards --------------------------------------------------------------
++
++  protected initial_(p: ProfileInfo): string {
++    return ([...p.name.trim()][0] ?? '?').toUpperCase();
++  }
++
++  // Why validate: the value goes into a style attribute.
++  protected colorStyle_(p: ProfileInfo): string {
++    return COLOR_RE.test(p.color) ? `--eg-profile-color: ${p.color}` : '';
++  }
++
++  protected emailText_(p: ProfileInfo): string {
++    return p.email || 'No Google account yet';
++  }
++
++  protected statusText_(p: ProfileInfo): string {
++    if (!p.isOpen) {
++      return 'Closed, 0 MB';
++    }
++    // Why no number before the first memory check: 0 MB would be wrong.
++    return p.memoryMb > 0 ? `Open, ${p.memoryMb} MB` : 'Open';
++  }
++
++  protected switchLabel_(p: ProfileInfo): string {
++    return p.isCurrent ? 'This window' : `Switch to ${p.name}`;
++  }
++
++  // The colour field needs a value; a profile without a colour shows the
++  // first profile colour of the palette.
++  protected colorValue_(p: ProfileInfo): string {
++    return COLOR_RE.test(p.color) ? p.color : DEFAULT_COLOR;
++  }
++
++  protected isMenuOpen_(p: ProfileInfo): boolean {
++    return this.menuId_ === p.egProfileId;
++  }
++
++  protected onOpenClick_(e: Event) {
++    const p = this.profileOf_(e);
 +    if (!p) {
 +      return;
 +    }
-+    this.editingId_ = id;
++    if (p.lockWithHello && !p.isOpen) {
++      // Why the picker: a locked profile opens only after its Windows Hello
++      // prompt, which the picker shows when the profile is picked.
++      this.proxy_.handler.openProfilePicker();
++      this.say_(`Pick ${p.name} in the profile picker. It asks for ` +
++          'Windows Hello first.');
++      return;
++    }
++    this.proxy_.handler.openProfile(p.egProfileId);
++    if (!p.isOpen) {
++      this.say_(`${p.name} is opening in its own window.`);
++    }
++  }
++
++  protected async onCloseClick_(e: Event) {
++    const p = this.profileOf_(e);
++    if (!p) {
++      return;
++    }
++    // Why ask first: closing this profile closes this page too, and a
++    // temporary profile's data is deleted with its last window.
++    if (p.isTemporary || p.isCurrent) {
++      const question = p.isTemporary ?
++          `Close ${p.name}? It is temporary: its tabs, cookies and ` +
++              'history are deleted.' :
++          `Close every window of ${p.name}, this one too?`;
++      if (!await this.say_(question, 'Close')) {
++        return;
++      }
++    }
++    this.proxy_.handler.closeProfile(p.egProfileId);
++    if (!p.isCurrent) {
++      this.say_(`${p.name} closed. Its memory is free again.`);
++    }
++  }
++
++  protected onMenuClick_(e: Event) {
++    const p = this.profileOf_(e);
++    if (!p) {
++      return;
++    }
++    if (this.menuId_ === p.egProfileId) {
++      this.closeMenu_();
++      return;
++    }
++    this.menuId_ = p.egProfileId;
 +    this.groupDraft_ = p.group;
 +    this.groupError_ = '';
 +    this.updateComplete.then(() => {
 +      this.shadowRoot.querySelector<HTMLInputElement>('#group-input')
 +          ?.focus();
 +    });
++  }
++
++  protected onMenuKeydown_(e: KeyboardEvent) {
++    if (e.key === 'Escape') {
++      e.preventDefault();
++      this.closeMenu_();
++    }
++  }
++
++  protected onMenuDoneClick_() {
++    this.closeMenu_();
++  }
++
++  private closeMenu_() {
++    const id = this.menuId_;
++    this.menuId_ = '';
++    this.groupError_ = '';
++    this.focusButton_(`menu-${id}`);
 +  }
 +
 +  protected onGroupInput_(e: Event) {
@@ -1486,9 +2229,6 @@
 +    if (e.key === 'Enter') {
 +      e.preventDefault();
 +      this.saveGroup_();
-+    } else if (e.key === 'Escape') {
-+      e.preventDefault();
-+      this.cancelGroupEdit_();
 +    }
 +  }
 +
@@ -1496,33 +2236,88 @@
 +    this.saveGroup_();
 +  }
 +
-+  protected onGroupCancelClick_() {
-+    this.cancelGroupEdit_();
-+  }
-+
-+  private cancelGroupEdit_() {
-+    const id = this.editingId_;
-+    this.editingId_ = '';
-+    this.groupError_ = '';
-+    this.focusButton_(`edit-${id}`);
-+  }
-+
 +  private async saveGroup_() {
-+    const p =
-+        this.data_?.profiles.find(x => x.egProfileId === this.editingId_);
++    const p = this.findProfile_(this.menuId_);
 +    if (!p || this.groupError_ || this.saving_) {
 +      return;
 +    }
-+    this.saving_ = true;
-+    const {success} = await this.proxy_.handler.updateProfile(
-+        {...p, group: this.groupDraft_.trim()});
-+    this.saving_ = false;
-+    if (!success) {
++    if (await this.saveProfile_({...p, group: this.groupDraft_.trim()})) {
++      this.say_(`Group saved for ${p.name}.`);
++    } else {
 +      this.groupError_ = 'Could not save the group. Try again.';
++    }
++  }
++
++  protected async onColorChange_(e: Event) {
++    const p = this.profileOf_(e);
++    const color = (e.target as HTMLInputElement).value;
++    if (!p || !COLOR_RE.test(color)) {
 +      return;
 +    }
-+    this.status_ = `Group saved for ${p.name}.`;
-+    this.cancelGroupEdit_();
++    this.say_(
++        await this.saveProfile_({...p, color}) ?
++            `Colour saved for ${p.name}.` :
++            `Could not save the colour of ${p.name}.`);
++  }
++
++  protected async onStartupChange_(e: Event) {
++    const input = e.target as HTMLInputElement;
++    const p = this.profileOf_(e);
++    if (!p) {
++      return;
++    }
++    const on = input.checked;
++    if (!await this.saveProfile_({...p, openAtStartup: on})) {
++      input.checked = p.openAtStartup;
++      this.say_(`Could not change the startup setting of ${p.name}.`);
++      return;
++    }
++    this.say_(
++        on ? `${p.name} opens when Xenon starts.` :
++             `${p.name} no longer opens when Xenon starts.`);
++  }
++
++  // Saves one profile's settings; false if the browser refused.
++  private async saveProfile_(info: ProfileInfo): Promise<boolean> {
++    if (this.saving_) {
++      return false;
++    }
++    this.saving_ = true;
++    const {success} = await this.proxy_.handler.updateProfile(info);
++    this.saving_ = false;
++    return success;
++  }
++
++  // Turning the lock off is allowed only for this page's own profile (the
++  // browser refuses the rest), so that switch is disabled elsewhere.
++  protected lockDisabled_(p: ProfileInfo): boolean {
++    return this.saving_ || !this.data_?.canLock ||
++        (p.lockWithHello && !p.isCurrent);
++  }
++
++  protected canLock_(): boolean {
++    return !!this.data_ && this.data_.canLock;
++  }
++
++  protected async onLockChange_(e: Event) {
++    const input = e.target as HTMLInputElement;
++    const p = this.profileOf_(e);
++    if (!p) {
++      return;
++    }
++    this.saving_ = true;
++    const {success} = await this.proxy_.handler.setLockWithHello(
++        p.egProfileId, input.checked);
++    this.saving_ = false;
++    if (!success) {
++      // Why reset the box: the browser kept the old state.
++      input.checked = p.lockWithHello;
++      this.say_(`Could not change the lock of ${p.name}.`);
++      return;
++    }
++    this.say_(
++        input.checked ? `${p.name} now asks for Windows Hello.` :
++                        `${p.name} no longer asks for Windows Hello.`);
 +  }
 +
 +  private focusButton_(id: string) {
@@ -1533,6 +2328,18 @@
 +  }
 +
 +  // ---- Link-rule editor ---------------------------------------------------
++
++  protected maxRules_(): number {
++    return MAX_LINK_RULES;
++  }
++
++  protected profiles_(): ProfileInfo[] {
++    return this.data_ ? this.data_.profiles : [];
++  }
++
++  protected profileName_(id: string): string {
++    return this.findProfile_(id)?.name ?? '';
++  }
 +
 +  protected onAddRuleClick_() {
 +    const first = this.data_?.profiles.find(p => p.isCurrent) ??
@@ -1591,7 +2398,7 @@
 +    const index = this.ruleIndex_(e);
 +    this.rules_ = this.rules_.filter((_, i) => i !== index);
 +    this.rulesDirty_ = true;
-+    this.status_ = 'Rule removed. Save rules to keep the change.';
++    this.say_('Rule removed. Save rules to keep the change.');
 +    this.focusButton_('add-rule');
 +  }
 +
@@ -1599,7 +2406,7 @@
 +    this.rulesDirty_ = false;
 +    this.rules_ = (this.data_?.linkRules ?? [])
 +                      .map(rule => ({rule: {...rule}, error: ''}));
-+    this.status_ = 'Changes discarded.';
++    this.say_('Changes discarded.');
 +  }
 +
 +  protected async onSaveRulesClick_() {
@@ -1618,7 +2425,7 @@
 +      return {rule: {...d.rule, pattern}, error};
 +    });
 +    if (firstBad >= 0) {
-+      this.status_ = 'Some rules need a fix before saving.';
++      this.say_('Some rules need a fix before saving.');
 +      this.updateComplete.then(() => {
 +        this.shadowRoot.querySelector<HTMLInputElement>(`#pattern-${firstBad}`)
 +            ?.focus();
@@ -1630,11 +2437,11 @@
 +        await this.proxy_.handler.setLinkRules(this.rules_.map(d => d.rule));
 +    this.saving_ = false;
 +    if (!success) {
-+      this.status_ = 'Could not save the rules. Check each site and profile.';
++      this.say_('Could not save the rules. Check each site and profile.');
 +      return;
 +    }
 +    this.rulesDirty_ = false;
-+    this.status_ = 'Rules saved.';
++    this.say_('Rules saved.');
 +  }
 +}
 +

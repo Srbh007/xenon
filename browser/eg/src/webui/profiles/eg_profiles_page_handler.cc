@@ -5,13 +5,18 @@
 #include "chrome/browser/eg/webui/profiles/eg_profiles_page_handler.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <optional>
 #include <set>
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/json/values_util.h"
+#include "base/location.h"
 #include "base/logging.h"
+#include "base/memory/raw_ptr.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversion_utils.h"
 #include "base/strings/utf_string_conversions.h"
@@ -20,8 +25,11 @@
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/device_reauth/chrome_device_authenticator_factory.h"
+#include "chrome/browser/eg/google_account/eg_google_account_avatar.h"
+#include "chrome/browser/eg/google_account/eg_google_account_meta.h"
 #include "chrome/browser/eg/links/eg_link_profile.h"
 #include "chrome/browser/eg/links/eg_link_rules.h"
+#include "chrome/browser/eg/memory/eg_memory_policy.h"
 #include "chrome/browser/eg/prefs/eg_prefs.h"
 #include "chrome/browser/eg/profile_lock/eg_profile_lock.h"
 #include "chrome/browser/eg/profile_lock/eg_profile_unlock.h"
@@ -32,6 +40,8 @@
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_window.h"
+#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+#include "chrome/browser/ui/profiles/profile_picker.h"
 #include "components/device_reauth/device_authenticator.h"
 #include "components/device_reauth/device_reauth_metrics_util.h"
 #include "components/prefs/pref_service.h"
@@ -49,6 +59,30 @@ constexpr char kGroupKey[] = "group";
 constexpr char kIconKey[] = "icon";
 constexpr char kLockWithHelloKey[] = "lock_with_hello";
 constexpr char kDefaultSearchKey[] = "default_search";
+
+// Avatar size sent to the page (build-6 plan: 64 px PNG data URL).
+constexpr int kAvatarSizePx = 64;
+// Why 500 ms: a window close and the memory check that follows it arrive
+// close together; one push covers both, well inside the 2 s rule.
+constexpr base::TimeDelta kNotifyDelay = base::Milliseconds(500);
+constexpr uint64_t kBytesPerMb = 1024 * 1024;
+
+uint32_t ToMb(uint64_t bytes) {
+  const uint64_t mb = bytes / kBytesPerMb;
+  return mb > std::numeric_limits<uint32_t>::max()
+             ? std::numeric_limits<uint32_t>::max()
+             : static_cast<uint32_t>(mb);
+}
+
+// True while `profile` has at least one browser window.
+bool HasWindow(Profile* profile) {
+  if (!profile) {
+    return false;
+  }
+  ProfileBrowserCollection* const windows =
+      ProfileBrowserCollection::GetForProfile(profile);
+  return windows && !windows->IsEmpty();
+}
 
 bool IsValidUuid(const std::string& id) {
   return base::Uuid::ParseLowercase(id).is_valid();
@@ -96,6 +130,51 @@ std::vector<eg::mojom::LinkRulePtr> ReadLinkRules(const base::ListValue& list) {
 
 }  // namespace
 
+// Pushes the page after every memory check (about every 30 s). The policy
+// belongs to the Performance Manager graph and may go away first, so it is
+// only touched while it is still the live one (same rule as the memory
+// page's DefaultMemorySource).
+class EgProfilesPageHandler::MemoryWatcher
+    : public eg::memory::EgMemoryPolicy::Observer {
+ public:
+  explicit MemoryWatcher(base::RepeatingClosure on_changed)
+      : on_changed_(std::move(on_changed)) {
+    Attach();
+  }
+  MemoryWatcher(const MemoryWatcher&) = delete;
+  MemoryWatcher& operator=(const MemoryWatcher&) = delete;
+  ~MemoryWatcher() override {
+    if (observed_ && eg::memory::EgMemoryPolicy::Get() == observed_) {
+      observed_->RemoveObserver(this);
+    }
+  }
+
+  // Observes the live policy. Why again later: the page may open before the
+  // policy exists (a restored tab at startup), or the graph may replace it;
+  // a stale policy is never touched (it may be freed).
+  void Attach() {
+    eg::memory::EgMemoryPolicy* policy = eg::memory::EgMemoryPolicy::Get();
+    if (policy == observed_) {
+      return;
+    }
+    observed_ = policy;
+    if (policy) {
+      policy->AddObserver(this);
+    }
+  }
+
+  // eg::memory::EgMemoryPolicy::Observer:
+  void OnMemorySnapshotUpdated(
+      const eg::memory::EgMemorySnapshot& snapshot) override {
+    on_changed_.Run();
+  }
+
+ private:
+  base::RepeatingClosure on_changed_;
+  raw_ptr<eg::memory::EgMemoryPolicy, DisableDanglingPtrDetection> observed_ =
+      nullptr;
+};
+
 EgProfilesPageHandler::EgProfilesPageHandler(
     ProfileManager* profile_manager,
     PrefService* local_state,
@@ -119,6 +198,13 @@ EgProfilesPageHandler::EgProfilesPageHandler(
   pref_registrar_.Add(eg::pref_names::kLinkRules,
                       base::BindRepeating(&EgProfilesPageHandler::NotifyPage,
                                           base::Unretained(this)));
+  if (GlobalBrowserCollection* windows =
+          GlobalBrowserCollection::GetInstance()) {
+    browser_observation_.Observe(windows);
+  }
+  // Why Unretained: the watcher is a member, destroyed before this handler.
+  memory_watcher_ = std::make_unique<MemoryWatcher>(base::BindRepeating(
+      &EgProfilesPageHandler::ScheduleNotify, base::Unretained(this)));
 }
 
 EgProfilesPageHandler::~EgProfilesPageHandler() = default;
@@ -127,6 +213,15 @@ eg::mojom::ProfilesPageDataPtr EgProfilesPageHandler::BuildPageData() const {
   auto data = eg::mojom::ProfilesPageData::New();
   const base::DictValue& all_meta =
       local_state_->GetDict(eg::pref_names::kProfiles);
+  // Memory per profile path from the last check; empty without the policy
+  // (early startup, tests), and then every profile shows 0.
+  std::map<base::FilePath, uint64_t> bytes_by_path;
+  if (eg::memory::EgMemoryPolicy* policy = eg::memory::EgMemoryPolicy::Get()) {
+    for (const eg::memory::EgProfileMemory& p :
+         policy->GetSnapshot().profiles) {
+      bytes_by_path[p.profile_path] += p.bytes;
+    }
+  }
   for (ProfileAttributesEntry* entry : storage_->GetAllProfilesAttributes()) {
     // Why: omitted entries are half-created or being deleted; Chromium's
     // own profile picker hides them too.
@@ -142,6 +237,22 @@ eg::mojom::ProfilesPageDataPtr EgProfilesPageHandler::BuildPageData() const {
     Profile* loaded = profile_manager_->GetProfileByPath(entry->GetPath());
     info->is_temporary = loaded ? eg::temp_profile::IsTemporary(loaded)
                                 : entry->IsEphemeral();
+    info->is_open = HasWindow(loaded);
+    if (info->is_open) {
+      auto it = bytes_by_path.find(entry->GetPath());
+      info->memory_mb = it == bytes_by_path.end() ? 0 : ToMb(it->second);
+    }
+    // Why the Chromium user name as a fallback: a profile signed in to
+    // Chrome (or imported from Chrome) has its email there before the
+    // Google account service has read it.
+    info->email =
+        eg::google_account::ReadGoogleAccountMeta(*local_state_,
+                                                  info->eg_profile_id)
+            .email;
+    if (info->email.empty()) {
+      info->email = base::UTF16ToUTF8(entry->GetUserName());
+    }
+    info->avatar_data_url = AvatarDataUrl(entry->GetPath());
     // Why FindDict and not a dotted path: the keys are uuids, kept whole.
     if (const base::DictValue* meta = all_meta.FindDict(info->eg_profile_id)) {
       if (const std::string* color = meta->FindString(kColorKey)) {
@@ -187,10 +298,32 @@ ProfileAttributesEntry* EgProfilesPageHandler::FindEntry(
 }
 
 void EgProfilesPageHandler::NotifyPage() {
+  notify_timer_.Stop();
   page_->OnPageDataChanged(BuildPageData());
 }
 
+void EgProfilesPageHandler::ScheduleNotify() {
+  memory_watcher_->Attach();
+  if (!notify_timer_.IsRunning()) {
+    notify_timer_.Start(FROM_HERE, kNotifyDelay, this,
+                        &EgProfilesPageHandler::NotifyPage);
+  }
+}
+
+const std::string& EgProfilesPageHandler::AvatarDataUrl(
+    const base::FilePath& path) const {
+  auto it = avatar_cache_.find(path);
+  if (it == avatar_cache_.end()) {
+    it = avatar_cache_
+             .emplace(path, eg::google_account::GetAvatarDataUrl(
+                                path, kAvatarSizePx))
+             .first;
+  }
+  return it->second;
+}
+
 void EgProfilesPageHandler::GetPageData(GetPageDataCallback callback) {
+  memory_watcher_->Attach();
   std::move(callback).Run(BuildPageData());
 }
 
@@ -205,6 +338,27 @@ void EgProfilesPageHandler::OpenProfile(const std::string& eg_profile_id) {
   }
   // Why always_create false: focus the profile's window if one is open.
   profiles::SwitchToProfile(path, /*always_create=*/false);
+}
+
+void EgProfilesPageHandler::OpenProfilePicker() {
+  // Same entry point as the profile menu's "Manage profiles": the picker
+  // with every profile and its "Add" card.
+  ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
+      ProfilePicker::EntryPoint::kProfileMenuManageProfiles));
+}
+
+void EgProfilesPageHandler::CloseProfile(const std::string& eg_profile_id) {
+  ProfileAttributesEntry* entry = FindEntry(eg_profile_id);
+  Profile* loaded =
+      entry ? profile_manager_->GetProfileByPath(entry->GetPath()) : nullptr;
+  if (!HasWindow(loaded)) {
+    return;
+  }
+  // Why CloseProfileWindows: it closes every window of the profile and
+  // still runs the pages' beforeunload prompts, so no typed text is lost
+  // without asking. It deletes nothing (a temporary profile deletes its own
+  // data when its last window closes; the page warns first).
+  profiles::CloseProfileWindows(loaded);
 }
 
 void EgProfilesPageHandler::UpdateProfile(eg::mojom::ProfileInfoPtr info,
@@ -366,6 +520,7 @@ void EgProfilesPageHandler::OnProfileAdded(const base::FilePath& profile_path) {
 void EgProfilesPageHandler::OnProfileWasRemoved(
     const base::FilePath& profile_path,
     const std::u16string& profile_name) {
+  avatar_cache_.erase(profile_path);
   NotifyPage();
 }
 
@@ -373,6 +528,28 @@ void EgProfilesPageHandler::OnProfileNameChanged(
     const base::FilePath& profile_path,
     const std::u16string& old_profile_name) {
   NotifyPage();
+}
+
+void EgProfilesPageHandler::OnProfileAvatarChanged(
+    const base::FilePath& profile_path) {
+  avatar_cache_.erase(profile_path);
+  NotifyPage();
+}
+
+void EgProfilesPageHandler::OnProfileHighResAvatarLoaded(
+    const base::FilePath& profile_path) {
+  avatar_cache_.erase(profile_path);
+  ScheduleNotify();
+}
+
+void EgProfilesPageHandler::OnBrowserCreated(BrowserWindowInterface* browser) {
+  ScheduleNotify();
+}
+
+void EgProfilesPageHandler::OnBrowserClosed(BrowserWindowInterface* browser) {
+  // Why later: the closing window may still count in its profile's
+  // collection while observers run.
+  ScheduleNotify();
 }
 
 }  // namespace eg::webui

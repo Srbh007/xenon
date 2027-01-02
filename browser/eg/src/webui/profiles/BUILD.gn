@@ -18,6 +18,8 @@ source_set("profiles") {
     "//base",
     "//chrome/browser/eg/webui:mojo_bindings",
     "//chrome/browser/profiles:profile_util",
+    # Why public: the handler header observes GlobalBrowserCollection.
+    "//chrome/browser/ui/browser_window",
     "//components/prefs",
     "//content/public/browser",
     "//mojo/public/cpp/bindings",
@@ -26,8 +28,11 @@ source_set("profiles") {
   deps = [
     "//chrome/browser:browser_process",
     "//chrome/browser/device_reauth",
+    "//chrome/browser/eg/google_account:avatar",
+    "//chrome/browser/eg/google_account:meta",
     "//chrome/browser/eg/links",
     "//chrome/browser/eg/links:rules",
+    "//chrome/browser/eg/memory",
     "//chrome/browser/eg/prefs",
     "//chrome/browser/eg/profile_lock",
     "//chrome/browser/eg/profile_lock:unlock",
@@ -39,6 +44,7 @@ source_set("profiles") {
     "//chrome/browser/eg/webui/shared",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/ui/profiles",
     "//components/device_reauth",
   ]
 }
