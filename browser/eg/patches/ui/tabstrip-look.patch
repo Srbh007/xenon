@@ -61,15 +61,7 @@
      // LINT.IfChange(LocationBarIconSize)
      case LayoutConstant::kLocationBarIconSize:
        return touch_ui ? 20 : 16;
-@@ -131,12 +141,19 @@
-     case LayoutConstant::kStarRatingIconSize:
-       return 14;
-     case LayoutConstant::kTabAfterTitlePadding:
--      return touch_ui ? 8 : 4;
-+      // Xenon: prototype .tab gap 8 px (title to close button).
-+      return 8;
-     case LayoutConstant::kTabAlertIndicatorCaptureIconWidth:
-       return 16;
+@@ -137,6 +147,12 @@
      case LayoutConstant::kTabAlertIndicatorIconWidth:
        return touch_ui ? 12 : 16;
      case LayoutConstant::kTabCloseButtonSize:
@@ -82,7 +74,7 @@
        return touch_ui ? 24 : (features::IsRoundedIconsEnabled() ? 14 : 16);
      case LayoutConstant::kTabHeight:
        // The visible part of the tab matches the location bar height.
-@@ -147,11 +164,13 @@
+@@ -147,11 +163,13 @@
        return GetLayoutConstant(LayoutConstant::kTabHeight) +
               GetLayoutConstant(LayoutConstant::kTabStripPadding);
      case LayoutConstant::kTabStripPadding:
@@ -98,7 +90,7 @@
      case LayoutConstant::kTabVerticalPadding:
        return 6;
      case LayoutConstant::kTabHorizontalPadding:
-@@ -163,7 +182,8 @@
+@@ -163,7 +181,8 @@
      case LayoutConstant::kTabstripToolbarOverlap:
        return 0;
      case LayoutConstant::kToolbarButtonHeight:
@@ -108,7 +100,7 @@
      case LayoutConstant::kToolbarButtonIconSize:
        return touch_ui ? kDefaultTouchableIconSize
                        : kDefaultIconSizeChromeRefresh;
-@@ -175,14 +195,17 @@
+@@ -175,14 +194,17 @@
        return GetLayoutConstant(LayoutConstant::kHeliumBasePadding) * 2;
      case LayoutConstant::kToolbarDividerWidth:
        return 1;
@@ -129,11 +121,15 @@
      case LayoutConstant::kSidePanelInset:
        return 8;
      case LayoutConstant::kPageInfoIconSize:
-@@ -298,6 +321,10 @@
+@@ -298,6 +320,14 @@
        }
  
      case TOOLBAR_INTERIOR_MARGIN: {
 +      // Xenon: prototype toolbar padding 8 px 16 px. Touch keeps Helium's.
++      // The top stays 8 px because the vertical-tab and compact layouts put
++      // the toolbar at the top of the window; below a horizontal tab strip
++      // this adds to the strip's 8 px bottom padding (the active tab's shadow
++      // room), so the tab-to-toolbar gap is 16 px, not the prototype's 8 px.
 +      if (!touch_ui) {
 +        return gfx::Insets::VH(8, 16);
 +      }
@@ -225,7 +221,12 @@
  
  #include "base/i18n/rtl.h"
  #include "base/memory/raw_ptr.h"
-@@ -34,17 +35,32 @@
+@@ -30,21 +31,37 @@
+ #include "chrome/browser/ui/views/tabs/tab/glow_hover_controller.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+ #include "chrome/grit/theme_resources.h"
++#include "third_party/skia/include/core/SkClipOp.h"
+ #include "third_party/skia/include/core/SkPath.h"
  #include "third_party/skia/include/core/SkPathBuilder.h"
  #include "third_party/skia/include/core/SkRRect.h"
  #include "ui/base/theme_provider.h"
@@ -250,7 +251,7 @@
 +// view, which clips painting to its bounds (4 px beside and 8 px below the
 +// shape), so this is the same shadow scaled to that room.
 +constexpr int kEgActiveTabShadowOffsetY = 2;
-+constexpr int kEgActiveTabShadowBlur = 6;
++constexpr int kEgActiveTabShadowBlur = 4;
 +// Prototype --shadow-1 opacity: 0.35 on dark themes, 0.10 on light ones.
 +constexpr SkAlpha kEgActiveTabShadowAlphaDark = 0x59;
 +constexpr SkAlpha kEgActiveTabShadowAlphaLight = 0x1A;
@@ -258,7 +259,7 @@
  bool ShouldShowTrailingSeparatorAfterLastTab(
      BrowserWindowInterface* browser_window_interface) {
    // Match HorizontalTabStripRegionView::ShouldShowNewTabButton().
-@@ -771,6 +787,27 @@
+@@ -771,6 +788,29 @@
    gfx::ScopedCanvas scoped_canvas(canvas);
    const float scale = canvas->UndoDeviceScaleFactor();
  
@@ -266,8 +267,10 @@
 +      delegate_->GetView()->GetColorProvider();
 +  if (selection_state == TabStyle::TabSelectionState::kActive &&
 +      shadow_color_provider) {
-+    // Paint the shape with a shadow before clipping to it; the fill below
-+    // covers the shape itself.
++    // Paint the shadow outside the shape only, so that a translucent tab
++    // colour does not stack; the fill below paints the shape itself.
++    gfx::ScopedCanvas shadow_canvas(canvas);
++    canvas->sk_canvas()->clipPath(fill_path, SkClipOp::kDifference, true);
 +    const SkColor tab_color =
 +        GetCurrentTabBackgroundColor(selection_state, hovered);
 +    const SkColor shadow_color = SkColorSetA(
