@@ -139,7 +139,7 @@ jobs:
       - name: Copy the helium-windows tree into C:\helium-windows
         shell: pwsh
         run: Get-ChildItem -LiteralPath . -Force | Copy-Item -Destination 'C:\helium-windows' -Recurse -Force
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
       - name: Setup Stage
