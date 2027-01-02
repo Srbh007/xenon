@@ -6,8 +6,8 @@
 // chrome://eg-shields: profile pref eg.shields.daily_blocked, a dict of
 // local dates ("2027-01-02") to the requests blocked that day; the last
 // kDailyDaysKept days are kept. The pure helpers are unit tested; the
-// profile glue keeps increments in memory (a KeyedService) and writes the
-// pref at most once a minute and when the profile shuts down, so a page that
+// profile glue keeps increments in memory (profile user data) and writes
+// the pref at most once a minute and when the profile shuts down, so a page that
 // blocks hundreds of requests costs one pref write, not hundreds.
 
 #ifndef CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_DAILY_H_

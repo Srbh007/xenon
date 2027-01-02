@@ -109,6 +109,8 @@ void EgShieldsButton::PrimaryPageChanged(content::Page& page) {
 }
 
 void EgShieldsButton::WebContentsDestroyed() {
+  // Why Observe(nullptr): web_contents() is still the dying tab here.
+  Observe(nullptr);
   pref_change_registrar_.RemoveAll();
   Refresh();
 }
@@ -158,6 +160,9 @@ void EgShieldsButton::Refresh() {
     }
   }
 
+  // Why these icons exist: Helium's helium-noise-page-info.patch adds
+  // shield_check.icon and shield_cross.icon to //components/vector_icons
+  // (the page info bubble uses the same pair for the Shields row).
   SetVectorIcon(on ? vector_icons::kShieldCheckIcon
                    : vector_icons::kShieldCrossIcon);
   SetText(text);

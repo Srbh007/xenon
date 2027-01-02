@@ -23,7 +23,7 @@
        extensions::BrowserContextKeyedAPIFactory<extensions::WebRequestAPI>::Get(
 --- /dev/null
 +++ b/chrome/browser/eg/shields/net/BUILD.gn
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,96 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -86,8 +86,6 @@
 +    # and pill through it and must not pull views in.
 +    "//chrome/browser/eg/shields_ui:blocked_count",
 +    "//chrome/browser/profiles:profile",
-+    "//components/keyed_service/content",
-+    "//components/keyed_service/core",
 +    "//components/prefs",
 +    "//mojo/public/cpp/base",
 +    "//mojo/public/cpp/bindings",
@@ -143,8 +141,8 @@
 +#include "chrome/browser/eg/shields/eg_adblock_service.h"
 +#include "chrome/browser/eg/shields/net/eg_shields_daily.h"
 +#include "chrome/browser/eg/shields_ui/eg_shields_blocked_count.h"
-+#include "content/public/browser/browser_thread.h"
 +#include "chrome/browser/profiles/profile.h"
++#include "content/public/browser/browser_thread.h"
 +#include "content/public/browser/page.h"
 +#include "content/public/browser/render_frame_host.h"
 +#include "content/public/browser/web_contents.h"
@@ -407,7 +405,7 @@
 +#endif  // CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_BLOCKED_COUNTER_H_
 --- /dev/null
 +++ b/chrome/browser/eg/shields/net/eg_shields_daily.cc
-@@ -0,0 +1,247 @@
+@@ -0,0 +1,229 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -422,22 +420,20 @@
 +#include <utility>
 +#include <vector>
 +
++#include "base/check.h"
 +#include "base/location.h"
 +#include "base/memory/raw_ptr.h"
-+#include "base/no_destructor.h"
 +#include "base/numerics/clamped_math.h"
 +#include "base/strings/stringprintf.h"
++#include "base/supports_user_data.h"
 +#include "base/time/time.h"
 +#include "base/timer/timer.h"
 +#include "base/values.h"
 +#include "chrome/browser/eg/prefs/eg_prefs.h"
 +#include "chrome/browser/profiles/profile.h"
-+#include "chrome/browser/profiles/profile_keyed_service_factory.h"
-+#include "chrome/browser/profiles/profile_selections.h"
-+#include "components/keyed_service/core/keyed_service.h"
++#include "chrome/browser/profiles/profile_observer.h"
 +#include "components/prefs/pref_service.h"
 +#include "components/prefs/scoped_user_pref_update.h"
-+#include "content/public/browser/browser_context.h"
 +
 +namespace eg::shields::daily {
 +
@@ -474,14 +470,34 @@
 +  return count.has_value() && *count > 0 ? static_cast<uint32_t>(*count) : 0u;
 +}
 +
-+// Blocked counts of one profile not yet written to the pref (the same
-+// date → count dict), written at most once a minute and at shutdown.
-+class DailyService : public KeyedService {
++// Key of the pending daily counts in the profile's user data.
++const char kDailyCountsKey[] = "eg_shields_daily_counts";
++
++// Blocked counts of one regular profile not yet written to the pref (the
++// same date -> count dict), written at most once a minute and when the
++// profile is about to be destroyed.
++// Why profile user data and not a KeyedService (gap check C7): since 159,
++// chrome_browser_main.cc calls DisallowKeyedServiceFactoryRegistration()
++// before the first profile, so a factory must be listed in
++// EnsureBrowserContextKeyedServiceFactoriesBuilt(), a Chromium file this
++// lane may not edit; a late factory sends a crash dump every session.
++// Why safe at shutdown: OnProfileWillBeDestroyed runs from
++// Profile::MaybeSendDestroyedNotification at the start of ~ProfileImpl,
++// while the prefs and the observer list are alive; this object stops
++// observing there, because it is destroyed later with the user data, after
++// the profile's observer list is gone.
++class DailyCounts : public base::SupportsUserData::Data,
++                    public ProfileObserver {
 + public:
-+  explicit DailyService(PrefService* prefs) : prefs_(prefs) {}
-+  DailyService(const DailyService&) = delete;
-+  DailyService& operator=(const DailyService&) = delete;
-+  ~DailyService() override = default;
++  DailyCounts(Profile* profile, PrefService* prefs)
++      : profile_(profile), prefs_(prefs) {
++    profile_->AddObserver(this);
++  }
++  DailyCounts(const DailyCounts&) = delete;
++  DailyCounts& operator=(const DailyCounts&) = delete;
++  // Why no RemoveObserver here: the profile's observer list is already gone
++  // (see above); OnProfileWillBeDestroyed has removed this object.
++  ~DailyCounts() override { DCHECK(!profile_); }
 +
 +  void Add() {
 +    if (!prefs_) {
@@ -491,7 +507,7 @@
 +    // Why only when idle: restarting would push the write back on every
 +    // block, so a page blocking steadily would never be written.
 +    if (!flush_timer_.IsRunning()) {
-+      flush_timer_.Start(FROM_HERE, kFlushDelay, this, &DailyService::Flush);
++      flush_timer_.Start(FROM_HERE, kFlushDelay, this, &DailyCounts::Flush);
 +    }
 +  }
 +
@@ -504,13 +520,13 @@
 +    }
 +  }
 +
-+  // KeyedService:
-+  void Shutdown() override {
++  // ProfileObserver:
++  void OnProfileWillBeDestroyed(Profile* profile) override {
 +    flush_timer_.Stop();
 +    Flush();
-+    // Why null: the prefs go with the profile; nothing is counted after
-+    // this (RecordBlocked also checks ShutdownStarted()).
 +    prefs_ = nullptr;
++    profile_->RemoveObserver(this);
++    profile_ = nullptr;
 +  }
 +
 + private:
@@ -525,44 +541,10 @@
 +    pending_.clear();
 +  }
 +
++  raw_ptr<Profile> profile_;
 +  raw_ptr<PrefService> prefs_;
 +  base::DictValue pending_;
 +  base::OneShotTimer flush_timer_;
-+};
-+
-+// Why created on the first block and not with the profile: no Chromium file
-+// lists it in EnsureBrowserContextKeyedServiceFactoriesBuilt (no Chromium
-+// edits, B6 L14); with Chrome's loose registration
-+// (KEYED_SERVICE_HAS_TIGHT_REGISTRATION is false with Blink) a factory that
-+// is not created with its context may be built after the first profile.
-+// Why regular profiles only: incognito and guest browsing leaves no count
-+// on disk.
-+class DailyServiceFactory final : public ProfileKeyedServiceFactory {
-+ public:
-+  static DailyServiceFactory* GetInstance() {
-+    static base::NoDestructor<DailyServiceFactory> instance;
-+    return instance.get();
-+  }
-+
-+  DailyService* Get(Profile* profile, bool create) {
-+    return static_cast<DailyService*>(
-+        GetServiceForBrowserContext(profile, create));
-+  }
-+
-+ private:
-+  friend class base::NoDestructor<DailyServiceFactory>;
-+
-+  DailyServiceFactory()
-+      : ProfileKeyedServiceFactory(
-+            "EgShieldsDailyService",
-+            ProfileSelections::BuildForRegularProfile()) {}
-+  ~DailyServiceFactory() override = default;
-+
-+  std::unique_ptr<KeyedService> BuildServiceInstanceForBrowserContext(
-+      content::BrowserContext* context) const override {
-+    return std::make_unique<DailyService>(
-+        Profile::FromBrowserContext(context)->GetPrefs());
-+  }
 +};
 +
 +}  // namespace
@@ -621,35 +603,33 @@
 +}
 +
 +void RecordBlocked(Profile* profile) {
-+  // Why ShutdownStarted: a keyed service looked up for a profile whose
-+  // services are gone is a fatal error, and late requests can still finish
-+  // while the profile is being destroyed.
-+  if (!profile || profile->ShutdownStarted()) {
++  // Why ShutdownStarted: nothing is counted once the profile is going away
++  // (the pending counts were flushed then). Why regular only: incognito and
++  // guest browsing leaves no count on disk.
++  if (!profile || profile->ShutdownStarted() || !profile->IsRegularProfile()) {
 +    return;
 +  }
-+  DailyService* service =
-+      DailyServiceFactory::GetInstance()->Get(profile, /*create=*/true);
-+  if (service) {
-+    service->Add();
++  auto* counts =
++      static_cast<DailyCounts*>(profile->GetUserData(kDailyCountsKey));
++  if (!counts) {
++    auto owned = std::make_unique<DailyCounts>(profile, profile->GetPrefs());
++    counts = owned.get();
++    profile->SetUserData(kDailyCountsKey, std::move(owned));
 +  }
++  counts->Add();
 +}
 +
 +std::vector<uint32_t> GetDays(const Profile* profile, int days) {
 +  if (!profile) {
 +    return std::vector<uint32_t>(static_cast<size_t>(ClampDays(days)), 0u);
 +  }
-+  // Why a const_cast: the factory API takes a mutable context; nothing is
-+  // changed or created here (create=false).
-+  Profile* original = const_cast<Profile*>(profile->GetOriginalProfile());
++  const Profile* original = profile->GetOriginalProfile();
 +  base::DictValue dict =
 +      original->GetPrefs()->GetDict(::eg::pref_names::kShieldsDailyBlocked)
 +          .Clone();
-+  if (!original->ShutdownStarted()) {
-+    if (const DailyService* service =
-+            DailyServiceFactory::GetInstance()->Get(original,
-+                                                    /*create=*/false)) {
-+      service->MergePendingInto(dict);
-+    }
++  if (const auto* counts = static_cast<const DailyCounts*>(
++          original->GetUserData(kDailyCountsKey))) {
++    counts->MergePendingInto(dict);
 +  }
 +  return LastDays(dict, base::Time::Now(), days);
 +}
@@ -666,8 +646,8 @@
 +// chrome://eg-shields: profile pref eg.shields.daily_blocked, a dict of
 +// local dates ("2027-01-02") to the requests blocked that day; the last
 +// kDailyDaysKept days are kept. The pure helpers are unit tested; the
-+// profile glue keeps increments in memory (a KeyedService) and writes the
-+// pref at most once a minute and when the profile shuts down, so a page that
++// profile glue keeps increments in memory (profile user data) and writes
++// the pref at most once a minute and when the profile shuts down, so a page that
 +// blocks hundreds of requests costs one pref write, not hundreds.
 +
 +#ifndef CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_DAILY_H_

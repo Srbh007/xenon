@@ -353,7 +353,7 @@
 +#endif  // CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_BLOCKED_COUNT_H_
 --- /dev/null
 +++ b/chrome/browser/eg/shields_ui/eg_shields_button.cc
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,176 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -465,6 +465,8 @@
 +}
 +
 +void EgShieldsButton::WebContentsDestroyed() {
++  // Why Observe(nullptr): web_contents() is still the dying tab here.
++  Observe(nullptr);
 +  pref_change_registrar_.RemoveAll();
 +  Refresh();
 +}
@@ -514,6 +516,9 @@
 +    }
 +  }
 +
++  // Why these icons exist: Helium's helium-noise-page-info.patch adds
++  // shield_check.icon and shield_cross.icon to //components/vector_icons
++  // (the page info bubble uses the same pair for the Shields row).
 +  SetVectorIcon(on ? vector_icons::kShieldCheckIcon
 +                   : vector_icons::kShieldCrossIcon);
 +  SetText(text);

@@ -60,8 +60,6 @@ source_set("net") {
     # and pill through it and must not pull views in.
     "//chrome/browser/eg/shields_ui:blocked_count",
     "//chrome/browser/profiles:profile",
-    "//components/keyed_service/content",
-    "//components/keyed_service/core",
     "//components/prefs",
     "//mojo/public/cpp/base",
     "//mojo/public/cpp/bindings",
