@@ -49,7 +49,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/memory/eg_memory_page_handler.cc
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,196 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -62,7 +62,10 @@
 +
 +#include "base/functional/bind.h"
 +#include "base/time/time.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
 +#include "chrome/browser/eg/webui/memory/eg_memory_source.h"
++#include "components/prefs/pref_service.h"
 +#include "content/public/browser/visibility.h"
 +#include "content/public/browser/web_contents.h"
 +
@@ -77,6 +80,15 @@
 +// Why 2 s: discarded tabs give their memory back over a second or so.
 +constexpr base::TimeDelta kAfterFreeDelay = base::Seconds(2);
 +constexpr base::TimeDelta kFreeMinInterval = base::Seconds(2);
++
++// Why these ranges: the budget slider offers 0.5 to 4 GB; 8 GB is the most
++// an import or a future control may set, 512 MB the least that still holds
++// the shared processes and one awake tab. Idle: the page offers 5 to 60 min
++// (as eg.memory.unfocused_sleep_min, 1 to 60).
++constexpr int kBudgetMbMin = 512;
++constexpr int kBudgetMbMax = 8192;
++constexpr int kIdleSleepMinMin = 1;
++constexpr int kIdleSleepMinMax = 60;
 +
 +}  // namespace
 +
@@ -117,6 +129,68 @@
 +  after_free_timer_.Start(FROM_HERE, kAfterFreeDelay,
 +                          base::BindOnce(&EgMemoryPageHandler::PushPageData,
 +                                         base::Unretained(this)));
++}
++
++void EgMemoryPageHandler::SetBudgetMb(uint32_t mb,
++                                      SetBudgetMbCallback callback) {
++  std::move(callback).Run(SetLocalStateInt(pref_names::kMemoryBudgetMb, mb,
++                                           kBudgetMbMin, kBudgetMbMax));
++}
++
++void EgMemoryPageHandler::SetAwakeCap(uint32_t cap,
++                                      SetAwakeCapCallback callback) {
++  std::move(callback).Run(SetLocalStateInt(pref_names::kMemoryAwakeCap, cap,
++                                           pref_names::kMemoryAwakeCapMin,
++                                           pref_names::kMemoryAwakeCapMax));
++}
++
++void EgMemoryPageHandler::SetIdleSleepMin(uint32_t minutes,
++                                          SetIdleSleepMinCallback callback) {
++  std::move(callback).Run(SetLocalStateInt(pref_names::kMemoryIdleSleepMin,
++                                           minutes, kIdleSleepMinMin,
++                                           kIdleSleepMinMax));
++}
++
++void EgMemoryPageHandler::SetNeverSleepPinned(
++    bool never,
++    SetNeverSleepPinnedCallback callback) {
++  PrefService* local_state =
++      g_browser_process ? g_browser_process->local_state() : nullptr;
++  if (!local_state || !local_state->FindPreference(
++                          pref_names::kMemoryNeverSleepPinned) ||
++      !local_state->IsUserModifiablePreference(
++          pref_names::kMemoryNeverSleepPinned)) {
++    std::move(callback).Run(false);
++    return;
++  }
++  local_state->SetBoolean(pref_names::kMemoryNeverSleepPinned, never);
++  std::move(callback).Run(true);
++  PushPageData();
++}
++
++bool EgMemoryPageHandler::SetLocalStateInt(const char* path,
++                                           uint32_t value,
++                                           int min,
++                                           int max) {
++  // Why compare as uint32_t first: a value above INT_MAX must not wrap.
++  if (value < static_cast<uint32_t>(min) ||
++      value > static_cast<uint32_t>(max)) {
++    return false;
++  }
++  PrefService* local_state =
++      g_browser_process ? g_browser_process->local_state() : nullptr;
++  // Why FindPreference: writing an unregistered pref crashes. Why
++  // IsUserModifiablePreference: a policy-managed value would ignore the
++  // write, and the page must not say "saved".
++  if (!local_state || !local_state->FindPreference(path) ||
++      !local_state->IsUserModifiablePreference(path)) {
++    return false;
++  }
++  local_state->SetInteger(path, static_cast<int>(value));
++  // Why push: the page shows the stored value, and the awake count may
++  // change once the policy applies the new setting.
++  PushPageData();
++  return true;
 +}
 +
 +void EgMemoryPageHandler::OnVisibilityChanged(content::Visibility visibility) {
@@ -174,7 +248,7 @@
 +}  // namespace eg
 --- /dev/null
 +++ b/chrome/browser/eg/webui/memory/eg_memory_page_handler.h
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,97 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -227,6 +301,15 @@
 +  // mojom::MemoryPageHandler:
 +  void GetPageData(GetPageDataCallback callback) override;
 +  void FreeMemoryNow(FreeMemoryNowCallback callback) override;
++  // The "How sleeping works" settings (build 6, R5). Each checks its range,
++  // writes Local State, answers false when the value is out of range or the
++  // pref can't be set (missing or managed), and then pushes fresh numbers.
++  void SetBudgetMb(uint32_t mb, SetBudgetMbCallback callback) override;
++  void SetAwakeCap(uint32_t cap, SetAwakeCapCallback callback) override;
++  void SetIdleSleepMin(uint32_t minutes,
++                       SetIdleSleepMinCallback callback) override;
++  void SetNeverSleepPinned(bool never,
++                           SetNeverSleepPinnedCallback callback) override;
 +
 +  // content::WebContentsObserver:
 +  void OnVisibilityChanged(content::Visibility visibility) override;
@@ -240,6 +323,9 @@
 +  // Starts the fallback timer unless the source pushes or the tab is hidden.
 +  void UpdateTimer();
 +  void OnPushSnapshot(mojom::MemoryPageDataPtr data);
++  // Writes an int Local State pref in [min, max]; false when out of range
++  // or not user-modifiable.
++  bool SetLocalStateInt(const char* path, uint32_t value, int min, int max);
 +
 +  mojo::Receiver<mojom::MemoryPageHandler> receiver_;
 +  mojo::Remote<mojom::MemoryPage> page_;
@@ -262,7 +348,7 @@
 +#endif  // CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_PAGE_HANDLER_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/memory/eg_memory_source.cc
-@@ -0,0 +1,393 @@
+@@ -0,0 +1,456 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -299,6 +385,7 @@
 +#include "chrome/browser/ui/tab_contents/tab_contents_iterator.h"
 +#include "components/prefs/pref_service.h"
 +#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/render_frame_host.h"
 +#include "content/public/browser/render_process_host.h"
 +#include "content/public/browser/web_contents.h"
 +#include "services/resource_coordinator/public/cpp/memory_instrumentation/global_memory_dump.h"
@@ -353,7 +440,6 @@
 +  uint64_t budget_mb = 0;
 +  bool budget_enabled = false;
 +  std::map<base::FilePath, uint64_t> bytes_by_profile;
-+  std::map<base::FilePath, std::pair<uint32_t, uint32_t>> tabs_by_profile;
 +  // Only the page's own profile's sleeping tabs (see PageSleepingTabs).
 +  std::vector<mojom::SleepingTabPtr> sleeping;
 +};
@@ -366,8 +452,73 @@
 +  return entry;
 +}
 +
++// B6-D13: a tab is awake when its main frame has a live renderer. A
++// discarded tab, and a restored tab that never loaded, is asleep. A crashed
++// tab also counts as asleep here (it uses no renderer memory either).
++bool IsAwake(content::WebContents* contents) {
++  if (contents->WasDiscarded()) {
++    return false;
++  }
++  content::RenderFrameHost* frame = contents->GetPrimaryMainFrame();
++  return frame && frame->IsRenderFrameLive();
++}
++
++// Tabs per original profile path: {all, asleep}; and awake tabs in total
++// (the awake cap counts every profile together).
++struct TabCounts {
++  TabCounts() = default;
++  TabCounts(TabCounts&&) = default;
++  TabCounts& operator=(TabCounts&&) = default;
++  ~TabCounts() = default;
++
++  std::map<base::FilePath, std::pair<uint32_t, uint32_t>> by_profile;
++  uint32_t awake = 0;
++};
++
++// Why a fresh walk on the UI thread for both sources: one definition of
++// "awake" for the header, the rows and the cap (the policy's tab list is
++// from its last check, up to 10 s old, and does not know about restored
++// tabs that never loaded).
++TabCounts CountTabs() {
++  TabCounts counts;
++  tabs::ForEachTabInterface([&](tabs::TabInterface* tab) {
++    content::WebContents* contents = tab->GetContents();
++    if (!contents) {
++      return true;
++    }
++    auto& row =
++        counts.by_profile[OriginalPathOf(contents->GetBrowserContext())];
++    ++row.first;
++    if (IsAwake(contents)) {
++      ++counts.awake;
++    } else {
++      ++row.second;
++    }
++    return true;
++  });
++  return counts;
++}
++
++// The "How sleeping works" settings, from Local State.
++void AddSleepSettings(const PrefService* local_state,
++                      mojom::MemoryPageData& data) {
++  data.awake_cap = static_cast<uint32_t>(std::clamp(
++      LocalStateInt(local_state, pn::kMemoryAwakeCap,
++                    pn::kMemoryAwakeCapDefault),
++      pn::kMemoryAwakeCapMin, pn::kMemoryAwakeCapMax));
++  data.idle_sleep_min = static_cast<uint32_t>(
++      std::max(1, LocalStateInt(local_state, pn::kMemoryIdleSleepMin,
++                                pn::kMemoryIdleSleepMinDefault)));
++  data.battery_sleep_min = static_cast<uint32_t>(
++      std::max(1, LocalStateInt(local_state, pn::kMemoryBatterySleepMin,
++                                pn::kMemoryBatterySleepMinDefault)));
++  data.never_sleep_pinned =
++      LocalStateBool(local_state, pn::kMemoryNeverSleepPinned, true);
++}
++
 +// Adds every listed profile (not guest or system) with its name, id,
-+// colour and numbers, and the page profile's sleeping tabs.
++// colour and numbers, the shared processes' memory, the tab counts, the
++// sleep settings and the page profile's sleeping tabs.
 +mojom::MemoryPageDataPtr Finish(RawNumbers raw,
 +                                const base::FilePath& current_path) {
 +  auto data = mojom::MemoryPageData::New();
@@ -375,13 +526,27 @@
 +  data->total_mb = BytesToMb(raw.total_bytes);
 +  data->budget_mb = static_cast<uint32_t>(raw.budget_mb);
 +  data->budget_enabled = raw.budget_enabled;
++  // B6-D25: what no profile owns (browser, GPU, network, utilities) is the
++  // total minus every profile's renderers.
++  uint64_t profile_bytes = 0;
++  for (const auto& entry : raw.bytes_by_profile) {
++    profile_bytes += entry.second;
++  }
++  data->shared_mb = raw.total_bytes > profile_bytes
++                        ? BytesToMb(raw.total_bytes - profile_bytes)
++                        : 0;
++  const TabCounts tab_counts = CountTabs();
++  data->awake_tab_count = tab_counts.awake;
++
++  PrefService* local_state =
++      g_browser_process ? g_browser_process->local_state() : nullptr;
++  AddSleepSettings(local_state, *data);
 +
 +  ProfileManager* manager =
 +      g_browser_process ? g_browser_process->profile_manager() : nullptr;
 +  if (!manager) {
 +    return data;
 +  }
-+  PrefService* local_state = g_browser_process->local_state();
 +  const base::DictValue* metas =
 +      local_state ? &local_state->GetDict(pn::kProfiles) : nullptr;
 +  std::map<base::FilePath, std::string> id_by_path;
@@ -410,8 +575,8 @@
 +    const auto bytes = raw.bytes_by_profile.find(path);
 +    row->memory_mb =
 +        bytes == raw.bytes_by_profile.end() ? 0 : BytesToMb(bytes->second);
-+    const auto counts = raw.tabs_by_profile.find(path);
-+    if (counts != raw.tabs_by_profile.end()) {
++    const auto counts = tab_counts.by_profile.find(path);
++    if (counts != tab_counts.by_profile.end()) {
 +      row->tab_count = counts->second.first;
 +      row->sleeping_tab_count = counts->second.second;
 +    }
@@ -439,15 +604,12 @@
 +  raw.budget_enabled = snapshot.budget_enabled;
 +  for (const memory::EgProfileMemory& profile : snapshot.profiles) {
 +    raw.bytes_by_profile[profile.profile_path] = profile.bytes;
-+    raw.tabs_by_profile[profile.profile_path] = {
-+        static_cast<uint32_t>(std::max(0, profile.tabs)),
-+        static_cast<uint32_t>(std::max(0, profile.sleeping_tabs))};
 +  }
 +  return raw;
 +}
 +
-+// Without the policy: memory_instrumentation's dump (may be null), renderers
-+// mapped to profiles, and every tab's discarded state.
++// Without the policy: memory_instrumentation's dump (may be null) and
++// renderers mapped to profiles.
 +RawNumbers FromChromium(const memory_instrumentation::GlobalMemoryDump* dump) {
 +  RawNumbers raw;
 +  PrefService* local_state =
@@ -480,19 +642,6 @@
 +          found->second;
 +    }
 +  }
-+  tabs::ForEachTabInterface([&](tabs::TabInterface* tab) {
-+    content::WebContents* contents = tab->GetContents();
-+    if (!contents) {
-+      return true;
-+    }
-+    const base::FilePath path = OriginalPathOf(contents->GetBrowserContext());
-+    auto& counts = raw.tabs_by_profile[path];
-+    ++counts.first;
-+    if (contents->WasDiscarded()) {
-+      ++counts.second;
-+    }
-+    return true;
-+  });
 +  return raw;
 +}
 +
@@ -658,7 +807,7 @@
 +}  // namespace eg
 --- /dev/null
 +++ b/chrome/browser/eg/webui/memory/eg_memory_source.h
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,58 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -691,6 +840,9 @@
 +  // (incognito for an incognito page); its original profile's entry gets
 +  // is_current. Sleeping tab titles and hosts are only those of tabs whose
 +  // own profile is exactly `current`; other profiles get numbers only.
++  // Also fills the build 6 fields: shared_mb (total minus every profile's
++  // renderers, B6-D25), awake_tab_count (tabs with a live main frame, all
++  // profiles), and the sleep settings from Local State.
 +  // Runs `callback` on the calling sequence, possibly later (the memory
 +  // dump is asynchronous).
 +  virtual void GetSnapshot(Profile* current, SnapshotCallback callback) = 0;
@@ -853,7 +1005,7 @@
 +#endif  // CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_UI_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/memory/resources/BUILD.gn
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,45 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -867,7 +1019,10 @@
 +build_webui("build") {
 +  grd_prefix = "eg_memory"
 +
-+  static_files = [ "eg_memory.html" ]
++  static_files = [
++    "app.css",
++    "eg_memory.html",
++  ]
 +
 +  ts_files = [
 +    "app.html.ts",
@@ -880,44 +1035,417 @@
 +  mojo_files = [ "$root_gen_dir/chrome/browser/eg/webui/eg_pages.mojom-webui.ts" ]
 +
 +  ts_deps = [
++    "//chrome/browser/eg/webui/shared/rail:build_ts",
 +    "//third_party/lit/v3_0:build_ts",
 +    "//ui/webui/resources/js:build_ts",
 +    "//ui/webui/resources/mojo:build_ts",
 +  ]
++
++  # <eg-page-shell> and <eg-toast> (lane L6, build 6 plan "Shared WebUI").
++  ts_path_mappings =
++      [ "/eg-shared/rail/*|" +
++        rebase_path("$root_gen_dir/chrome/browser/eg/webui/shared/rail/tsc/*",
++                    target_gen_dir) ]
 +
 +  ts_composite = true
 +
 +  webui_context_type = "trusted"
 +}
 --- /dev/null
++++ b/chrome/browser/eg/webui/memory/resources/app.css
+@@ -0,0 +1,363 @@
++/* Copyright 2026 Electro Global. All rights reserved.
++ * Use of this source code is governed by a BSD-style license that can be
++ * found in the LICENSE file. */
++
++/* chrome://eg-memory: the prototype's MEMORY layout (build 6, R7). Loaded
++   by eg_memory.html after tokens.css and global.css; the page renders in
++   light DOM and is slotted into <eg-page-shell>, so these rules reach it.
++   Tokens only (rule W1). --mem-share (0..1) and --eg-profile-color are set
++   per element by app.ts. */
++
++.mem > * + * {
++  margin-top: var(--eg-space-5);
++}
++
++.mem-head .mem-title {
++  margin-bottom: var(--eg-space-2);
++}
++
++.mem-lede {
++  margin: 0;
++  max-width: 64ch;
++  color: var(--eg-text-muted);
++  font-size: var(--eg-size-2);
++}
++
++.mem-status {
++  margin: 0;
++  color: var(--eg-text-muted);
++  font-size: var(--eg-size-1);
++}
++
++.mem-status:empty {
++  display: none;
++}
++
++.mem-h2 {
++  margin-bottom: var(--eg-space-4);
++}
++
++/* Top panel: total, state line, Free memory now, segmented bar. */
++.mem-top-row {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--eg-space-4);
++}
++
++.mem-total {
++  margin: 0;
++  font-size: var(--eg-size-4);
++  font-weight: var(--eg-weight-display);
++  line-height: var(--eg-line-height-4);
++  letter-spacing: var(--eg-tracking-4);
++}
++
++.mem-of {
++  color: var(--eg-text-muted);
++  font-size: var(--eg-size-3);
++  font-weight: var(--eg-weight-medium);
++  letter-spacing: var(--eg-tracking-3);
++}
++
++.mem-line {
++  margin: var(--eg-space-2) 0 0;
++  color: var(--eg-text-muted);
++  font-size: var(--eg-size-2);
++}
++
++.mem-free {
++  min-height: var(--eg-touch-min);
++}
++
++.mem-bar {
++  display: flex;
++  gap: var(--eg-space-half);
++  block-size: var(--eg-size-dot);
++  margin-top: var(--eg-space-5);
++  overflow: hidden;
++  background: var(--eg-fill-3);
++  border-radius: var(--eg-radius-full);
++}
++
++.mem-seg {
++  flex: 0 0 calc(var(--mem-share, 0) * 100%);
++  background: var(--eg-profile-color, var(--eg-accent));
++}
++
++.mem-seg--shared {
++  background: var(--eg-text-subtle);
++}
++
++.mem-legend {
++  display: flex;
++  flex-wrap: wrap;
++  gap: var(--eg-space-2) var(--eg-space-4);
++  margin: var(--eg-space-3) 0 0;
++  padding: 0;
++  list-style: none;
++  color: var(--eg-text-muted);
++  font-size: var(--eg-size-1);
++}
++
++.mem-legend li {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--eg-space-2);
++}
++
++.mem-key {
++  inline-size: var(--eg-space-2);
++  block-size: var(--eg-space-2);
++  border-radius: var(--eg-radius-full);
++  background: var(--eg-profile-color, var(--eg-accent));
++}
++
++.mem-key.mem-seg--shared {
++  background: var(--eg-text-subtle);
++}
++
++.mem-dim {
++  color: var(--eg-text-subtle);
++}
++
++/* Two panels side by side; one column on a narrow window. */
++.mem-grid {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--eg-size-grid-min)), 1fr));
++  gap: var(--eg-space-5);
++  align-items: start;
++}
++
++/* Rows: By profile and Sleeping tabs. */
++.mem-rows {
++  margin: 0;
++  padding: 0;
++  list-style: none;
++}
++
++.mem-row {
++  display: flex;
++  align-items: center;
++  gap: var(--eg-space-3);
++  min-height: var(--eg-row-height);
++  padding: var(--eg-space-2) 0;
++}
++
++.mem-row + .mem-row {
++  border-top: 1px solid var(--eg-border);
++}
++
++.mem-av {
++  display: inline-flex;
++  flex: none;
++  align-items: center;
++  justify-content: center;
++  inline-size: var(--eg-control-height-sm);
++  block-size: var(--eg-control-height-sm);
++  border-radius: var(--eg-radius-full);
++  background: var(--eg-profile-color, var(--eg-accent));
++  color: var(--eg-on-accent);
++  font-size: var(--eg-size-1);
++  font-weight: var(--eg-weight-strong);
++}
++
++.mem-av--shared,
++.mem-av--tab {
++  background: var(--eg-fill-4);
++}
++
++.eg-sleeping .mem-av--tab {
++  opacity: .6;
++}
++
++.mem-row-main {
++  display: grid;
++  flex: 1;
++  gap: var(--eg-space-1);
++  min-width: 0;
++  overflow-wrap: anywhere;
++}
++
++.mem-row-top {
++  display: flex;
++  justify-content: space-between;
++  gap: var(--eg-space-3);
++}
++
++.mem-meter {
++  block-size: var(--eg-size-meter);
++  overflow: hidden;
++  background: var(--eg-fill-3);
++  border-radius: var(--eg-radius-full);
++}
++
++.mem-meter > span {
++  display: block;
++  block-size: 100%;
++  background: var(--eg-profile-color, var(--eg-accent));
++  transform: scaleX(var(--mem-share, 0));
++  transform-origin: left;
++  transition: transform var(--eg-motion-normal) var(--eg-ease);
++}
++
++.mem-help {
++  color: var(--eg-text-subtle);
++  font-size: var(--eg-size-1);
++  line-height: var(--eg-line-height-1);
++}
++
++/* How sleeping works. */
++.mem-settings .mem-field + .mem-field {
++  margin-top: var(--eg-space-5);
++}
++
++.mem-field {
++  display: grid;
++  gap: var(--eg-space-2);
++}
++
++.mem-label-row {
++  display: flex;
++  justify-content: space-between;
++  gap: var(--eg-space-3);
++  font-size: var(--eg-size-2);
++}
++
++.mem-range {
++  inline-size: 100%;
++  min-block-size: var(--eg-touch-min);
++  margin: 0;
++  accent-color: var(--eg-accent);
++}
++
++.mem-seg-ctl {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: var(--eg-space-2);
++}
++
++.mem-choice {
++  min-block-size: var(--eg-touch-min);
++  min-inline-size: var(--eg-touch-min);
++  padding: 0 var(--eg-space-4);
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-full);
++  background: var(--eg-fill-1);
++  color: var(--eg-text);
++  font: inherit;
++  font-size: var(--eg-size-1);
++  font-weight: var(--eg-weight-strong);
++  cursor: pointer;
++  transition: transform var(--eg-motion-fast) var(--eg-ease);
++}
++
++.mem-choice:hover {
++  background: var(--eg-fill-3);
++}
++
++.mem-choice:active {
++  transform: scale(.97);
++}
++
++.mem-choice[aria-pressed='true'] {
++  border-color: transparent;
++  background: var(--eg-accent);
++  color: var(--eg-on-accent);
++}
++
++.mem-custom {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--eg-space-2);
++  font-size: var(--eg-size-1);
++}
++
++.mem-number {
++  inline-size: calc(var(--eg-touch-min) * 2);
++  min-block-size: var(--eg-touch-min);
++}
++
++.mem-switches {
++  margin: 0;
++  padding: 0;
++  list-style: none;
++}
++
++.mem-switch-row {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--eg-space-3);
++  inline-size: 100%;
++  min-block-size: var(--eg-row-height);
++  padding: var(--eg-space-2) 0;
++  border: 0;
++  background: none;
++  color: var(--eg-text);
++  font: inherit;
++  text-align: start;
++  cursor: pointer;
++}
++
++.mem-switches li + li {
++  border-top: 1px solid var(--eg-border);
++}
++
++.mem-switch-row:disabled {
++  cursor: default;
++}
++
++.mem-switch-text {
++  display: grid;
++  gap: var(--eg-space-1);
++}
++
++/* The switch: a pill track with a knob that moves with transform. */
++.mem-switch {
++  position: relative;
++  flex: none;
++  inline-size: var(--eg-control-height);
++  block-size: var(--eg-space-5);
++  border-radius: var(--eg-radius-full);
++  background: var(--eg-fill-4);
++}
++
++.mem-switch::after {
++  position: absolute;
++  inset-block-start: var(--eg-space-half);
++  inset-inline-start: var(--eg-space-half);
++  inline-size: var(--eg-space-4);
++  block-size: var(--eg-space-4);
++  border-radius: var(--eg-radius-full);
++  background: var(--eg-surface);
++  box-shadow: var(--eg-shadow-sm);
++  content: '';
++  transition: transform var(--eg-motion-fast) var(--eg-ease);
++}
++
++.mem-switch-row[aria-checked='true'] .mem-switch {
++  background: var(--eg-accent);
++}
++
++.mem-switch-row[aria-checked='true'] .mem-switch::after {
++  transform: translateX(var(--eg-space-4));
++}
++
++.mem-switch-row:disabled .mem-switch {
++  opacity: .6;
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .mem-meter > span,
++  .mem-choice,
++  .mem-switch::after {
++    transition: none;
++  }
++
++  .mem-choice:active {
++    transform: none;
++  }
++}
+--- /dev/null
 +++ b/chrome/browser/eg/webui/memory/resources/app.html.ts
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,237 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+// Markup of chrome://eg-memory (P3-17). Every list has loading, empty and
-+// error states (rule W3); every control has a name (rule W4).
++// Markup of chrome://eg-memory (P3-17, build 6): the prototype's MEMORY
++// layout. Every list has loading, empty and error states (rule W3); every
++// control has a name and is a real button or input (rule W4).
 +
 +import {html} from '//resources/lit/v3_0/lit.rollup.js';
 +
-+import type {EgMemoryAppElement} from './app.js';
-+import type {ProfileMemory, SleepingTab} from './eg_pages.mojom-webui.js';
++import type {EgMemoryAppElement, MemoryChoice, MemoryRow, MemorySegment} from './app.js';
++import type {SleepingTab} from './eg_pages.mojom-webui.js';
 +
 +export function getHtml(this: EgMemoryAppElement) {
 +  // clang-format off
 +  return html`
-+<main class="eg-page eg-stack" aria-busy="${this.loadState_ === 'loading'}">
-+  <header class="eg-row">
-+    <h1>Memory</h1>
-+    <button class="eg-btn eg-btn--primary" id="free"
-+        @click="${this.onFreeMemoryClick_}"
-+        ?disabled="${this.loadState_ !== 'ready'}"
-+        aria-busy="${this.freeing_}">
-+      ${this.freeing_ ? 'Freeing memory…' : 'Free memory now'}
-+    </button>
++<eg-page-shell current="memory">
++<div class="mem" aria-busy="${this.loadState_ === 'loading'}">
++  <header class="mem-head">
++    <h1 class="mem-title">Memory</h1>
++    <p class="mem-lede">
++      Xenon keeps every open profile inside one budget. Tabs you haven't used
++      for a while go to sleep and wake the moment you click them.
++    </p>
 +  </header>
-+  <p class="eg-muted" role="status" aria-live="polite">${this.status_}</p>
++  <p class="mem-status" role="status" aria-live="polite">${this.status_}</p>
 +
 +  ${this.loadState_ === 'loading' ? html`
 +    <p class="eg-loading">Loading memory use…</p>` : ''}
@@ -927,75 +1455,224 @@
 +    </p>` : ''}
 +
 +  ${this.data_ ? html`
-+  <section class="eg-panel eg-stack" aria-labelledby="total-title">
-+    <h2 id="total-title">Total</h2>
++  <section class="eg-panel mem-top" aria-label="Memory in use">
++    <div class="mem-top-row">
++      <div>
++        ${this.data_.metricsAvailable ? html`
++          <p class="mem-total eg-num">
++            ${this.totalLabel_}
++            ${this.showBudget_ ? html`
++              <span class="mem-of">of ${this.budgetLabel_}</span>` : ''}
++          </p>
++          <p class="mem-line">${this.stateLine_}. ${this.sleepLine_}.</p>` : html`
++          <p class="mem-line">
++            Memory numbers are not available right now. ${this.sleepLine_}.
++          </p>`}
++      </div>
++      <button class="eg-btn eg-btn--primary mem-free" id="free"
++          @click="${this.onFreeMemoryClick_}"
++          ?disabled="${this.loadState_ !== 'ready'}"
++          aria-busy="${this.freeing_}">
++        ${this.freeing_ ? 'Freeing memory…' : 'Free memory now'}
++      </button>
++    </div>
 +    ${this.data_.metricsAvailable ? html`
-+      <p>
-+        <strong>${this.data_.totalMb} MB</strong>
-+        ${this.data_.budgetMb && this.data_.budgetEnabled ?
-+            html`<span class="eg-muted">
-+              of ${this.data_.budgetMb} MB budget</span>` :
-+            ''}
-+      </p>
-+      ${this.data_.budgetMb && this.data_.budgetEnabled ? html`
-+        <div class="eg-meter" role="meter" aria-label="Memory against budget"
-+            aria-valuemin="0" aria-valuemax="${this.data_.budgetMb}"
-+            aria-valuenow="${Math.min(this.data_.totalMb, this.data_.budgetMb)}"
-+            data-level="${this.meterLevel_()}">
-+          <span style="transform: ${this.meterScale_()}"></span>
-+        </div>` : ''}` : html`
-+      <p class="eg-muted">Memory numbers are not available right now.</p>`}
-+  </section>
-+
-+  <section class="eg-stack" aria-labelledby="profiles-title">
-+    <h2 id="profiles-title">Profiles</h2>
-+    ${this.data_.profiles.length ? html`
-+      <ul class="eg-list">
-+        ${this.data_.profiles.map((p: ProfileMemory) => html`
++      <div class="mem-bar" role="img" aria-label="${this.barLabel_}">
++        ${this.segments_.map((s: MemorySegment) => html`
++          <span class="mem-seg ${s.shared ? 'mem-seg--shared' : ''}"
++              style="${s.style}" title="${s.name}"></span>`)}
++      </div>
++      <ul class="mem-legend">
++        ${this.segments_.map((s: MemorySegment) => html`
 +          <li>
-+            <span class="eg-profile-dot" style="${this.dotStyle_(p.color)}"
-+                aria-hidden="true"></span>
-+            <span>${p.name}${p.isCurrent ?
-+                html` <span class="eg-muted">(this profile)</span>` : ''}</span>
-+            <span class="eg-muted">
-+              ${p.tabCount} ${p.tabCount === 1 ? 'tab' : 'tabs'},
-+              ${p.sleepingTabCount} sleeping
-+            </span>
-+            <strong>${this.metricsAvailable_() ? `${p.memoryMb} MB` : ''}</strong>
++            <span class="mem-key ${s.shared ? 'mem-seg--shared' : ''}"
++                style="${s.style}" aria-hidden="true"></span>
++            ${s.name} <span class="eg-num mem-dim">${s.mbLabel}</span>
 +          </li>`)}
-+      </ul>` : html`
-+      <p class="eg-empty">No profiles are open.</p>`}
++      </ul>` : ''}
 +  </section>
 +
-+  <section class="eg-stack" aria-labelledby="sleeping-title">
-+    <h2 id="sleeping-title">Sleeping tabs</h2>
++  <div class="mem-grid">
++    <section class="eg-panel" aria-labelledby="profiles-title">
++      <h2 class="mem-h2" id="profiles-title">By profile</h2>
++      <ul class="mem-rows">
++        ${this.data_.metricsAvailable ? html`
++          <li class="mem-row">
++            <span class="mem-av mem-av--shared" aria-hidden="true"></span>
++            <div class="mem-row-main">
++              <div class="mem-row-top">
++                <span>Shared (browser, GPU, network)</span>
++                <span class="eg-num mem-dim">${this.sharedLabel_}</span>
++              </div>
++              <span class="mem-help">
++                Used by every profile; not counted twice
++              </span>
++            </div>
++          </li>` : ''}
++        ${this.rows_.map((r: MemoryRow) => html`
++          <li class="mem-row" style="${r.style}">
++            <span class="mem-av" aria-hidden="true">${r.initial}</span>
++            <div class="mem-row-main">
++              <div class="mem-row-top">
++                <span>${r.name}${r.isCurrent ? html`
++                  <span class="mem-dim">(this profile)</span>` : ''}</span>
++                <span class="eg-num mem-dim">${r.mbLabel}</span>
++              </div>
++              ${r.mbLabel ? html`
++                <div class="mem-meter" aria-hidden="true"><span></span></div>` :
++                ''}
++              <span class="mem-help">${r.tabsLabel}</span>
++            </div>
++          </li>`)}
++      </ul>
++      ${!this.rows_.length ? html`
++        <p class="eg-empty">No profiles are open.</p>` : ''}
++    </section>
++
++    <section class="eg-panel mem-settings" aria-labelledby="sleep-title">
++      <h2 class="mem-h2" id="sleep-title">How sleeping works</h2>
++
++      <div class="mem-field">
++        <label class="mem-label-row" for="budget">
++          <span>Memory budget</span>
++          <span class="eg-num">${this.budgetLabel_}</span>
++        </label>
++        <input id="budget" class="mem-range" type="range"
++            min="${this.budgetMinMb_}" max="${this.budgetMaxMb_}"
++            step="${this.budgetStepMb_}" .value="${String(this.budgetValue_)}"
++            aria-valuetext="${this.budgetLabel_}"
++            aria-describedby="budget-help"
++            @input="${this.onBudgetInput_}">
++        <span class="mem-help" id="budget-help">
++          Above the budget, the longest-idle tabs sleep first.
++        </span>
++      </div>
++
++      <div class="mem-field">
++        <span class="mem-label-row" id="awake-label">Tabs awake at once</span>
++        <div class="mem-seg-ctl" role="group" aria-labelledby="awake-label">
++          ${this.awakeChoices_.map((c: MemoryChoice) => html`
++            <button class="mem-choice" value="${c.value}"
++                aria-pressed="${c.on}"
++                @click="${this.onAwakeChoiceClick_}">${c.label}</button>`)}
++          <label class="mem-custom">
++            <span>Other</span>
++            <input class="eg-input mem-number" type="number" id="awake-custom"
++                min="${this.capMin_}" max="${this.capMax_}" step="1"
++                .value="${this.customCap_ ? String(this.data_.awakeCap) : ''}"
++                aria-invalid="${!!this.customCapError_}"
++                aria-describedby="awake-help"
++                @change="${this.onAwakeCustomChange_}">
++          </label>
++        </div>
++        <span class="mem-help" id="awake-help">
++          ${this.customCapError_ ? html`
++            <span class="eg-error">${this.customCapError_}</span>` : html`
++            Across every profile. The tab you are on always stays awake.`}
++        </span>
++      </div>
++
++      <div class="mem-field">
++        <span class="mem-label-row" id="idle-label">
++          Put idle tabs to sleep after
++        </span>
++        <div class="mem-seg-ctl" role="group" aria-labelledby="idle-label"
++            aria-describedby="idle-help">
++          ${this.idleChoices_.map((c: MemoryChoice) => html`
++            <button class="mem-choice" value="${c.value}"
++                aria-pressed="${c.on}"
++                @click="${this.onIdleChoiceClick_}">${c.label}</button>`)}
++        </div>
++        <span class="mem-help" id="idle-help">${this.batteryLine_}</span>
++      </div>
++
++      <div class="mem-field">
++        <span class="mem-label-row" id="never-label">Never put to sleep</span>
++        <ul class="mem-switches" aria-labelledby="never-label">
++          <li>
++            <button class="mem-switch-row" role="switch" aria-checked="true"
++                disabled aria-describedby="never-media-help">
++              <span class="mem-switch-text">
++                <span>Playing music or video</span>
++                <span class="mem-help" id="never-media-help">Always</span>
++              </span>
++              <span class="mem-switch" aria-hidden="true"></span>
++            </button>
++          </li>
++          <li>
++            <button class="mem-switch-row" role="switch" aria-checked="true"
++                disabled aria-describedby="never-calls-help">
++              <span class="mem-switch-text">
++                <span>Calls and screen sharing</span>
++                <span class="mem-help" id="never-calls-help">Always</span>
++              </span>
++              <span class="mem-switch" aria-hidden="true"></span>
++            </button>
++          </li>
++          <li>
++            <button class="mem-switch-row" role="switch" aria-checked="true"
++                disabled aria-describedby="never-forms-help">
++              <span class="mem-switch-text">
++                <span>Forms you are typing in</span>
++                <span class="mem-help" id="never-forms-help">Always</span>
++              </span>
++              <span class="mem-switch" aria-hidden="true"></span>
++            </button>
++          </li>
++          <li>
++            <button class="mem-switch-row" role="switch" id="never-pinned"
++                aria-checked="${this.data_.neverSleepPinned}"
++                @click="${this.onPinnedSwitchClick_}">
++              <span class="mem-switch-text">
++                <span>Pinned tabs</span>
++              </span>
++              <span class="mem-switch" aria-hidden="true"></span>
++            </button>
++          </li>
++        </ul>
++      </div>
++    </section>
++  </div>
++
++  <section class="eg-panel" aria-labelledby="sleeping-title">
++    <h2 class="mem-h2" id="sleeping-title">Sleeping tabs</h2>
 +    ${this.data_.sleepingTabs.length ? html`
-+      <ul class="eg-list">
++      <ul class="mem-rows">
 +        ${this.data_.sleepingTabs.map((t: SleepingTab) => html`
-+          <li class="eg-sleeping">
-+            <span>${t.title || t.host}</span>
-+            <span class="eg-muted">${t.host}</span>
-+            <span class="eg-muted">${this.profileName_(t.egProfileId)}</span>
++          <li class="mem-row eg-sleeping">
++            <span class="mem-av mem-av--tab eg-icon" aria-hidden="true"></span>
++            <div class="mem-row-main">
++              <span>${t.title || t.host}</span>
++              <span class="mem-help">${t.host}</span>
++            </div>
 +          </li>`)}
 +      </ul>` : html`
 +      <p class="eg-empty">
-+        No tabs are sleeping. Tabs you have not used for a while sleep on
-+        their own and wake when you open them.
++        No tabs in this profile are asleep. Tabs you have not used for a while
++        sleep on their own and wake when you open them.
 +      </p>`}
 +  </section>` : ''}
-+</main>`;
++</div>
++</eg-page-shell>
++<eg-toast></eg-toast>`;
 +  // clang-format on
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/memory/resources/app.ts
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,427 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+// chrome://eg-memory page (P3-17): memory per profile, sleeping tabs and the
-+// main action "Free memory now". One GetPageData() on load (rule W2); new
-+// numbers arrive on OnPageDataChanged, pushed by the browser.
++// chrome://eg-memory page (P3-17, build 6 R5/R7): the prototype's MEMORY
++// layout inside the shared page shell. Total against the budget, the split
++// by profile (the shared processes on their own line, B6-D25), the "How
++// sleeping works" settings (budget, awake cap, idle time, pinned tabs) and
++// the sleeping tabs. One GetPageData() on load (rule W2); new numbers arrive
++// on OnPageDataChanged, pushed by the browser.
++
++import '/eg-shared/rail/eg_page_shell.js';
++import '/eg-shared/rail/eg_toast.js';
 +
 +import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 +
@@ -1004,6 +1681,78 @@
 +import type {MemoryPageData, ProfileMemory} from './eg_pages.mojom-webui.js';
 +
 +export type LoadState = 'loading'|'ready'|'failed';
++
++// One part of the segmented bar and its legend entry.
++export interface MemorySegment {
++  name: string;
++  mbLabel: string;
++  // --eg-profile-color and --mem-share (0..1 of the bar).
++  style: string;
++  shared: boolean;
++}
++
++// One "By profile" row, computed from ProfileMemory.
++export interface MemoryRow {
++  id: string;
++  name: string;
++  initial: string;
++  isCurrent: boolean;
++  mbLabel: string;
++  // --eg-profile-color and --mem-share (0..1 of the largest profile).
++  style: string;
++  tabsLabel: string;
++}
++
++// One choice of a segmented control.
++export interface MemoryChoice {
++  value: number;
++  label: string;
++  on: boolean;
++}
++
++// The budget slider: 0.5 to 4 GB in 0.25 GB steps (brief L13). The browser
++// accepts 512 to 8192 MB.
++export const BUDGET_MIN_MB = 512;
++export const BUDGET_MAX_MB = 4096;
++export const BUDGET_STEP_MB = 256;
++// eg.memory.awake_cap range (eg_prefs.h kMemoryAwakeCapMin/Max).
++export const AWAKE_CAP_MIN = 2;
++export const AWAKE_CAP_MAX = 30;
++const AWAKE_CHOICES = [4, 6, 8, 12];
++const IDLE_CHOICES: Array<[number, string]> =
++    [[5, '5 min'], [15, '15 min'], [30, '30 min'], [60, '1 hour']];
++// Why 300 ms: dragging the slider sends one write when the hand stops, not
++// one per step.
++const BUDGET_DEBOUNCE_MS = 300;
++const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
++const SAVE_FAILED = 'That setting could not be saved. Try again.';
++
++// "750 MB", "1.25 GB", "2 GB".
++export function formatMb(mb: number): string {
++  if (mb < 1024) {
++    return `${mb} MB`;
++  }
++  return `${Number((mb / 1024).toFixed(2))} GB`;
++}
++
++function plural(n: number, one: string, many: string): string {
++  return `${n} ${n === 1 ? one : many}`;
++}
++
++// Why a custom property: the colour comes from the profile, and global.css
++// and app.css read it through --eg-profile-color.
++function colorStyle(color: string): string {
++  return COLOR_RE.test(color) ? `--eg-profile-color: ${color}; ` : '';
++}
++
++function shareStyle(mb: number, den: number): string {
++  return `--mem-share: ${Math.min(1, mb / Math.max(1, den)).toFixed(4)}`;
++}
++
++function initialOf(name: string): string {
++  const first = name.trim().charAt(0);
++  return first ? first.toUpperCase() : '?';
++}
 +
 +export class EgMemoryAppElement extends CrLitElement {
 +  static get is() {
@@ -1020,6 +1769,27 @@
 +      loadState_: {type: String},
 +      freeing_: {type: Boolean},
 +      status_: {type: String},
++      pendingBudgetMb_: {type: Number},
++      customCapError_: {type: String},
++      totalLabel_: {type: String},
++      budgetLabel_: {type: String},
++      stateLine_: {type: String},
++      sleepLine_: {type: String},
++      sharedLabel_: {type: String},
++      barLabel_: {type: String},
++      segments_: {type: Array},
++      rows_: {type: Array},
++      awakeChoices_: {type: Array},
++      idleChoices_: {type: Array},
++      batteryLine_: {type: String},
++      showBudget_: {type: Boolean},
++      customCap_: {type: Boolean},
++      budgetValue_: {type: Number},
++      budgetMinMb_: {type: Number},
++      budgetMaxMb_: {type: Number},
++      budgetStepMb_: {type: Number},
++      capMin_: {type: Number},
++      capMax_: {type: Number},
 +    };
 +  }
 +
@@ -1027,11 +1797,37 @@
 +  protected accessor loadState_: LoadState = 'loading';
 +  protected accessor freeing_: boolean = false;
 +  protected accessor status_: string = '';
-+  private listenerId_: number|null = null;
++  // While the slider moves: the value being chosen, shown instead of the
++  // stored one until the browser answers.
++  protected accessor pendingBudgetMb_: number|null = null;
++  protected accessor customCapError_: string = '';
 +
-+  // Why light DOM: the shared classes of design/global.css (eg-btn, eg-list,
-+  // eg-panel ...) must reach the page's markup (rule B7: tokens + global.css
-+  // only, no page-local colours).
++  // Computed in computeLabels_ so the template only reads fields.
++  protected accessor totalLabel_: string = '';
++  protected accessor budgetLabel_: string = '';
++  protected accessor stateLine_: string = '';
++  protected accessor sleepLine_: string = '';
++  protected accessor sharedLabel_: string = '';
++  protected accessor barLabel_: string = '';
++  protected accessor segments_: MemorySegment[] = [];
++  protected accessor rows_: MemoryRow[] = [];
++  protected accessor awakeChoices_: MemoryChoice[] = [];
++  protected accessor idleChoices_: MemoryChoice[] = [];
++  protected accessor batteryLine_: string = '';
++  protected accessor showBudget_: boolean = false;
++  protected accessor customCap_: boolean = false;
++  protected accessor budgetValue_: number = 0;
++  protected accessor budgetMinMb_: number = BUDGET_MIN_MB;
++  protected accessor budgetMaxMb_: number = BUDGET_MAX_MB;
++  protected accessor budgetStepMb_: number = BUDGET_STEP_MB;
++  protected accessor capMin_: number = AWAKE_CAP_MIN;
++  protected accessor capMax_: number = AWAKE_CAP_MAX;
++  private listenerId_: number|null = null;
++  private budgetTimer_: number|null = null;
++
++  // Why light DOM: the shared classes of global.css (eg-btn, eg-list,
++  // eg-panel ...) and app.css must reach the page's markup, which is slotted
++  // into <eg-page-shell> (rule B7: tokens + global.css only).
 +  override createRenderRoot() {
 +    return this;
 +  }
@@ -1054,11 +1850,94 @@
 +          this.listenerId_);
 +      this.listenerId_ = null;
 +    }
++    if (this.budgetTimer_ !== null) {
++      clearTimeout(this.budgetTimer_);
++      this.budgetTimer_ = null;
++    }
 +  }
 +
 +  private onData_(data: MemoryPageData) {
-+    this.data_ = data;
++    this.setData_(data);
 +    this.loadState_ = 'ready';
++  }
++
++  // Computes every label, then sets data_ (one render for all of them).
++  private setData_(data: MemoryPageData) {
++    this.computeLabels_(data);
++    this.data_ = data;
++  }
++
++  private computeLabels_(data: MemoryPageData) {
++    const budgetMb = this.pendingBudgetMb_ ?? data.budgetMb;
++    this.budgetValue_ = budgetMb;
++    // Why: a stored budget above 4 GB (import, up to 8 GB) must not be
++    // pinned to 4 GB and overwritten by the first arrow key.
++    this.budgetMaxMb_ = Math.max(BUDGET_MAX_MB, budgetMb);
++    this.showBudget_ = data.budgetEnabled && budgetMb > 0;
++    this.totalLabel_ = formatMb(data.totalMb);
++    this.budgetLabel_ = formatMb(budgetMb);
++    const ratio = this.showBudget_ ? data.totalMb / budgetMb : 0;
++    if (!this.showBudget_) {
++      this.stateLine_ = 'No memory budget is set';
++    } else if (ratio > 1) {
++      this.stateLine_ = 'Over budget, so idle tabs are going to sleep';
++    } else if (ratio > 0.9) {
++      this.stateLine_ = 'Close to your budget';
++    } else {
++      this.stateLine_ = 'Within budget';
++    }
++    const asleep = data.profiles.reduce(
++        (sum: number, p: ProfileMemory) => sum + p.sleepingTabCount, 0);
++    this.sleepLine_ = `${plural(asleep, 'tab', 'tabs')} asleep, ` +
++        `${data.awakeTabCount} of ${data.awakeCap} awake`;
++    this.sharedLabel_ = `${data.sharedMb} MB`;
++
++    // Why max(total, budget): under the budget the bar shows the free room;
++    // over it, the parts fill the whole bar.
++    const den = Math.max(data.totalMb, this.showBudget_ ? budgetMb : 0);
++    const segments: MemorySegment[] = [{
++      name: 'Shared',
++      mbLabel: `${data.sharedMb} MB`,
++      style: shareStyle(data.sharedMb, den),
++      shared: true,
++    }];
++    for (const p of data.profiles) {
++      if (p.memoryMb > 0) {
++        segments.push({
++          name: p.name,
++          mbLabel: `${p.memoryMb} MB`,
++          style: colorStyle(p.color) + shareStyle(p.memoryMb, den),
++          shared: false,
++        });
++      }
++    }
++    this.segments_ = segments;
++    this.barLabel_ = 'Memory by part: ' +
++        segments.map((s: MemorySegment) => `${s.name} ${s.mbLabel}`)
++            .join(', ');
++
++    const maxMb =
++        Math.max(0, ...data.profiles.map((p: ProfileMemory) => p.memoryMb));
++    this.rows_ = data.profiles.map((p: ProfileMemory) => {
++      const awake = Math.max(0, p.tabCount - p.sleepingTabCount);
++      return {
++        id: p.egProfileId,
++        name: p.name,
++        initial: initialOf(p.name),
++        isCurrent: p.isCurrent,
++        mbLabel: data.metricsAvailable ? `${p.memoryMb} MB` : '',
++        style: colorStyle(p.color) + shareStyle(p.memoryMb, maxMb),
++        tabsLabel: `${awake} awake, ${p.sleepingTabCount} asleep`,
++      };
++    });
++
++    this.awakeChoices_ = AWAKE_CHOICES.map(
++        (v: number) => ({value: v, label: String(v), on: data.awakeCap === v}));
++    this.customCap_ = !AWAKE_CHOICES.includes(data.awakeCap);
++    this.idleChoices_ = IDLE_CHOICES.map(
++        ([v, label]) => ({value: v, label, on: data.idleSleepMin === v}));
++    this.batteryLine_ = `On battery, after ${
++        plural(data.batterySleepMin, 'minute', 'minutes')}.`;
 +  }
 +
 +  protected async onFreeMemoryClick_() {
@@ -1067,53 +1946,137 @@
 +    }
 +    this.freeing_ = true;
 +    this.status_ = '';
++    let message = '';
 +    try {
 +      const {tabsSlept} =
 +          await MemoryBrowserProxy.getInstance().handler.freeMemoryNow();
-+      this.status_ = tabsSlept === 0 ?
++      message = tabsSlept === 0 ?
 +          'No tabs could sleep right now.' :
 +          `${tabsSlept} ${tabsSlept === 1 ? 'tab is' : 'tabs are'} now ` +
-+              'sleeping. New numbers follow in a moment.';
++              'asleep. New numbers follow in a moment.';
 +    } catch (e) {
-+      this.status_ = 'Could not free memory. Try again.';
++      message = 'Could not free memory. Try again.';
 +    } finally {
 +      this.freeing_ = false;
 +    }
++    this.showToast_(message);
 +  }
 +
-+  // "high" from 80% of the budget, "over" above it (global.css eg-meter).
-+  protected meterLevel_(): string {
-+    const data = this.data_;
-+    if (!data || !data.budgetMb) {
-+      return '';
++  // Why a fallback: the status line still says it when the toast element is
++  // missing (the shared rail pak failed to load).
++  private showToast_(message: string) {
++    const toast = this.querySelector('eg-toast');
++    if (toast) {
++      toast.show(message);
++    } else {
++      this.status_ = message;
 +    }
-+    const ratio = data.totalMb / data.budgetMb;
-+    return ratio > 1 ? 'over' : ratio >= 0.8 ? 'high' : '';
 +  }
 +
-+  protected meterScale_(): string {
-+    const data = this.data_;
-+    if (!data || !data.budgetMb) {
-+      return 'scaleX(0)';
++  protected onBudgetInput_(e: Event) {
++    const value = Number((e.target as HTMLInputElement).value);
++    if (!Number.isFinite(value)) {
++      return;
 +    }
-+    return `scaleX(${Math.min(1, data.totalMb / data.budgetMb)})`;
++    this.pendingBudgetMb_ = value;
++    if (this.data_) {
++      this.setData_({...this.data_});
++    }
++    if (this.budgetTimer_ !== null) {
++      clearTimeout(this.budgetTimer_);
++    }
++    this.budgetTimer_ = setTimeout(() => {
++      this.budgetTimer_ = null;
++      this.commitBudget_(value);
++    }, BUDGET_DEBOUNCE_MS);
 +  }
 +
-+  protected metricsAvailable_(): boolean {
-+    return !!this.data_ && this.data_.metricsAvailable;
++  private async commitBudget_(mb: number) {
++    let ok = false;
++    try {
++      ({success: ok} =
++           await MemoryBrowserProxy.getInstance().handler.setBudgetMb(mb));
++    } catch (e) {
++      ok = false;
++    }
++    // Why only when it is still this value: a newer drag keeps its own.
++    if (this.pendingBudgetMb_ === mb && this.budgetTimer_ === null) {
++      this.pendingBudgetMb_ = null;
++      if (this.data_) {
++        this.setData_(ok ? {...this.data_, budgetMb: mb} : {...this.data_});
++      }
++    }
++    if (!ok) {
++      this.showToast_(SAVE_FAILED);
++    }
 +  }
 +
-+  protected profileName_(egProfileId: string): string {
-+    const profile = this.data_?.profiles.find(
-+        (p: ProfileMemory) => p.egProfileId === egProfileId);
-+    return profile ? profile.name : '';
++  protected async onAwakeChoiceClick_(e: Event) {
++    const value = Number((e.currentTarget as HTMLButtonElement).value);
++    this.customCapError_ = '';
++    await this.saveAwakeCap_(value);
 +  }
 +
-+  // Why a custom property: the dot colour comes from the profile, and
-+  // global.css reads it through --eg-profile-color.
-+  protected dotStyle_(color: string): string {
-+    return /^#[0-9a-fA-F]{6}$/.test(color) ? `--eg-profile-color: ${color}` :
-+                                            '';
++  protected async onAwakeCustomChange_(e: Event) {
++    const value = Number((e.target as HTMLInputElement).value);
++    if (!Number.isInteger(value) || value < AWAKE_CAP_MIN ||
++        value > AWAKE_CAP_MAX) {
++      this.customCapError_ =
++          `Enter a whole number from ${AWAKE_CAP_MIN} to ${AWAKE_CAP_MAX}.`;
++      return;
++    }
++    this.customCapError_ = '';
++    await this.saveAwakeCap_(value);
++  }
++
++  private async saveAwakeCap_(cap: number) {
++    let ok = false;
++    try {
++      ({success: ok} =
++           await MemoryBrowserProxy.getInstance().handler.setAwakeCap(cap));
++    } catch (e) {
++      ok = false;
++    }
++    this.applySaved_(ok, {awakeCap: cap});
++  }
++
++  protected async onIdleChoiceClick_(e: Event) {
++    const value = Number((e.currentTarget as HTMLButtonElement).value);
++    let ok = false;
++    try {
++      ({success: ok} =
++           await MemoryBrowserProxy.getInstance().handler.setIdleSleepMin(
++               value));
++    } catch (e) {
++      ok = false;
++    }
++    this.applySaved_(ok, {idleSleepMin: value});
++  }
++
++  protected async onPinnedSwitchClick_() {
++    if (!this.data_) {
++      return;
++    }
++    const never = !this.data_.neverSleepPinned;
++    let ok = false;
++    try {
++      ({success: ok} =
++           await MemoryBrowserProxy.getInstance().handler.setNeverSleepPinned(
++               never));
++    } catch (e) {
++      ok = false;
++    }
++    this.applySaved_(ok, {neverSleepPinned: never});
++  }
++
++  // Shows a saved value at once; the browser's push follows with the same.
++  private applySaved_(ok: boolean, change: Partial<MemoryPageData>) {
++    if (ok && this.data_) {
++      this.setData_({...this.data_, ...change});
++    }
++    if (!ok) {
++      this.showToast_(SAVE_FAILED);
++    }
 +  }
 +}
 +
@@ -1168,7 +2131,7 @@
 +let instance: MemoryBrowserProxy|null = null;
 --- /dev/null
 +++ b/chrome/browser/eg/webui/memory/resources/eg_memory.html
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,16 @@
 +<!doctype html>
 +<html dir="ltr" lang="en">
 +  <head>
@@ -1178,6 +2141,7 @@
 +    <title>Memory</title>
 +    <link rel="stylesheet" href="eg-shared/tokens.css">
 +    <link rel="stylesheet" href="eg-shared/global.css">
++    <link rel="stylesheet" href="app.css">
 +  </head>
 +  <body>
 +    <eg-memory-app></eg-memory-app>

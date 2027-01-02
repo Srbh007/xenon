@@ -50,6 +50,15 @@ class EgMemoryPageHandler : public mojom::MemoryPageHandler,
   // mojom::MemoryPageHandler:
   void GetPageData(GetPageDataCallback callback) override;
   void FreeMemoryNow(FreeMemoryNowCallback callback) override;
+  // The "How sleeping works" settings (build 6, R5). Each checks its range,
+  // writes Local State, answers false when the value is out of range or the
+  // pref can't be set (missing or managed), and then pushes fresh numbers.
+  void SetBudgetMb(uint32_t mb, SetBudgetMbCallback callback) override;
+  void SetAwakeCap(uint32_t cap, SetAwakeCapCallback callback) override;
+  void SetIdleSleepMin(uint32_t minutes,
+                       SetIdleSleepMinCallback callback) override;
+  void SetNeverSleepPinned(bool never,
+                           SetNeverSleepPinnedCallback callback) override;
 
   // content::WebContentsObserver:
   void OnVisibilityChanged(content::Visibility visibility) override;
@@ -63,6 +72,9 @@ class EgMemoryPageHandler : public mojom::MemoryPageHandler,
   // Starts the fallback timer unless the source pushes or the tab is hidden.
   void UpdateTimer();
   void OnPushSnapshot(mojom::MemoryPageDataPtr data);
+  // Writes an int Local State pref in [min, max]; false when out of range
+  // or not user-modifiable.
+  bool SetLocalStateInt(const char* path, uint32_t value, int min, int max);
 
   mojo::Receiver<mojom::MemoryPageHandler> receiver_;
   mojo::Remote<mojom::MemoryPage> page_;

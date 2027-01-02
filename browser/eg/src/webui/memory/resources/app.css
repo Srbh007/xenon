@@ -1,0 +1,363 @@
+/* Copyright 2026 Electro Global. All rights reserved.
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file. */
+
+/* chrome://eg-memory: the prototype's MEMORY layout (build 6, R7). Loaded
+   by eg_memory.html after tokens.css and global.css; the page renders in
+   light DOM and is slotted into <eg-page-shell>, so these rules reach it.
+   Tokens only (rule W1). --mem-share (0..1) and --eg-profile-color are set
+   per element by app.ts. */
+
+.mem > * + * {
+  margin-top: var(--eg-space-5);
+}
+
+.mem-head .mem-title {
+  margin-bottom: var(--eg-space-2);
+}
+
+.mem-lede {
+  margin: 0;
+  max-width: 64ch;
+  color: var(--eg-text-muted);
+  font-size: var(--eg-size-2);
+}
+
+.mem-status {
+  margin: 0;
+  color: var(--eg-text-muted);
+  font-size: var(--eg-size-1);
+}
+
+.mem-status:empty {
+  display: none;
+}
+
+.mem-h2 {
+  margin-bottom: var(--eg-space-4);
+}
+
+/* Top panel: total, state line, Free memory now, segmented bar. */
+.mem-top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--eg-space-4);
+}
+
+.mem-total {
+  margin: 0;
+  font-size: var(--eg-size-4);
+  font-weight: var(--eg-weight-display);
+  line-height: var(--eg-line-height-4);
+  letter-spacing: var(--eg-tracking-4);
+}
+
+.mem-of {
+  color: var(--eg-text-muted);
+  font-size: var(--eg-size-3);
+  font-weight: var(--eg-weight-medium);
+  letter-spacing: var(--eg-tracking-3);
+}
+
+.mem-line {
+  margin: var(--eg-space-2) 0 0;
+  color: var(--eg-text-muted);
+  font-size: var(--eg-size-2);
+}
+
+.mem-free {
+  min-height: var(--eg-touch-min);
+}
+
+.mem-bar {
+  display: flex;
+  gap: var(--eg-space-half);
+  block-size: var(--eg-size-dot);
+  margin-top: var(--eg-space-5);
+  overflow: hidden;
+  background: var(--eg-fill-3);
+  border-radius: var(--eg-radius-full);
+}
+
+.mem-seg {
+  flex: 0 0 calc(var(--mem-share, 0) * 100%);
+  background: var(--eg-profile-color, var(--eg-accent));
+}
+
+.mem-seg--shared {
+  background: var(--eg-text-subtle);
+}
+
+.mem-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--eg-space-2) var(--eg-space-4);
+  margin: var(--eg-space-3) 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--eg-text-muted);
+  font-size: var(--eg-size-1);
+}
+
+.mem-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--eg-space-2);
+}
+
+.mem-key {
+  inline-size: var(--eg-space-2);
+  block-size: var(--eg-space-2);
+  border-radius: var(--eg-radius-full);
+  background: var(--eg-profile-color, var(--eg-accent));
+}
+
+.mem-key.mem-seg--shared {
+  background: var(--eg-text-subtle);
+}
+
+.mem-dim {
+  color: var(--eg-text-subtle);
+}
+
+/* Two panels side by side; one column on a narrow window. */
+.mem-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--eg-size-grid-min)), 1fr));
+  gap: var(--eg-space-5);
+  align-items: start;
+}
+
+/* Rows: By profile and Sleeping tabs. */
+.mem-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mem-row {
+  display: flex;
+  align-items: center;
+  gap: var(--eg-space-3);
+  min-height: var(--eg-row-height);
+  padding: var(--eg-space-2) 0;
+}
+
+.mem-row + .mem-row {
+  border-top: 1px solid var(--eg-border);
+}
+
+.mem-av {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--eg-control-height-sm);
+  block-size: var(--eg-control-height-sm);
+  border-radius: var(--eg-radius-full);
+  background: var(--eg-profile-color, var(--eg-accent));
+  color: var(--eg-on-accent);
+  font-size: var(--eg-size-1);
+  font-weight: var(--eg-weight-strong);
+}
+
+.mem-av--shared,
+.mem-av--tab {
+  background: var(--eg-fill-4);
+}
+
+.eg-sleeping .mem-av--tab {
+  opacity: .6;
+}
+
+.mem-row-main {
+  display: grid;
+  flex: 1;
+  gap: var(--eg-space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mem-row-top {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--eg-space-3);
+}
+
+.mem-meter {
+  block-size: var(--eg-size-meter);
+  overflow: hidden;
+  background: var(--eg-fill-3);
+  border-radius: var(--eg-radius-full);
+}
+
+.mem-meter > span {
+  display: block;
+  block-size: 100%;
+  background: var(--eg-profile-color, var(--eg-accent));
+  transform: scaleX(var(--mem-share, 0));
+  transform-origin: left;
+  transition: transform var(--eg-motion-normal) var(--eg-ease);
+}
+
+.mem-help {
+  color: var(--eg-text-subtle);
+  font-size: var(--eg-size-1);
+  line-height: var(--eg-line-height-1);
+}
+
+/* How sleeping works. */
+.mem-settings .mem-field + .mem-field {
+  margin-top: var(--eg-space-5);
+}
+
+.mem-field {
+  display: grid;
+  gap: var(--eg-space-2);
+}
+
+.mem-label-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--eg-space-3);
+  font-size: var(--eg-size-2);
+}
+
+.mem-range {
+  inline-size: 100%;
+  min-block-size: var(--eg-touch-min);
+  margin: 0;
+  accent-color: var(--eg-accent);
+}
+
+.mem-seg-ctl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--eg-space-2);
+}
+
+.mem-choice {
+  min-block-size: var(--eg-touch-min);
+  min-inline-size: var(--eg-touch-min);
+  padding: 0 var(--eg-space-4);
+  border: 1px solid var(--eg-border);
+  border-radius: var(--eg-radius-full);
+  background: var(--eg-fill-1);
+  color: var(--eg-text);
+  font: inherit;
+  font-size: var(--eg-size-1);
+  font-weight: var(--eg-weight-strong);
+  cursor: pointer;
+  transition: transform var(--eg-motion-fast) var(--eg-ease);
+}
+
+.mem-choice:hover {
+  background: var(--eg-fill-3);
+}
+
+.mem-choice:active {
+  transform: scale(.97);
+}
+
+.mem-choice[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--eg-accent);
+  color: var(--eg-on-accent);
+}
+
+.mem-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--eg-space-2);
+  font-size: var(--eg-size-1);
+}
+
+.mem-number {
+  inline-size: calc(var(--eg-touch-min) * 2);
+  min-block-size: var(--eg-touch-min);
+}
+
+.mem-switches {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mem-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--eg-space-3);
+  inline-size: 100%;
+  min-block-size: var(--eg-row-height);
+  padding: var(--eg-space-2) 0;
+  border: 0;
+  background: none;
+  color: var(--eg-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.mem-switches li + li {
+  border-top: 1px solid var(--eg-border);
+}
+
+.mem-switch-row:disabled {
+  cursor: default;
+}
+
+.mem-switch-text {
+  display: grid;
+  gap: var(--eg-space-1);
+}
+
+/* The switch: a pill track with a knob that moves with transform. */
+.mem-switch {
+  position: relative;
+  flex: none;
+  inline-size: var(--eg-control-height);
+  block-size: var(--eg-space-5);
+  border-radius: var(--eg-radius-full);
+  background: var(--eg-fill-4);
+}
+
+.mem-switch::after {
+  position: absolute;
+  inset-block-start: var(--eg-space-half);
+  inset-inline-start: var(--eg-space-half);
+  inline-size: var(--eg-space-4);
+  block-size: var(--eg-space-4);
+  border-radius: var(--eg-radius-full);
+  background: var(--eg-surface);
+  box-shadow: var(--eg-shadow-sm);
+  content: '';
+  transition: transform var(--eg-motion-fast) var(--eg-ease);
+}
+
+.mem-switch-row[aria-checked='true'] .mem-switch {
+  background: var(--eg-accent);
+}
+
+.mem-switch-row[aria-checked='true'] .mem-switch::after {
+  transform: translateX(var(--eg-space-4));
+}
+
+.mem-switch-row:disabled .mem-switch {
+  opacity: .6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mem-meter > span,
+  .mem-choice,
+  .mem-switch::after {
+    transition: none;
+  }
+
+  .mem-choice:active {
+    transform: none;
+  }
+}
