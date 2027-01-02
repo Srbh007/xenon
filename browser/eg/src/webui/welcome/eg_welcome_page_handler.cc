@@ -184,8 +184,12 @@ void EgWelcomePageHandler::OnSources(GetChromeProfilesCallback callback,
   out.reserve(sources.size());
   for (ChromeSource& source : sources) {
     known_ids_.insert(source.source_id);
-    out.push_back(eg::mojom::ChromeProfileSource::New(
-        std::move(source.source_id), std::move(source.name)));
+    auto item = eg::mojom::ChromeProfileSource::New();
+    item->source_id = std::move(source.source_id);
+    item->name = std::move(source.name);
+    // Build 6 (D11): the Google e-mail shown under the profile, or "".
+    item->email = std::move(source.email);
+    out.push_back(std::move(item));
   }
   std::move(callback).Run(std::move(out));
 }

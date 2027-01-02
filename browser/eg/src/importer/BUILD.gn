@@ -34,6 +34,39 @@ source_set("readers") {
   ]
 }
 
+# Build 6 (D11): the Google e-mail, name and local photo of imported Chrome
+# profiles, and the one-time backfill for profiles imported before. Its own
+# target so //chrome/browser/eg/startup can call the backfill without the
+# whole import job.
+source_set("email_backfill") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_chrome_email_backfill.cc",
+    "eg_chrome_email_backfill.h",
+  ]
+  public_deps = [
+    ":readers",
+    "//base",
+    "//skia",
+  ]
+  deps = [
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/google_account:avatar_setter",
+    "//chrome/browser/eg/google_account:meta",
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_util",
+    "//chrome/browser/profiles/keep_alive",
+    "//chrome/common/importer",
+    "//components/prefs",
+    "//content/public/browser",
+    "//ui/gfx",
+    "//ui/gfx/codec",
+  ]
+}
+
 source_set("importer") {
   # Why: only chrome/browser code may depend on these EG internals.
   visibility = [ "//chrome/browser/*" ]
@@ -46,9 +79,11 @@ source_set("importer") {
     "//base",
   ]
   deps = [
+    ":email_backfill",
     "//chrome/browser:browser_process",
     "//chrome/browser/autofill",
     "//chrome/browser/bookmarks",
+    "//chrome/browser/eg/google_account:meta",
     "//chrome/browser/eg/prefs",
     "//chrome/browser/history",
     "//chrome/browser/importer",
@@ -80,13 +115,17 @@ source_set("unit_tests") {
   testonly = true
   sources = [ "eg_chrome_import_unittest.cc" ]
   deps = [
+    ":email_backfill",
     ":readers",
     "//base",
+    "//chrome/browser/eg/google_account:meta",
     "//components/autofill/core/browser",
     "//components/password_manager/core/browser:password_form",
     "//components/password_manager/core/browser/import:csv",
+    "//skia",
     "//sql",
     "//testing/gtest",
+    "//ui/gfx/codec",
     "//url",
   ]
 }

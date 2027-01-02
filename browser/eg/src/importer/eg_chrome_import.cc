@@ -31,7 +31,9 @@
 #include "chrome/browser/autofill/personal_data_manager_factory.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/eg/google_account/eg_google_account_meta.h"
 #include "chrome/browser/eg/importer/eg_chrome_addresses.h"
+#include "chrome/browser/eg/importer/eg_chrome_email_backfill.h"
 #include "chrome/browser/eg/importer/eg_chrome_import_meta.h"
 #include "chrome/browser/eg/importer/eg_chrome_passwords.h"
 #include "chrome/browser/eg/prefs/eg_prefs.h"
@@ -433,8 +435,35 @@ class ChromeImportJob : public ::importer::ImporterProgressObserver,
       update->EnsureDict(result_.eg_profile_id)
           ->Set(importer::kImportedFromKey, current_.source.source_id);
     }
+    // Build 6 (D11): the Chrome profile's Google account, so the user sees
+    // which e-mail to sign in with. Nothing is written when it has none.
+    google_account::WriteGoogleIdentity(
+        *g_browser_process->local_state(), result_.eg_profile_id,
+        current_.source.email, current_.source.gaia_name,
+        current_.source.gaia_given_name);
     CountSteps(result_.eg_profile_id);
     StepDone();
+    StartPictureImport();
+  }
+
+  // Chrome's local account photo becomes the profile's Google avatar
+  // (decoded on the thread pool); then the browser data.
+  void StartPictureImport() {
+    if (current_.source.picture_path.empty()) {
+      StartBrowserDataImport();
+      return;
+    }
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, kBlockingTraits,
+        base::BindOnce(&importer::ReadChromePicture,
+                       current_.source.picture_path),
+        base::BindOnce(&ChromeImportJob::OnPictureRead,
+                       weak_factory_.GetWeakPtr()));
+  }
+
+  void OnPictureRead(SkBitmap bitmap) {
+    // Why no failure: a missing or bad photo leaves the default avatar.
+    importer::ApplyChromePicture(profile_, bitmap);
     StartBrowserDataImport();
   }
 

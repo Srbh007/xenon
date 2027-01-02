@@ -14,7 +14,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/importer/BUILD.gn
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,131 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -51,6 +51,39 @@
 +  ]
 +}
 +
++# Build 6 (D11): the Google e-mail, name and local photo of imported Chrome
++# profiles, and the one-time backfill for profiles imported before. Its own
++# target so //chrome/browser/eg/startup can call the backfill without the
++# whole import job.
++source_set("email_backfill") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_chrome_email_backfill.cc",
++    "eg_chrome_email_backfill.h",
++  ]
++  public_deps = [
++    ":readers",
++    "//base",
++    "//skia",
++  ]
++  deps = [
++    "//chrome/browser:browser_process",
++    "//chrome/browser/eg/google_account:avatar_setter",
++    "//chrome/browser/eg/google_account:meta",
++    "//chrome/browser/eg/prefs",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/profiles:profile_util",
++    "//chrome/browser/profiles/keep_alive",
++    "//chrome/common/importer",
++    "//components/prefs",
++    "//content/public/browser",
++    "//ui/gfx",
++    "//ui/gfx/codec",
++  ]
++}
++
 +source_set("importer") {
 +  # Why: only chrome/browser code may depend on these EG internals.
 +  visibility = [ "//chrome/browser/*" ]
@@ -63,9 +96,11 @@
 +    "//base",
 +  ]
 +  deps = [
++    ":email_backfill",
 +    "//chrome/browser:browser_process",
 +    "//chrome/browser/autofill",
 +    "//chrome/browser/bookmarks",
++    "//chrome/browser/eg/google_account:meta",
 +    "//chrome/browser/eg/prefs",
 +    "//chrome/browser/history",
 +    "//chrome/browser/importer",
@@ -97,13 +132,17 @@
 +  testonly = true
 +  sources = [ "eg_chrome_import_unittest.cc" ]
 +  deps = [
++    ":email_backfill",
 +    ":readers",
 +    "//base",
++    "//chrome/browser/eg/google_account:meta",
 +    "//components/autofill/core/browser",
 +    "//components/password_manager/core/browser:password_form",
 +    "//components/password_manager/core/browser/import:csv",
++    "//skia",
 +    "//sql",
 +    "//testing/gtest",
++    "//ui/gfx/codec",
 +    "//url",
 +  ]
 +}
@@ -306,8 +345,372 @@
 +
 +#endif  // CHROME_BROWSER_EG_IMPORTER_EG_CHROME_ADDRESSES_H_
 --- /dev/null
++++ b/chrome/browser/eg/importer/eg_chrome_email_backfill.cc
+@@ -0,0 +1,275 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/importer/eg_chrome_email_backfill.h"
++
++#include <algorithm>
++#include <array>
++#include <memory>
++#include <utility>
++
++#include "base/check.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/location.h"
++#include "base/task/single_thread_task_runner.h"
++#include "base/task/thread_pool.h"
++#include "base/threading/scoped_blocking_call.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/google_account/eg_google_account_meta.h"
++#include "chrome/browser/eg/google_account/eg_google_avatar_setter.h"
++#include "chrome/browser/eg/importer/eg_chrome_import_meta.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
++#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
++#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/common/importer/chrome_importer_utils.h"
++#include "chrome/common/importer/importer_constants.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/browser_thread.h"
++#include "ui/gfx/codec/png_codec.h"
++#include "ui/gfx/image/image.h"
++
++namespace eg::importer {
++
++BackfillItem::BackfillItem() = default;
++BackfillItem::BackfillItem(const BackfillItem&) = default;
++BackfillItem& BackfillItem::operator=(const BackfillItem&) = default;
++BackfillItem::~BackfillItem() = default;
++
++namespace {
++
++// Why a process flag next to the pref: the startup hook
++// (StartupBrowserCreator::LaunchBrowserForLastProfiles) runs for every
++// command line, and a second run must not start while the first reads.
++bool g_backfill_started = false;
++
++constexpr base::TaskTraits kBackfillTraits = {
++    base::MayBlock(), base::TaskPriority::BEST_EFFORT,
++    base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN};
++
++// The 8-byte PNG signature, then the IHDR chunk (length, "IHDR", width,
++// height, big-endian).
++constexpr std::array<uint8_t, 8> kPngSignature = {0x89, 'P',  'N',  'G',
++                                                  0x0D, 0x0A, 0x1A, 0x0A};
++constexpr size_t kPngHeaderBytes = 24;
++
++uint32_t ReadBigEndian32(base::span<const uint8_t> bytes, size_t offset) {
++  return (static_cast<uint32_t>(bytes[offset]) << 24) |
++         (static_cast<uint32_t>(bytes[offset + 1]) << 16) |
++         (static_cast<uint32_t>(bytes[offset + 2]) << 8) |
++         static_cast<uint32_t>(bytes[offset + 3]);
++}
++
++// Chrome's identities, read on the thread pool. Empty when Chrome is not
++// installed.
++std::map<std::string, ChromeIdentity> ReadIdentitiesOnDisk() {
++  const base::FilePath user_data_dir = GetChromeUserDataFolder();
++  if (user_data_dir.empty()) {
++    return {};
++  }
++  return ReadChromeIdentities(
++      user_data_dir.AppendASCII(kChromeLocalStateFile));
++}
++
++// One photo still to apply.
++struct PictureJob {
++  base::FilePath picture_path;
++  base::FilePath profile_path;
++};
++
++void ApplyNextPicture(std::vector<PictureJob> jobs);
++
++void ReleaseKeepAlive(std::unique_ptr<ScopedProfileKeepAlive> keep_alive) {}
++
++void OnBackfillProfileLoaded(std::vector<PictureJob> jobs,
++                             SkBitmap bitmap,
++                             Profile* profile) {
++  if (profile && !g_browser_process->IsShuttingDown()) {
++    // Why a keep-alive: it clears Chromium's wait-for-first-window hold, so
++    // a profile loaded only for its photo unloads again once it is released
++    // (next task, after the avatar write was queued).
++    auto keep_alive = std::make_unique<ScopedProfileKeepAlive>(
++        profile, ProfileKeepAliveOrigin::kProfileCreationFlow);
++    ApplyChromePicture(profile, bitmap);
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(&ReleaseKeepAlive, std::move(keep_alive)));
++  }
++  ApplyNextPicture(std::move(jobs));
++}
++
++void OnBackfillPictureRead(std::vector<PictureJob> jobs,
++                           base::FilePath profile_path,
++                           SkBitmap bitmap) {
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  if (bitmap.isNull() || !profile_manager ||
++      g_browser_process->IsShuttingDown()) {
++    ApplyNextPicture(std::move(jobs));
++    return;
++  }
++  // Why no keep-alive for a loaded profile: adding and dropping one would
++  // clear Chromium's first-window hold and could unload a windowless profile
++  // someone else holds (the picker opening it, a locked profile).
++  if (Profile* loaded = profile_manager->GetProfileByPath(profile_path)) {
++    ApplyChromePicture(loaded, bitmap);
++    ApplyNextPicture(std::move(jobs));
++    return;
++  }
++  // Why bind the rest of the queue: one profile loads at a time. The
++  // callback also runs (with nullptr) when the profile is gone.
++  profile_manager->LoadProfileByPath(
++      profile_path, /*incognito=*/false,
++      base::BindOnce(&OnBackfillProfileLoaded, std::move(jobs),
++                     std::move(bitmap)));
++}
++
++// Applies the photos one after another, so at most one extra profile is
++// loaded at a time.
++void ApplyNextPicture(std::vector<PictureJob> jobs) {
++  if (jobs.empty() || g_browser_process->IsShuttingDown()) {
++    return;
++  }
++  PictureJob job = std::move(jobs.back());
++  jobs.pop_back();
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE, kBackfillTraits,
++      base::BindOnce(&ReadChromePicture, job.picture_path),
++      base::BindOnce(&OnBackfillPictureRead, std::move(jobs),
++                     job.profile_path));
++}
++
++void OnIdentitiesRead(std::map<std::string, ChromeIdentity> identities) {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  PrefService* local_state = g_browser_process->local_state();
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  if (!local_state || !profile_manager ||
++      g_browser_process->IsShuttingDown()) {
++    // Why no pref here: nothing was written; the next start tries again.
++    g_backfill_started = false;
++    return;
++  }
++  // Copy: WriteGoogleIdentity() changes the dict being read.
++  const base::DictValue meta =
++      local_state->GetDict(pref_names::kProfiles).Clone();
++  std::vector<BackfillItem> items = ComputeBackfill(meta, identities);
++
++  // Only live profiles: the meta of a deleted profile may linger.
++  std::map<std::string, base::FilePath> live_paths;
++  for (ProfileAttributesEntry* entry :
++       profile_manager->GetProfileAttributesStorage()
++           .GetAllProfilesAttributes()) {
++    if (!entry->GetEgProfileId().empty() &&
++        !IsProfileDirectoryMarkedForDeletion(entry->GetPath())) {
++      live_paths.emplace(entry->GetEgProfileId(), entry->GetPath());
++    }
++  }
++  std::vector<PictureJob> jobs;
++  for (const BackfillItem& item : items) {
++    auto live = live_paths.find(item.eg_profile_id);
++    if (live == live_paths.end()) {
++      continue;
++    }
++    google_account::WriteGoogleIdentity(*local_state, item.eg_profile_id,
++                                        item.email, item.name,
++                                        item.given_name);
++    if (!item.picture_path.empty()) {
++      jobs.push_back({item.picture_path, live->second});
++    }
++  }
++  // Why set even with nothing found: Chrome may not be installed, and the
++  // backfill is only for profiles imported before build 6.
++  local_state->SetBoolean(pref_names::kImportEmailBackfillDone, true);
++  ApplyNextPicture(std::move(jobs));
++}
++
++}  // namespace
++
++std::vector<BackfillItem> ComputeBackfill(
++    const base::DictValue& profiles_meta,
++    const std::map<std::string, ChromeIdentity>& identities) {
++  std::vector<BackfillItem> items;
++  for (const auto [eg_profile_id, value] : profiles_meta) {
++    const base::DictValue* meta = value.GetIfDict();
++    if (!meta || eg_profile_id.empty()) {
++      continue;
++    }
++    const std::string* imported_from = meta->FindString(kImportedFromKey);
++    if (!imported_from || imported_from->empty()) {
++      continue;
++    }
++    const std::string* email =
++        meta->FindString(google_account::kGoogleEmailKey);
++    if (email && !email->empty()) {
++      continue;
++    }
++    auto identity = identities.find(*imported_from);
++    if (identity == identities.end() || identity->second.email.empty()) {
++      continue;
++    }
++    BackfillItem item;
++    item.eg_profile_id = eg_profile_id;
++    item.email = identity->second.email;
++    item.name = identity->second.name;
++    item.given_name = identity->second.given_name;
++    item.picture_path = identity->second.picture_path;
++    items.push_back(std::move(item));
++  }
++  return items;
++}
++
++bool IsAcceptablePng(base::span<const uint8_t> png) {
++  if (png.size() < kPngHeaderBytes ||
++      !std::ranges::equal(png.first(kPngSignature.size()), kPngSignature)) {
++    return false;
++  }
++  if (png[12] != 'I' || png[13] != 'H' || png[14] != 'D' || png[15] != 'R') {
++    return false;
++  }
++  const uint32_t width = ReadBigEndian32(png, 16);
++  const uint32_t height = ReadBigEndian32(png, 20);
++  return width >= 1 && height >= 1 && width <= kMaxPictureSide &&
++         height <= kMaxPictureSide;
++}
++
++SkBitmap ReadChromePicture(const base::FilePath& path) {
++  base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
++                                                base::BlockingType::MAY_BLOCK);
++  std::string data;
++  if (path.empty() ||
++      !base::ReadFileToStringWithMaxSize(path, &data, kMaxPictureBytes)) {
++    return SkBitmap();
++  }
++  const base::span<const uint8_t> bytes = base::as_byte_span(data);
++  if (!IsAcceptablePng(bytes)) {
++    return SkBitmap();
++  }
++  return gfx::PNGCodec::Decode(bytes);
++}
++
++void ApplyChromePicture(Profile* profile, const SkBitmap& bitmap) {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  if (!profile || bitmap.isNull()) {
++    return;
++  }
++  google_account::SetGoogleAvatar(profile,
++                                  gfx::Image::CreateFrom1xBitmap(bitmap));
++}
++
++void MaybeBackfillImportedEmails(PrefService* local_state) {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  if (!local_state || g_backfill_started ||
++      local_state->GetBoolean(pref_names::kImportEmailBackfillDone)) {
++    return;
++  }
++  g_backfill_started = true;
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE, kBackfillTraits, base::BindOnce(&ReadIdentitiesOnDisk),
++      base::BindOnce(&OnIdentitiesRead));
++}
++
++}  // namespace eg::importer
+--- /dev/null
++++ b/chrome/browser/eg/importer/eg_chrome_email_backfill.h
+@@ -0,0 +1,83 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) Chrome import, build 6 (D11): the Google e-mail, name and local
++// photo of imported Chrome profiles. Profiles imported before build 6 get
++// them once (Local State eg.import.email_backfill_done), matched through
++// their EgProfileMeta imported_from. Chrome's folder is only read, never
++// written. No network.
++
++#ifndef CHROME_BROWSER_EG_IMPORTER_EG_CHROME_EMAIL_BACKFILL_H_
++#define CHROME_BROWSER_EG_IMPORTER_EG_CHROME_EMAIL_BACKFILL_H_
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include <map>
++#include <string>
++#include <vector>
++
++#include "base/containers/span.h"
++#include "base/files/file_path.h"
++#include "base/values.h"
++#include "chrome/browser/eg/importer/eg_chrome_sources.h"
++#include "third_party/skia/include/core/SkBitmap.h"
++
++class PrefService;
++class Profile;
++
++namespace eg::importer {
++
++// Largest Chrome account picture read, and its largest side in pixels. Why:
++// the PNG is another program's file and is decoded in the browser process.
++inline constexpr size_t kMaxPictureBytes = 1024 * 1024;
++inline constexpr uint32_t kMaxPictureSide = 1024;
++
++// One Xenon profile that gets the Google account of its Chrome profile.
++struct BackfillItem {
++  BackfillItem();
++  BackfillItem(const BackfillItem&);
++  BackfillItem& operator=(const BackfillItem&);
++  ~BackfillItem();
++
++  std::string eg_profile_id;
++  std::string email;
++  std::string name;
++  std::string given_name;
++  // Chrome's local account photo; empty when there is none.
++  base::FilePath picture_path;
++};
++
++// For each EgProfileMeta in `profiles_meta` (the eg.profiles dict) with an
++// imported_from found in `identities` (ReadChromeIdentities()) that has an
++// e-mail, and with no google_email yet, the identity to write. Pure.
++std::vector<BackfillItem> ComputeBackfill(
++    const base::DictValue& profiles_meta,
++    const std::map<std::string, ChromeIdentity>& identities);
++
++// True if `png` starts with the PNG signature and an IHDR chunk whose width
++// and height are 1 to kMaxPictureSide. Pure.
++bool IsAcceptablePng(base::span<const uint8_t> png);
++
++// Reads and decodes Chrome's account picture at `path` (at most
++// kMaxPictureBytes, IsAcceptablePng()). A null bitmap on any failure.
++// Blocking: call on a MayBlock sequence.
++SkBitmap ReadChromePicture(const base::FilePath& path);
++
++// Sets `bitmap` (not null) as the Google avatar of `profile` through
++// SetGoogleAvatar() (which keeps an avatar the user picked). UI thread.
++void ApplyChromePicture(Profile* profile, const SkBitmap& bitmap);
++
++// Runs the one-time backfill when eg.import.email_backfill_done is false:
++// reads Chrome's Local State (and Preferences) on the thread pool, then on
++// the UI thread writes the identity of every Xenon profile ComputeBackfill()
++// names, sets the pref (also when Chrome is not installed) and applies the
++// photos one profile after another (loading a closed profile, or using the
++// one already open, e.g. from the picker). At most once per browser run.
++// Called at every start, before the profile picker branch. UI thread.
++void MaybeBackfillImportedEmails(PrefService* local_state);
++
++}  // namespace eg::importer
++
++#endif  // CHROME_BROWSER_EG_IMPORTER_EG_CHROME_EMAIL_BACKFILL_H_
+--- /dev/null
 +++ b/chrome/browser/eg/importer/eg_chrome_import.cc
-@@ -0,0 +1,738 @@
+@@ -0,0 +1,767 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -341,7 +744,9 @@
 +#include "chrome/browser/autofill/personal_data_manager_factory.h"
 +#include "chrome/browser/bookmarks/bookmark_model_factory.h"
 +#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/google_account/eg_google_account_meta.h"
 +#include "chrome/browser/eg/importer/eg_chrome_addresses.h"
++#include "chrome/browser/eg/importer/eg_chrome_email_backfill.h"
 +#include "chrome/browser/eg/importer/eg_chrome_import_meta.h"
 +#include "chrome/browser/eg/importer/eg_chrome_passwords.h"
 +#include "chrome/browser/eg/prefs/eg_prefs.h"
@@ -743,8 +1148,35 @@
 +      update->EnsureDict(result_.eg_profile_id)
 +          ->Set(importer::kImportedFromKey, current_.source.source_id);
 +    }
++    // Build 6 (D11): the Chrome profile's Google account, so the user sees
++    // which e-mail to sign in with. Nothing is written when it has none.
++    google_account::WriteGoogleIdentity(
++        *g_browser_process->local_state(), result_.eg_profile_id,
++        current_.source.email, current_.source.gaia_name,
++        current_.source.gaia_given_name);
 +    CountSteps(result_.eg_profile_id);
 +    StepDone();
++    StartPictureImport();
++  }
++
++  // Chrome's local account photo becomes the profile's Google avatar
++  // (decoded on the thread pool); then the browser data.
++  void StartPictureImport() {
++    if (current_.source.picture_path.empty()) {
++      StartBrowserDataImport();
++      return;
++    }
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, kBlockingTraits,
++        base::BindOnce(&importer::ReadChromePicture,
++                       current_.source.picture_path),
++        base::BindOnce(&ChromeImportJob::OnPictureRead,
++                       weak_factory_.GetWeakPtr()));
++  }
++
++  void OnPictureRead(SkBitmap bitmap) {
++    // Why no failure: a missing or bad photo leaves the default avatar.
++    importer::ApplyChromePicture(profile_, bitmap);
 +    StartBrowserDataImport();
 +  }
 +
@@ -1253,7 +1685,7 @@
 +#endif  // CHROME_BROWSER_EG_IMPORTER_EG_CHROME_IMPORT_META_H_
 --- /dev/null
 +++ b/chrome/browser/eg/importer/eg_chrome_import_unittest.cc
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,491 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1262,6 +1694,9 @@
 +// folder, Local State and Web Data here is written into a temp folder by the
 +// test; nothing reads a real Chrome profile.
 +
++#include <stdint.h>
++
++#include <map>
 +#include <optional>
 +#include <string>
 +#include <vector>
@@ -1271,7 +1706,9 @@
 +#include "base/files/scoped_temp_dir.h"
 +#include "base/strings/string_number_conversions.h"
 +#include "base/values.h"
++#include "chrome/browser/eg/google_account/eg_google_account_meta.h"
 +#include "chrome/browser/eg/importer/eg_chrome_addresses.h"
++#include "chrome/browser/eg/importer/eg_chrome_email_backfill.h"
 +#include "chrome/browser/eg/importer/eg_chrome_import_meta.h"
 +#include "chrome/browser/eg/importer/eg_chrome_passwords.h"
 +#include "chrome/browser/eg/importer/eg_chrome_sources.h"
@@ -1281,6 +1718,9 @@
 +#include "components/password_manager/core/browser/password_form.h"
 +#include "sql/database.h"
 +#include "testing/gtest/include/gtest/gtest.h"
++#include "third_party/skia/include/core/SkBitmap.h"
++#include "third_party/skia/include/core/SkColor.h"
++#include "ui/gfx/codec/png_codec.h"
 +#include "url/gurl.h"
 +
 +namespace eg::importer {
@@ -1510,6 +1950,232 @@
 +  EXPECT_FALSE(WasImported(meta, "id-missing"));
 +}
 +
++namespace {
++
++// Build 6 (D11): Chrome's Google accounts. Local State entries: a synced
++// profile, a web sign-in only profile (user_name empty, Preferences
++// fallback), one whose Preferences is malformed, one whose account_info is
++// empty, an invalid e-mail, a non-dict entry, a path-escape id and a picture
++// name that tries to leave the profile folder.
++constexpr char kIdentityLocalStateJson[] = R"({
++  "profile": {
++    "info_cache": {
++      "Default": {"name": "Work", "user_name": " ana@example.com ",
++                  "gaia_name": "  Ana Silva  ", "gaia_given_name": "Ana",
++                  "gaia_picture_file_name": "Google Profile Picture.png"},
++      "Profile 1": {"name": "Home", "user_name": ""},
++      "Profile 2": {"name": "Broken", "user_name": ""},
++      "Profile 3": {"name": "Empty", "user_name": ""},
++      "Profile 4": {"name": "Bad", "user_name": "not-an-email",
++                    "gaia_name": "Bad Mail"},
++      "Profile 5": "not a dict",
++      "Profile 6": {"name": "Pic", "user_name": "pic@example.com",
++                    "gaia_picture_file_name": "..\\Evil.png"},
++      "Profile 7": {"name": "No pic", "user_name": "nopic@example.com",
++                    "gaia_picture_file_name": "Google Profile Picture.png"},
++      "..": {"name": "Escape", "user_name": "escape@example.com"}
++    }
++  }
++})";
++
++// Writes a real `side` x `side` PNG to `path`.
++bool WritePng(const base::FilePath& path, int side) {
++  SkBitmap bitmap;
++  bitmap.allocN32Pixels(side, side);
++  bitmap.eraseColor(SK_ColorBLUE);
++  std::optional<std::vector<uint8_t>> png =
++      gfx::PNGCodec::EncodeBGRASkBitmap(bitmap, /*discard_transparency=*/true);
++  return png && base::CreateDirectory(path.DirName()) &&
++         base::WriteFile(path, *png);
++}
++
++}  // namespace
++
++TEST(EgChromeIdentityTest, NormalizesEmails) {
++  EXPECT_EQ("a@b.c", NormalizeEmail("  a@b.c "));
++  EXPECT_EQ("", NormalizeEmail("no-at-sign"));
++  EXPECT_EQ("", NormalizeEmail("@b.c"));
++  EXPECT_EQ("", NormalizeEmail("a@"));
++  EXPECT_EQ("", NormalizeEmail("a b@c.d"));
++  EXPECT_EQ("", NormalizeEmail(""));
++  const std::string local(250, 'x');
++  EXPECT_EQ(local + "@b.c", NormalizeEmail(local + "@b.c"));  // 254 chars
++  EXPECT_EQ("", NormalizeEmail(local + "@bb.c"));  // 255 chars
++}
++
++TEST(EgChromeIdentityTest, ReadsLocalStateAndPreferencesFallback) {
++  base::ScopedTempDir dir;
++  ASSERT_TRUE(dir.CreateUniqueTempDir());
++  const base::FilePath root = dir.GetPath();
++  const base::FilePath local_state = root.AppendASCII("Local State");
++  ASSERT_TRUE(WriteText(local_state, kIdentityLocalStateJson));
++  ASSERT_TRUE(WritePng(root.AppendASCII("Default")
++                           .AppendASCII("Google Profile Picture.png"),
++                       2));
++  ASSERT_TRUE(WritePng(root.AppendASCII("Evil.png"), 2));
++  ASSERT_TRUE(WriteText(
++      root.AppendASCII("Profile 1").AppendASCII("Preferences"),
++      R"({"account_info": [{"email": "web@example.com",
++          "full_name": "Web User", "given_name": "Web"},
++          {"email": "second@example.com"}]})"));
++  ASSERT_TRUE(WriteText(
++      root.AppendASCII("Profile 2").AppendASCII("Preferences"), "{not json"));
++  ASSERT_TRUE(
++      WriteText(root.AppendASCII("Profile 3").AppendASCII("Preferences"),
++                R"({"account_info": []})"));
++
++  const std::map<std::string, ChromeIdentity> ids =
++      ReadChromeIdentities(local_state);
++
++  ASSERT_TRUE(ids.contains("Default"));
++  EXPECT_EQ("ana@example.com", ids.at("Default").email);
++  EXPECT_EQ("Ana Silva", ids.at("Default").name);
++  EXPECT_EQ("Ana", ids.at("Default").given_name);
++  EXPECT_EQ(root.AppendASCII("Default").AppendASCII(
++                "Google Profile Picture.png"),
++            ids.at("Default").picture_path);
++
++  // Web sign-in only: the first account_info entry.
++  ASSERT_TRUE(ids.contains("Profile 1"));
++  EXPECT_EQ("web@example.com", ids.at("Profile 1").email);
++  EXPECT_EQ("Web User", ids.at("Profile 1").name);
++  EXPECT_EQ("Web", ids.at("Profile 1").given_name);
++  EXPECT_TRUE(ids.at("Profile 1").picture_path.empty());
++
++  // Malformed Preferences, empty account_info: nothing known, left out.
++  EXPECT_FALSE(ids.contains("Profile 2"));
++  EXPECT_FALSE(ids.contains("Profile 3"));
++
++  // Invalid e-mail dropped, the name kept.
++  ASSERT_TRUE(ids.contains("Profile 4"));
++  EXPECT_EQ("", ids.at("Profile 4").email);
++  EXPECT_EQ("Bad Mail", ids.at("Profile 4").name);
++
++  EXPECT_FALSE(ids.contains("Profile 5"));
++  EXPECT_FALSE(ids.contains(".."));
++
++  // A picture name with a path, and a missing picture: no picture.
++  ASSERT_TRUE(ids.contains("Profile 6"));
++  EXPECT_TRUE(ids.at("Profile 6").picture_path.empty());
++  ASSERT_TRUE(ids.contains("Profile 7"));
++  EXPECT_EQ("nopic@example.com", ids.at("Profile 7").email);
++  EXPECT_TRUE(ids.at("Profile 7").picture_path.empty());
++}
++
++TEST(EgChromeIdentityTest, MissingOrMalformedLocalStateReadsNothing) {
++  base::ScopedTempDir dir;
++  ASSERT_TRUE(dir.CreateUniqueTempDir());
++  const base::FilePath root = dir.GetPath();
++  EXPECT_TRUE(ReadChromeIdentities(root.AppendASCII("Local State")).empty());
++  EXPECT_TRUE(ReadChromeIdentities(base::FilePath()).empty());
++  ASSERT_TRUE(WriteText(root.AppendASCII("Local State"), "[1, 2]"));
++  EXPECT_TRUE(ReadChromeIdentities(root.AppendASCII("Local State")).empty());
++  // No info_cache.
++  ASSERT_TRUE(WriteText(root.AppendASCII("Local State"),
++                        R"({"profile": {"last_used": "Default"}})"));
++  EXPECT_TRUE(ReadChromeIdentities(root.AppendASCII("Local State")).empty());
++}
++
++TEST(EgChromeIdentityTest, FindChromeProfilesCarriesTheEmail) {
++  base::ScopedTempDir dir;
++  ASSERT_TRUE(dir.CreateUniqueTempDir());
++  const base::FilePath root = dir.GetPath();
++  ASSERT_TRUE(WriteText(root.AppendASCII("Local State"),
++                        kIdentityLocalStateJson));
++  ASSERT_TRUE(WriteText(root.AppendASCII("Default").AppendASCII("Bookmarks"),
++                        "{}"));
++  ASSERT_TRUE(WriteText(
++      root.AppendASCII("Profile 4").AppendASCII("Bookmarks"), "{}"));
++
++  std::vector<ChromeProfileSource> sources = FindChromeProfilesIn(root);
++  ASSERT_EQ(2u, sources.size());
++  EXPECT_EQ("Default", sources[0].source_id);
++  EXPECT_EQ("ana@example.com", sources[0].email);
++  EXPECT_EQ("Ana Silva", sources[0].gaia_name);
++  EXPECT_EQ("Ana", sources[0].gaia_given_name);
++  EXPECT_EQ("Profile 4", sources[1].source_id);
++  EXPECT_EQ("", sources[1].email);
++  EXPECT_TRUE(sources[1].picture_path.empty());
++}
++
++TEST(EgChromeBackfillTest, ComputesOnlyImportedProfilesWithoutEmail) {
++  std::map<std::string, ChromeIdentity> ids;
++  ids["Default"].email = "ana@example.com";
++  ids["Default"].name = "Ana Silva";
++  ids["Default"].given_name = "Ana";
++  ids["Default"].picture_path =
++      base::FilePath(FILE_PATH_LITERAL("pic.png"));
++  ids["Profile 1"].email = "web@example.com";
++  ids["Profile 4"].name = "No e-mail";
++
++  base::DictValue meta;
++  meta.Set("id-work", base::DictValue().Set(kImportedFromKey, "Default"));
++  meta.Set("id-has", base::DictValue()
++                         .Set(kImportedFromKey, "Profile 1")
++                         .Set(google_account::kGoogleEmailKey, "x@y.z"));
++  meta.Set("id-plain", base::DictValue().Set("color", "#336699"));
++  meta.Set("id-noid", base::DictValue().Set(kImportedFromKey, "Profile 4"));
++  meta.Set("id-unknown", base::DictValue().Set(kImportedFromKey, "Profile 9"));
++  meta.Set("id-bad", "not a dict");
++
++  const std::vector<BackfillItem> items = ComputeBackfill(meta, ids);
++  ASSERT_EQ(1u, items.size());
++  EXPECT_EQ("id-work", items[0].eg_profile_id);
++  EXPECT_EQ("ana@example.com", items[0].email);
++  EXPECT_EQ("Ana Silva", items[0].name);
++  EXPECT_EQ("Ana", items[0].given_name);
++  EXPECT_EQ(base::FilePath(FILE_PATH_LITERAL("pic.png")),
++            items[0].picture_path);
++
++  // An empty google_email is backfilled.
++  meta.EnsureDict("id-has")->Set(google_account::kGoogleEmailKey, "");
++  EXPECT_EQ(2u, ComputeBackfill(meta, ids).size());
++  EXPECT_TRUE(ComputeBackfill(base::DictValue(), ids).empty());
++  EXPECT_TRUE(ComputeBackfill(meta, {}).empty());
++}
++
++TEST(EgChromeBackfillTest, ReadsOnlySmallValidPictures) {
++  base::ScopedTempDir dir;
++  ASSERT_TRUE(dir.CreateUniqueTempDir());
++  const base::FilePath root = dir.GetPath();
++  const base::FilePath good = root.AppendASCII("good.png");
++  ASSERT_TRUE(WritePng(good, 2));
++  const SkBitmap bitmap = ReadChromePicture(good);
++  ASSERT_FALSE(bitmap.isNull());
++  EXPECT_EQ(2, bitmap.width());
++  EXPECT_EQ(2, bitmap.height());
++
++  // Missing file, empty path, not a PNG, too large a side.
++  EXPECT_TRUE(ReadChromePicture(root.AppendASCII("missing.png")).isNull());
++  EXPECT_TRUE(ReadChromePicture(base::FilePath()).isNull());
++  ASSERT_TRUE(WriteText(root.AppendASCII("text.png"), "not a png at all, no"));
++  EXPECT_TRUE(ReadChromePicture(root.AppendASCII("text.png")).isNull());
++  const base::FilePath big = root.AppendASCII("big.png");
++  ASSERT_TRUE(WritePng(big, static_cast<int>(kMaxPictureSide) + 1));
++  EXPECT_TRUE(ReadChromePicture(big).isNull());
++}
++
++TEST(EgChromeBackfillTest, ChecksThePngHeader) {
++  std::vector<uint8_t> png = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A,
++                              0,    0,   0,   13,  'I',  'H',  'D',  'R',
++                              0,    0,   0,   64,  0,    0,    0,    64};
++  EXPECT_TRUE(IsAcceptablePng(png));
++  png[19] = 0;  // width 0
++  EXPECT_FALSE(IsAcceptablePng(png));
++  png[19] = 64;
++  png[22] = 0x10;  // height 4160
++  EXPECT_FALSE(IsAcceptablePng(png));
++  png[22] = 0;
++  png[12] = 'X';  // not IHDR
++  EXPECT_FALSE(IsAcceptablePng(png));
++  png[12] = 'I';
++  png[1] = 'J';  // bad signature
++  EXPECT_FALSE(IsAcceptablePng(png));
++  png[1] = 'P';
++  png.resize(20);  // too short
++  EXPECT_FALSE(IsAcceptablePng(png));
++}
++
 +}  // namespace eg::importer
 --- /dev/null
 +++ b/chrome/browser/eg/importer/eg_chrome_passwords.cc
@@ -1644,7 +2310,7 @@
 +#endif  // CHROME_BROWSER_EG_IMPORTER_EG_CHROME_PASSWORDS_H_
 --- /dev/null
 +++ b/chrome/browser/eg/importer/eg_chrome_sources.cc
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,277 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1653,9 +2319,11 @@
 +
 +#include <stdint.h>
 +
++#include <optional>
 +#include <utility>
 +
 +#include "base/files/file_util.h"
++#include "base/json/json_reader.h"
 +#include "base/strings/string_util.h"
 +#include "base/strings/utf_string_conversions.h"
 +#include "base/threading/scoped_blocking_call.h"
@@ -1673,7 +2341,65 @@
 +    const ChromeProfileSource&) = default;
 +ChromeProfileSource::~ChromeProfileSource() = default;
 +
++ChromeIdentity::ChromeIdentity() = default;
++ChromeIdentity::ChromeIdentity(const ChromeIdentity&) = default;
++ChromeIdentity& ChromeIdentity::operator=(const ChromeIdentity&) = default;
++ChromeIdentity::~ChromeIdentity() = default;
++
 +namespace {
++
++// Chrome's per-profile settings file (account_info lives there).
++constexpr base::FilePath::CharType kChromePreferencesFile[] =
++    FILE_PATH_LITERAL("Preferences");
++
++// Reads a JSON dict file of at most kMaxChromeJsonFileBytes. Why the
++// max-size read: another program's file, never loaded past the cap.
++// base::ReadFileToStringWithMaxSize opens it shared (Chrome may be running)
++// and read only.
++std::optional<base::DictValue> ReadJsonDictFile(const base::FilePath& path) {
++  std::string data;
++  if (!base::ReadFileToStringWithMaxSize(path, &data,
++                                         kMaxChromeJsonFileBytes)) {
++    return std::nullopt;
++  }
++  return base::JSONReader::ReadDict(data, base::JSON_PARSE_RFC);
++}
++
++// The string `key` of `dict`, or "".
++std::string_view FindStringOrEmpty(const base::DictValue& dict,
++                                   std::string_view key) {
++  const std::string* value = dict.FindString(key);
++  return value ? std::string_view(*value) : std::string_view();
++}
++
++// Fills the empty fields of `identity` from the profile's Preferences
++// account_info[0] (a web sign-in leaves user_name empty in Local State).
++// Parse errors are ignored.
++void ReadAccountInfoFallback(const base::FilePath& profile_dir,
++                             ChromeIdentity& identity) {
++  std::optional<base::DictValue> prefs =
++      ReadJsonDictFile(profile_dir.Append(kChromePreferencesFile));
++  if (!prefs) {
++    return;
++  }
++  const base::ListValue* accounts = prefs->FindList("account_info");
++  if (!accounts || accounts->empty()) {
++    return;
++  }
++  const base::DictValue* first = accounts->front().GetIfDict();
++  if (!first) {
++    return;
++  }
++  identity.email = NormalizeEmail(FindStringOrEmpty(*first, "email"));
++  if (identity.name.empty()) {
++    identity.name =
++        NormalizeProfileName(FindStringOrEmpty(*first, "full_name"), "");
++  }
++  if (identity.given_name.empty()) {
++    identity.given_name =
++        NormalizeProfileName(FindStringOrEmpty(*first, "given_name"), "");
++  }
++}
 +
 +// Windows reserved device names; "CON" or "con.txt" opens a device, not a
 +// folder.
@@ -1729,6 +2455,78 @@
 +  return base::UTF16ToUTF8(name16);
 +}
 +
++std::string NormalizeEmail(std::string_view email) {
++  const std::string_view trimmed =
++      base::TrimWhitespaceASCII(email, base::TRIM_ALL);
++  const size_t at = trimmed.find('@');
++  if (trimmed.empty() || trimmed.size() > kMaxEmailLength ||
++      at == std::string_view::npos || at == 0 || at + 1 == trimmed.size()) {
++    return std::string();
++  }
++  for (char c : trimmed) {
++    if (static_cast<unsigned char>(c) <= 0x20 || c == 0x7f) {
++      return std::string();
++    }
++  }
++  return std::string(trimmed);
++}
++
++std::map<std::string, ChromeIdentity> ReadChromeIdentities(
++    const base::FilePath& local_state) {
++  base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
++                                                base::BlockingType::MAY_BLOCK);
++  std::map<std::string, ChromeIdentity> identities;
++  if (local_state.empty()) {
++    return identities;
++  }
++  std::optional<base::DictValue> root = ReadJsonDictFile(local_state);
++  if (!root) {
++    return identities;
++  }
++  const base::DictValue* info_cache =
++      root->FindDictByDottedPath("profile.info_cache");
++  if (!info_cache) {
++    return identities;
++  }
++  const base::FilePath user_data_dir = local_state.DirName();
++  for (const auto [id, value] : *info_cache) {
++    const base::DictValue* entry = value.GetIfDict();
++    if (!entry || !IsSafeProfileDirName(id)) {
++      continue;
++    }
++    const base::FilePath profile_dir =
++        user_data_dir.Append(base::FilePath::FromUTF8Unsafe(id));
++    ChromeIdentity identity;
++    identity.email = NormalizeEmail(FindStringOrEmpty(*entry, "user_name"));
++    identity.name =
++        NormalizeProfileName(FindStringOrEmpty(*entry, "gaia_name"), "");
++    identity.given_name =
++        NormalizeProfileName(FindStringOrEmpty(*entry, "gaia_given_name"), "");
++    if (identity.email.empty()) {
++      ReadAccountInfoFallback(profile_dir, identity);
++    }
++    const std::string_view picture =
++        FindStringOrEmpty(*entry, "gaia_picture_file_name");
++    // Why the folder-name check: the name comes from another program's file
++    // and must stay one plain file inside the profile folder.
++    if (IsSafeProfileDirName(picture) &&
++        base::EndsWith(picture, ".png",
++                       base::CompareCase::INSENSITIVE_ASCII)) {
++      const base::FilePath picture_path =
++          profile_dir.Append(base::FilePath::FromUTF8Unsafe(picture));
++      if (base::PathExists(picture_path)) {
++        identity.picture_path = picture_path;
++      }
++    }
++    if (identity.email.empty() && identity.name.empty() &&
++        identity.picture_path.empty()) {
++      continue;
++    }
++    identities.emplace(id, std::move(identity));
++  }
++  return identities;
++}
++
 +std::vector<ChromeProfileSource> FindChromeProfilesIn(
 +    const base::FilePath& user_data_dir) {
 +  base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
@@ -1739,8 +2537,12 @@
 +  }
 +  // Helium's reader of Local State profile.info_cache: one {id, name} dict
 +  // per profile (plus a fake "" entry when none is found, dropped below).
-+  const base::ListValue profiles = GetChromeSourceProfiles(
-+      user_data_dir.AppendASCII(kChromeLocalStateFile));
++  const base::FilePath local_state =
++      user_data_dir.AppendASCII(kChromeLocalStateFile);
++  const base::ListValue profiles = GetChromeSourceProfiles(local_state);
++  // Why a second read of Local State: Helium's list has only {id, name}.
++  const std::map<std::string, ChromeIdentity> identities =
++      ReadChromeIdentities(local_state);
 +  for (const base::Value& value : profiles) {
 +    const base::DictValue* dict = value.GetIfDict();
 +    if (!dict) {
@@ -1769,6 +2571,13 @@
 +        !source.has_addresses) {
 +      continue;
 +    }
++    auto identity = identities.find(*id);
++    if (identity != identities.end()) {
++      source.email = identity->second.email;
++      source.gaia_name = identity->second.name;
++      source.gaia_given_name = identity->second.given_name;
++      source.picture_path = identity->second.picture_path;
++    }
 +    sources.push_back(std::move(source));
 +  }
 +  return sources;
@@ -1781,7 +2590,7 @@
 +}  // namespace eg::importer
 --- /dev/null
 +++ b/chrome/browser/eg/importer/eg_chrome_sources.h
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,123 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1796,6 +2605,7 @@
 +
 +#include <stddef.h>
 +
++#include <map>
 +#include <string>
 +#include <string_view>
 +#include <vector>
@@ -1822,6 +2632,33 @@
 +  bool has_history = false;
 +  // Chrome's "Web Data" database, which holds the saved addresses.
 +  bool has_addresses = false;
++  // The Google account of the Chrome profile (ChromeIdentity below), empty
++  // when the profile is not signed in. Build 6 (D11).
++  std::string email;
++  std::string gaia_name;
++  std::string gaia_given_name;
++  // Chrome's local copy of the account photo; empty when there is none.
++  base::FilePath picture_path;
++};
++
++// The Google account Chrome knows for one profile: Local State
++// profile.info_cache.<id> (user_name, gaia_name, gaia_given_name,
++// gaia_picture_file_name), and, when user_name is empty (web sign-in only),
++// the profile's Preferences account_info[0] (email, full_name, given_name).
++// Every field is validated; an invalid one is left empty.
++struct ChromeIdentity {
++  ChromeIdentity();
++  ChromeIdentity(const ChromeIdentity&);
++  ChromeIdentity& operator=(const ChromeIdentity&);
++  ~ChromeIdentity();
++
++  // At most kMaxEmailLength, with an '@'.
++  std::string email;
++  // Trimmed, at most kMaxProfileNameLength UTF-16 units.
++  std::string name;
++  std::string given_name;
++  // <Chrome profile>/<gaia_picture_file_name> when that file exists.
++  base::FilePath picture_path;
 +};
 +
 +// Chrome's file names inside a profile folder.
@@ -1832,6 +2669,10 @@
 +inline constexpr size_t kMaxProfileNameLength = 100;
 +// Longest Chrome profile folder name accepted.
 +inline constexpr size_t kMaxProfileDirNameLength = 64;
++// Longest e-mail address kept (RFC 5321 path limit).
++inline constexpr size_t kMaxEmailLength = 254;
++// Largest Chrome Local State or Preferences file read.
++inline constexpr size_t kMaxChromeJsonFileBytes = 16 * 1024 * 1024;
 +
 +// True if `dir_name` is one plain folder name: not empty, at most
 +// kMaxProfileDirNameLength, no path separator or character Windows refuses,
@@ -1846,9 +2687,23 @@
 +std::string NormalizeProfileName(std::string_view name,
 +                                 std::string_view fallback);
 +
++// `email` when it is at most kMaxEmailLength and has an '@' (after trimming
++// whitespace), else "".
++std::string NormalizeEmail(std::string_view email);
++
++// Reads the Google accounts of every Chrome profile from Chrome's
++// `local_state` file (and, for profiles without a user_name, from
++// <DirName(local_state)>/<id>/Preferences), keyed by profile folder name.
++// Only safe folder names (IsSafeProfileDirName) are kept; profiles with no
++// email, name or picture are left out. Read only: nothing in Chrome's folder
++// is written. Missing or malformed files give an empty map. Blocking.
++std::map<std::string, ChromeIdentity> ReadChromeIdentities(
++    const base::FilePath& local_state);
++
 +// Lists the Chrome profiles under `user_data_dir` (the folder holding Chrome's
 +// "Local State"), in Local State order, keeping only those with something to
-+// import. Empty when the folder or Local State is missing. Blocking.
++// import, each with its ChromeIdentity. Empty when the folder or Local State
++// is missing. Blocking.
 +std::vector<ChromeProfileSource> FindChromeProfilesIn(
 +    const base::FilePath& user_data_dir);
 +

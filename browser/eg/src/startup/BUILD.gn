@@ -10,6 +10,11 @@ source_set("startup") {
     "eg_startup_profiles.cc",
     "eg_startup_profiles.h",
   ]
+  # Why public: startup_browser_creator.cc (startup-set.patch) calls
+  # MaybeBackfillImportedEmails() before the profile picker branch, and
+  # //chrome/browser/ui/startup reaches EG code only through this target, so
+  # no Chromium BUILD.gn line is needed.
+  public_deps = [ "//chrome/browser/eg/importer:email_backfill" ]
   deps = [
     "//base",
     "//chrome/browser:browser_process",
