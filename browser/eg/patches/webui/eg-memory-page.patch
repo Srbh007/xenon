@@ -1671,7 +1671,7 @@
 +// the sleeping tabs. One GetPageData() on load (rule W2); new numbers arrive
 +// on OnPageDataChanged, pushed by the browser.
 +
-+import '/eg-shared/rail/eg_shell.js';
++import '/eg-shared/rail/eg_page_shell.js';
 +import '/eg-shared/rail/eg_toast.js';
 +
 +import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
