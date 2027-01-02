@@ -72,7 +72,7 @@ export function getHtml(this: EgShieldsAppElement) {
         <span class="row-text">
           <span class="row-label">Block fingerprinting</span>
           <span class="row-help">
-            Helium can add noise to what sites read about this PC. Change
+            Xenon can add noise to what sites read about this PC. Change
             it in Privacy settings
           </span>
         </span>
