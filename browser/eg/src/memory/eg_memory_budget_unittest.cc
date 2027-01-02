@@ -141,6 +141,17 @@ TEST(EgMemoryBudgetTest, BackgroundTabOverCapSleepsFirst) {
       PickTabsToSleep(CapInput(6, 6), {Background(TabS(1, 50, 3))}).empty());
 }
 
+// A recently woken tab is skipped by the idle and budget rules but not by
+// the awake cap.
+TEST(EgMemoryBudgetTest, RecentlyWokenTabOnlySleepsForCap) {
+  SleepCandidate woken = Tab(1, 300, 10);
+  woken.recently_woken = true;
+  BudgetInput idle_and_budget = Input(2000, 750);
+  EXPECT_TRUE(PickTabsToSleep(idle_and_budget, {woken}).empty());
+  BudgetInput cap = CapInput(/*awake_count=*/7, /*awake_cap=*/6);
+  EXPECT_EQ(PickTabsToSleep(cap, {woken}), std::vector<int>({1}));
+}
+
 // The cap rule and the budget rule share max_sleeps.
 TEST(EgMemoryBudgetTest, CapRuleRespectsMaxSleeps) {
   BudgetInput in = CapInput(/*awake_count=*/20, /*awake_cap=*/6);

@@ -55,6 +55,11 @@ struct SleepCandidate {
   // D13: never visible, finished its first load while over the awake cap.
   // The awake-cap rule sleeps it first, even if hidden under 30 s.
   bool opened_in_background = false;
+  // Woke from sleep less than the idle time ago (hover-wake or a click).
+  // Why: the idle and budget rules skip it so a hover-woken tab is not slept
+  // again at once; the awake-cap rule still applies (HiddenFor() counts from
+  // the wake, so the 30 s guard covers it).
+  bool recently_woken = false;
 };
 
 struct BudgetInput {

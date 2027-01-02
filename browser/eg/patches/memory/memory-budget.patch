@@ -121,7 +121,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/memory/eg_memory_budget.cc
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,166 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -165,6 +165,8 @@
 +    remaining -= std::min(remaining, candidates[i].bytes);
 +  };
 +  // Every picked tab was awake, so each pick lowers the awake count by one.
++  // If a discard fails, the next tick counts the tab as awake again and
++  // retries (Chromium's DiscardAttemptMarker then refuses it).
 +  auto over_cap = [&] {
 +    return input.awake_count > input.awake_cap &&
 +           input.awake_count - input.awake_cap > picked.size();
@@ -174,6 +176,9 @@
 +  // never sleep later than the focused window's.
 +  for (size_t i = 0; i < candidates.size() && !full(); ++i) {
 +    const SleepCandidate& c = candidates[i];
++    if (c.recently_woken) {
++      continue;
++    }
 +    const base::TimeDelta limit =
 +        c.in_focused_window ? input.idle_limit
 +                            : std::min(input.idle_limit, input.unfocused_limit);
@@ -199,7 +204,8 @@
 +    for (size_t i = 0; i < candidates.size() && !full() &&
 +                       remaining > input.budget_bytes;
 +         ++i) {
-+      if (!taken[i] && candidates[i].hidden_for >= input.min_hidden_for_cap) {
++      if (!taken[i] && !candidates[i].recently_woken &&
++          candidates[i].hidden_for >= input.min_hidden_for_cap) {
 +        take(i);
 +      }
 +    }
@@ -284,7 +290,7 @@
 +}  // namespace eg::memory
 --- /dev/null
 +++ b/chrome/browser/eg/memory/eg_memory_budget.h
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,132 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -342,6 +348,11 @@
 +  // D13: never visible, finished its first load while over the awake cap.
 +  // The awake-cap rule sleeps it first, even if hidden under 30 s.
 +  bool opened_in_background = false;
++  // Woke from sleep less than the idle time ago (hover-wake or a click).
++  // Why: the idle and budget rules skip it so a hover-woken tab is not slept
++  // again at once; the awake-cap rule still applies (HiddenFor() counts from
++  // the wake, so the 30 s guard covers it).
++  bool recently_woken = false;
 +};
 +
 +struct BudgetInput {
@@ -414,7 +425,7 @@
 +#endif  // CHROME_BROWSER_EG_MEMORY_EG_MEMORY_BUDGET_H_
 --- /dev/null
 +++ b/chrome/browser/eg/memory/eg_memory_budget_unittest.cc
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,237 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -558,6 +569,17 @@
 +      PickTabsToSleep(CapInput(6, 6), {Background(TabS(1, 50, 3))}).empty());
 +}
 +
++// A recently woken tab is skipped by the idle and budget rules but not by
++// the awake cap.
++TEST(EgMemoryBudgetTest, RecentlyWokenTabOnlySleepsForCap) {
++  SleepCandidate woken = Tab(1, 300, 10);
++  woken.recently_woken = true;
++  BudgetInput idle_and_budget = Input(2000, 750);
++  EXPECT_TRUE(PickTabsToSleep(idle_and_budget, {woken}).empty());
++  BudgetInput cap = CapInput(/*awake_count=*/7, /*awake_cap=*/6);
++  EXPECT_EQ(PickTabsToSleep(cap, {woken}), std::vector<int>({1}));
++}
++
 +// The cap rule and the budget rule share max_sleeps.
 +TEST(EgMemoryBudgetTest, CapRuleRespectsMaxSleeps) {
 +  BudgetInput in = CapInput(/*awake_count=*/20, /*awake_cap=*/6);
@@ -643,7 +665,7 @@
 +}  // namespace eg::memory
 --- /dev/null
 +++ b/chrome/browser/eg/memory/eg_memory_policy.cc
-@@ -0,0 +1,627 @@
+@@ -0,0 +1,631 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1124,6 +1146,11 @@
 +    if (page->IsVisible()) {
 +      record.ever_visible = true;
 +    }
++    // Why: a tab already loaded when its record appears (open before the
++    // policy started) must not count a later reload as its first load.
++    if (page->GetLoadingState() == PageNode::LoadingState::kLoadedIdle) {
++      record.first_load_done = true;
++    }
 +    if (IsSleeping(page)) {
 +      record.sleeping = true;
 +      record.can_sleep = false;
@@ -1141,13 +1168,12 @@
 +    if (!record.can_sleep) {
 +      continue;
 +    }
-+    // A woken tab stays awake for at least the idle time, so a tab woken by
-+    // hover-wake and not opened is not slept again at once (loop guard).
-+    if (!record.last_wake.is_null() &&
-+        now - record.last_wake < input.idle_limit) {
-+      continue;
-+    }
 +    SleepCandidate candidate;
++    // A woken tab stays awake for at least the idle time under the idle and
++    // budget rules, so a tab woken by hover-wake and not opened is not slept
++    // again at once (loop guard); the awake cap still applies to it.
++    candidate.recently_woken = !record.last_wake.is_null() &&
++                               now - record.last_wake < input.idle_limit;
 +    candidate.id = static_cast<int>(pages.size());
 +    candidate.bytes = record.awake_bytes;
 +    candidate.hidden_for =

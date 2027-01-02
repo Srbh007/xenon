@@ -478,6 +478,11 @@ void EgMemoryPolicy::Check() {
     if (page->IsVisible()) {
       record.ever_visible = true;
     }
+    // Why: a tab already loaded when its record appears (open before the
+    // policy started) must not count a later reload as its first load.
+    if (page->GetLoadingState() == PageNode::LoadingState::kLoadedIdle) {
+      record.first_load_done = true;
+    }
     if (IsSleeping(page)) {
       record.sleeping = true;
       record.can_sleep = false;
@@ -495,13 +500,12 @@ void EgMemoryPolicy::Check() {
     if (!record.can_sleep) {
       continue;
     }
-    // A woken tab stays awake for at least the idle time, so a tab woken by
-    // hover-wake and not opened is not slept again at once (loop guard).
-    if (!record.last_wake.is_null() &&
-        now - record.last_wake < input.idle_limit) {
-      continue;
-    }
     SleepCandidate candidate;
+    // A woken tab stays awake for at least the idle time under the idle and
+    // budget rules, so a tab woken by hover-wake and not opened is not slept
+    // again at once (loop guard); the awake cap still applies to it.
+    candidate.recently_woken = !record.last_wake.is_null() &&
+                               now - record.last_wake < input.idle_limit;
     candidate.id = static_cast<int>(pages.size());
     candidate.bytes = record.awake_bytes;
     candidate.hidden_for =

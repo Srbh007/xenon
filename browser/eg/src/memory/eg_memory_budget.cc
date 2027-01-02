@@ -41,6 +41,8 @@ std::vector<int> PickTabsToSleep(const BudgetInput& input,
     remaining -= std::min(remaining, candidates[i].bytes);
   };
   // Every picked tab was awake, so each pick lowers the awake count by one.
+  // If a discard fails, the next tick counts the tab as awake again and
+  // retries (Chromium's DiscardAttemptMarker then refuses it).
   auto over_cap = [&] {
     return input.awake_count > input.awake_cap &&
            input.awake_count - input.awake_cap > picked.size();
@@ -50,6 +52,9 @@ std::vector<int> PickTabsToSleep(const BudgetInput& input,
   // never sleep later than the focused window's.
   for (size_t i = 0; i < candidates.size() && !full(); ++i) {
     const SleepCandidate& c = candidates[i];
+    if (c.recently_woken) {
+      continue;
+    }
     const base::TimeDelta limit =
         c.in_focused_window ? input.idle_limit
                             : std::min(input.idle_limit, input.unfocused_limit);
@@ -75,7 +80,8 @@ std::vector<int> PickTabsToSleep(const BudgetInput& input,
     for (size_t i = 0; i < candidates.size() && !full() &&
                        remaining > input.budget_bytes;
          ++i) {
-      if (!taken[i] && candidates[i].hidden_for >= input.min_hidden_for_cap) {
+      if (!taken[i] && !candidates[i].recently_woken &&
+          candidates[i].hidden_for >= input.min_hidden_for_cap) {
         take(i);
       }
     }
