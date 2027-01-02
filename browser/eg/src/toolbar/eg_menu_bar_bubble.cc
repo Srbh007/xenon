@@ -55,6 +55,7 @@
 #include "ui/views/layout/fill_layout.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
+#include "ui/views/widget/widget_delegate.h"
 #include "ui/views/widget/widget_observer.h"
 #include "url/gurl.h"
 
@@ -73,8 +74,8 @@ constexpr int kGap = 8;
 constexpr int kBarPadding = 4;
 constexpr int kBarRadius = (kPillHeight + 2 * kBarPadding) / 2;
 constexpr int kSeparatorLength = 24;
-// Why the bar is a little narrower than the toolbar: the bubble frame adds
-// its border and shadow around the fixed width.
+// Why the bar is a little narrower than the toolbar (and centred under it):
+// the bubble frame adds its border and shadow around the fixed width.
 constexpr int kBarSideInset = 8;
 constexpr int kMinBarWidth = 320;
 
@@ -343,7 +344,18 @@ void MenuBarView::FreeMemory() {
     message = base::NumberToString16(slept) +
               u" idle tabs are asleep. They wake when you click them.";
   }
-  GetViewAccessibility().AnnouncePolitely(message);
+  // Why the anchor (the toolbar): this view's widget hides right after, and
+  // a screen reader may drop a message from a hidden window.
+  views::View* speaker = this;
+  if (views::Widget* widget = GetWidget()) {
+    if (views::BubbleDialogDelegate* bubble =
+            widget->widget_delegate()->AsBubbleDialogDelegate()) {
+      if (views::View* anchor = bubble->GetAnchorView()) {
+        speaker = anchor;
+      }
+    }
+  }
+  speaker->GetViewAccessibility().AnnouncePolitely(message);
   close_.Run();
 }
 
@@ -394,7 +406,7 @@ MenuBarBubble::MenuBarBubble(views::View* anchor,
                              base::OnceClosure on_closed)
     : on_closed_(std::move(on_closed)) {
   delegate_ = std::make_unique<views::BubbleDialogDelegate>(
-      anchor, views::BubbleBorder::TOP_LEFT);
+      anchor, views::BubbleBorder::TOP_CENTER);
   delegate_->SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
   delegate_->SetShowTitle(false);
   delegate_->SetShowCloseButton(false);
