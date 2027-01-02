@@ -1,0 +1,142 @@
+/* Copyright 2026 Electro Global. All rights reserved.
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file. */
+
+/* #css_wrapper_metadata_start
+ * #type=style-lit
+ * #css_wrapper_metadata_end */
+
+/* <eg-shortcut-dialog>: a glass modal, radius 24, pill fields and buttons.
+   Tokens only (rule W1). */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+.dialog {
+  width: min(100% - 2 * var(--eg-space-5), calc(var(--eg-page-max) / 2.5));
+  padding: var(--eg-space-5);
+  border: 1px solid var(--eg-border);
+  border-radius: var(--eg-radius-xl);
+  background: var(--eg-glass-3);
+  box-shadow: var(--eg-shadow-inset), var(--eg-shadow-md);
+  color: var(--eg-text);
+  font-family: var(--eg-font-ui);
+  font-size: var(--eg-size-2);
+  line-height: var(--eg-line-height-2);
+}
+
+.dialog::backdrop {
+  background: var(--eg-scrim);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--eg-space-4);
+  margin: 0;
+}
+
+h2 {
+  margin: 0;
+  font-size: var(--eg-size-3);
+  line-height: var(--eg-line-height-3);
+  font-weight: var(--eg-weight-strong);
+  letter-spacing: var(--eg-tracking-3);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--eg-space-2);
+}
+
+.label {
+  font-size: var(--eg-size-1);
+  font-weight: var(--eg-weight-strong);
+}
+
+.input {
+  height: var(--eg-control-height-lg);
+  padding: 0 var(--eg-space-4);
+  border: 1px solid var(--eg-border-strong);
+  border-radius: var(--eg-radius-full);
+  background: var(--eg-well);
+  color: var(--eg-text);
+  font: inherit;
+}
+
+.input[aria-invalid='true'] {
+  border-color: var(--eg-danger);
+}
+
+.error {
+  margin: 0;
+  color: var(--eg-danger);
+  font-size: var(--eg-size-1);
+  line-height: var(--eg-line-height-1);
+}
+
+.error:empty {
+  display: none;
+}
+
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--eg-space-2);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--eg-touch-min);
+  min-height: var(--eg-touch-min);
+  padding: 0 var(--eg-space-5);
+  border: 1px solid var(--eg-border-strong);
+  border-radius: var(--eg-radius-full);
+  background: var(--eg-fill-1);
+  color: var(--eg-text);
+  font: inherit;
+  font-size: var(--eg-size-1);
+  font-weight: var(--eg-weight-strong);
+  cursor: pointer;
+  transition: transform var(--eg-motion-fast) var(--eg-ease);
+}
+
+.btn:hover {
+  background: var(--eg-fill-3);
+}
+
+.btn:active {
+  transform: scale(.97);
+}
+
+.btn.primary {
+  border-color: transparent;
+  background: var(--eg-accent-gradient);
+  color: var(--eg-on-accent);
+}
+
+.btn.primary:hover {
+  background: var(--eg-accent-hover);
+}
+
+.btn:disabled {
+  cursor: progress;
+  opacity: .6;
+}
+
+:focus-visible {
+  outline: var(--eg-focus-ring) solid var(--eg-focus);
+  outline-offset: var(--eg-focus-ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn {
+    transition: none;
+  }
+}
