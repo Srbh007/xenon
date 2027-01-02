@@ -1,0 +1,618 @@
+--- a/chrome/browser/resources/signin/profile_picker/profile_card.css
++++ b/chrome/browser/resources/signin/profile_picker/profile_card.css
+@@ -12,6 +12,11 @@
+  * #css_wrapper_metadata_end */
+ 
+ #profileCardContainer {
++  /* EG (build 6): photo, name, email, open or closed, top to bottom (the
++   * prototype card). The name input sits over #egNameSpace. */
++  --eg-card-top: var(--eg-space-5);
++  --eg-card-name-top: calc(var(--eg-card-top)
++    + var(--profile-card-avatar-icon-size) - var(--eg-space-2));
+   border-radius: inherit;
+   height: 100%;
+   /* Allows descendants to be absolute positioned relatively to the
+@@ -29,6 +34,8 @@
+   height: inherit;
+   padding: 0;
+   width: inherit;
++  justify-content: flex-start;  /* EG (build 6) */
++  padding-top: var(--eg-card-top);  /* EG (build 6) */
+ }
+ 
+ #gaiaName {
+@@ -88,7 +95,7 @@
+   --cr-input-hover-background-color: transparent;
+   --cr-input-border-bottom: none;
+   --cr-input-padding-top: 0;
+-  top: 0;
++  top: var(--eg-card-name-top);  /* EG (build 6) */
+ }
+ 
+ #hoverUnderline {
+@@ -100,7 +107,7 @@
+   opacity: 0;
+   position: absolute;
+   right: 0;
+-  top: 38px;
++  top: calc(var(--eg-card-name-top) + 38px);  /* EG (build 6) */
+   width: 0;
+   border-bottom-color: var(--eg-border-strong);  /* EG (build 5) */
+ }
+@@ -115,6 +122,49 @@
+   width: 130px;
+ }
+ 
++/* EG (build 6): the lines under the name flow in the button instead of
++ * sitting at its bottom edge. */
++cr-button div.profile-card-info.secondary-text {
++  box-sizing: border-box;
++  flex: none;
++  line-height: 20px;
++  padding: 0 var(--eg-space-2);
++  position: static;
++  width: 100%;
++}
++
++#egNameSpace {
++  flex: none;
++  height: calc(var(--eg-space-6) + var(--eg-space-2));
++}
++
++#egEmail {
++  color: var(--eg-text-subtle);
++  font-size: var(--eg-size-1);
++}
++
++#egStatus {
++  align-items: center;
++  color: var(--eg-text-muted);
++  display: flex;
++  font-size: var(--eg-size-1);
++  gap: var(--eg-space-2);
++  justify-content: center;
++  margin-top: var(--eg-space-1);
++}
++
++.eg-status-dot {
++  background-color: var(--eg-sleeping);
++  border-radius: 50%;
++  flex: none;
++  height: var(--eg-space-2);
++  width: var(--eg-space-2);
++}
++
++.eg-status-dot[data-open] {
++  background-color: var(--eg-success);
++}
++
+ cr-tooltip {
+   --paper-tooltip-delay-in: 200ms;
+   --paper-tooltip-duration-in: 200ms;
+--- a/chrome/browser/resources/signin/profile_picker/profile_card.html.ts
++++ b/chrome/browser/resources/signin/profile_picker/profile_card.html.ts
+@@ -12,7 +12,8 @@
+ <div id="profileCardContainer">
+   <cr-button id="profileCardButton" @click="${this.onProfileClick_}"
+       ?disabled="${this.disabled}"
+-      aria-label="${this.profileState.profileCardButtonLabel}">
++      aria-label="${this.profileState.profileCardButtonLabel}"
++      aria-describedby="egEmail egStatus">
+     <div id="avatarContainer">
+       <img
+           class="profile-avatar ${
+@@ -23,10 +24,23 @@
+         <cr-icon icon="${this.profileState.avatarBadge}"></cr-icon>
+       </div>
+     </div>
++    <div id="egNameSpace" aria-hidden="true"></div>
+     <div id="gaiaName" class="profile-card-info secondary-text"
+-        ?hidden="${this.profileState.needsSignin}">
++        ?hidden="${this.profileState.needsSignin ||
++                   !this.profileState.gaiaName}">
+       ${this.profileState.gaiaName}
+     </div>
++    <div id="egEmail" class="profile-card-info secondary-text"
++        ?hidden="${!this.profileState.egEmail}"
++        title="${this.profileState.egEmail || ''}">
++      ${this.profileState.egEmail}
++    </div>
++    <div id="egStatus" class="profile-card-info secondary-text">
++      <span class="eg-status-dot" ?data-open="${!!this.profileState.egIsOpen}">
++      </span>
++      <span ?hidden="${!this.profileState.egIsOpen}">Open</span>
++      <span ?hidden="${!!this.profileState.egIsOpen}">Closed</span>
++    </div>
+     <div id="forceSigninContainer" class="profile-card-info secondary-text"
+         ?hidden="${!this.profileState.needsSignin}">
+       <div>$i18n{needsSigninPrompt}</div>
+--- a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.css
++++ b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.css
+@@ -39,7 +39,7 @@
+ 
+   flex: 0 1 auto;
+   margin: 30px auto 0 auto;
+-  max-width: 490px;
++  max-width: 560px;  /* EG (build 6) */
+   padding-inline-end: var(--banner-width);
+   padding-inline-start: var(--banner-width);
+   text-align: center;
+@@ -129,7 +129,8 @@
+ }
+ 
+ #addProfileButtonLabel {
+-  top: 0;
++  /* EG (build 6): under the plus icon, like the prototype. */
++  top: calc(50% + var(--profile-card-avatar-icon-size) / 2);
+   left: 0;
+ }
+ 
+@@ -153,7 +154,10 @@
+ }
+ 
+ .footer {
+-  justify-content: space-evenly;
++  /* EG (build 6): one centred row, like the prototype. */
++  align-items: center;
++  gap: var(--eg-space-4);
++  justify-content: center;
+ }
+ 
+ #ask-on-startup-container {
+@@ -161,8 +165,8 @@
+   display: flex;
+   gap: 16px;
+   justify-content: flex-end;
+-  margin-inline-end: var(--footer-spacing);
+-  margin-inline-start: auto;
++  margin-inline-end: 0;  /* EG (build 6) */
++  margin-inline-start: 0;  /* EG (build 6) */
+   color: var(--eg-text-muted);  /* EG (build 5) */
+   font-size: var(--eg-size-1);  /* EG (build 5) */
+ }
+@@ -195,6 +199,59 @@
+   --profile-item-background: var(--eg-surface);
+   --profile-item-margin: var(--eg-space-2);
+   --picker-logo-height: 48px;
++  /* EG (build 6): room for the email and the open or closed line. */
++  --profile-item-height: 208px;
++}
++
++/* EG (build 6): "Find a profile", filtering the cards by name or email. */
++#egSearch {
++  align-items: center;
++  align-self: center;
++  background-color: var(--eg-well);
++  border: 1px solid var(--eg-border-strong);
++  border-radius: var(--eg-radius-full);
++  box-sizing: border-box;
++  display: flex;
++  gap: var(--eg-space-2);
++  height: var(--eg-control-height-lg);
++  padding-inline: var(--eg-space-4);
++  width: min(400px, calc(100% - 2 * var(--eg-space-5)));
++}
++
++#egSearch:focus-within {
++  border-color: var(--eg-focus);
++  outline: var(--eg-focus-ring) solid var(--eg-focus);
++}
++
++#egSearch cr-icon {
++  --iron-icon-fill-color: var(--eg-text-muted);
++  --iron-icon-height: 20px;
++  --iron-icon-width: 20px;
++  flex: none;
++}
++
++#egSearchInput {
++  background: transparent;
++  border: 0;
++  color: var(--eg-text);
++  flex: 1;
++  font-family: inherit;
++  font-size: var(--eg-size-2);
++  height: 100%;
++  min-width: 0;
++  outline: none;
++  padding: 0;
++}
++
++#egSearchInput::placeholder {
++  color: var(--eg-text-muted);
++}
++
++#egSearchCount {
++  color: var(--eg-text-subtle);
++  flex: none;
++  font-size: var(--eg-size-1);
++  font-variant-numeric: tabular-nums;
+ }
+ 
+ .profile-item:hover {
+--- a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.html.ts
++++ b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.html.ts
+@@ -16,9 +16,29 @@
+   <div class="title-container">
+     <img id="pickerLogo"
+         src="picker_logo.svg" role="presentation">
+-    <h1 class="title" .innerHTML="${this.getTitle_()}"></h1>
+-    <div class="subtitle" .innerHTML="${this.getSubtitle_()}"></div>
++    ${this.isGlic_ ? html`
++      <h1 class="title" .innerHTML="${this.getTitle_()}"></h1>
++      <div class="subtitle" .innerHTML="${this.getSubtitle_()}"></div>
++    ` : html`
++      <h1 class="title">Who's using Xenon?</h1>
++      <div class="subtitle">
++        Pick a profile. Each one keeps its own Gmail, passwords, cookies and
++        tabs. A closed profile uses no memory.
++      </div>
++    `}
+   </div>
++  ${!this.isGlic_ ? html`
++    <div id="egSearch" ?hidden="${this.shouldHideProfilesWrapper_()}">
++      <cr-icon icon="cr:search" aria-hidden="true"></cr-icon>
++      <input id="egSearchInput" type="search" aria-label="Find a profile"
++          placeholder="Find a profile" autocomplete="off" spellcheck="false"
++          @input="${this.onEgSearchInput_}"
++          @keydown="${this.onEgSearchKeydown_}">
++      <span id="egSearchCount" aria-live="polite">
++        ${this.egMatchCount_} of ${this.profilesList_.length}
++      </span>
++    </div>
++  ` : ''}
+   <div id="profilesWrapper" ?hidden="${(this.shouldHideProfilesWrapper_())}">
+     <div id="profilesContainer" class="custom-scrollbar">
+       ${this.profilesList_.map((item, index) => html`
+@@ -26,6 +46,7 @@
+             .profileState="${item}" .disabled="${this.pickerButtonsDisabled_}"
+             .profileIndex="${index}"
+             .profilesCount="${this.profilesList_.length}"
++            ?hidden="${!this.egMatchesQuery_(item)}"
+             @toggle-drag="${this.onToggleDrag_}"
+             @disable-all-picker-buttons="${this.onDisableAllPickerButtons_}"
+             @move-profile="${this.onMoveProfile_}">
+@@ -38,7 +59,7 @@
+           aria-labelledby="addProfileButtonLabel">
+         <div id="addProfileButtonLabel"
+             class="profile-card-info prominent-text">
+-          $i18n{addSpaceButton}
++          Add profile
+         </div>
+         <cr-icon icon="profiles:add-custom"></cr-icon>
+       </cr-button>
+@@ -59,13 +80,13 @@
+                                                  'profiles:account-box-old'}"
+         slot="prefix-icon">
+     </cr-icon>
+-    $i18n{browseAsGuestButton}
++    Guest window
+   </cr-button>
+ 
+   ${this.isRefreshedUI_ ? html`
+     <div id="ask-on-startup-container" ?hidden="${this.hideAskOnStartup_}">
+       <span id="ask-on-startup-label" aria-hidden="true">
+-        $i18n{askOnStartupText}
++        Show this when Xenon starts
+       </span>
+       <cr-toggle id="askOnStartup" aria-labelledby="ask-on-startup-label"
+           ?checked="${this.askOnStartup_}"
+@@ -76,7 +97,7 @@
+     <cr-checkbox id="askOnStartup" ?checked="${this.askOnStartup_}"
+         @checked-changed="${this.onAskOnStartupCheckedChanged_}"
+         ?hidden="${this.hideAskOnStartup_}">
+-      $i18n{askOnStartupText}
++      Show this when Xenon starts
+     </cr-checkbox>
+   `}
+ </div>
+--- a/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.ts
++++ b/chrome/browser/resources/signin/profile_picker/profile_picker_main_view.ts
+@@ -35,6 +35,17 @@
+ import {getHtml} from './profile_picker_main_view.html.js';
+ import type {SigninErrorDialogElement} from './signin_error_dialog.js';
+ 
++// EG: the fields Xenon adds to each profile dict in profile_picker_handler.cc
++// (CreateProfileState): the profile's Google email (EgProfileMeta
++// google_email, "" when none) and whether the profile has a browser window.
++// Optional, because createDummyProfileState() does not set them.
++declare module './manage_profiles_browser_proxy.js' {
++  interface ProfileState {
++    egEmail?: string;
++    egIsOpen?: boolean;
++  }
++}
++
+ export enum MoveProfileDirection {
+   LEFT = -1,
+   RIGHT = 1,
+@@ -85,6 +96,8 @@
+       // Exposed to CSS as 'is-refreshed-ui_'.
+       isRefreshedUI_: {type: Boolean, reflect: true},
+       webuiRoundedIconsEnabled_: {type: Boolean},
++      egQuery_: {type: String},
++      egMatchCount_: {type: Number},
+     };
+   }
+ 
+@@ -116,6 +129,11 @@
+ 
+   private eventTracker_: EventTracker = new EventTracker();
+ 
++  // EG: the "Find a profile" search. Cards that do not match are hidden, not
++  // removed, so the drag-and-drop indexes stay the profile order.
++  protected accessor egQuery_: string = '';
++  protected accessor egMatchCount_: number = 0;
++
+   override connectedCallback() {
+     super.connectedCallback();
+     this.addResizeObserver_();
+@@ -149,6 +167,8 @@
+     super.willUpdate(changedProperties);
+ 
+     this.hideAskOnStartup_ = this.computeHideAskOnStartup_();
++    this.egMatchCount_ =
++        this.profilesList_.filter(p => this.egMatchesQuery_(p)).length;
+   }
+ 
+   override firstUpdated() {
+@@ -159,6 +179,11 @@
+     super.updated(changedProperties);
+ 
+     this.initializeDragDelegate_();
++    // EG: reordering a filtered list would move hidden cards; no drag while a
++    // search is active (the delegate is created again on every update).
++    if (this.dragDelegate_ && this.egQuery_) {
++      this.dragDelegate_.toggleDrag(false);
++    }
+ 
+     // Cast necessary to expose protected members.
+     const changedPrivateProperties =
+@@ -294,6 +319,41 @@
+     this.requestUpdate();
+   }
+ 
++  // EG: true when `profile` matches the search by name or email. Every
++  // profile matches an empty search.
++  protected egMatchesQuery_(profile: ProfileState): boolean {
++    const query = this.egQuery_.trim().toLocaleLowerCase();
++    if (!query) {
++      return true;
++    }
++    return profile.localProfileName.toLocaleLowerCase().includes(query) ||
++        (profile.egEmail || '').toLocaleLowerCase().includes(query);
++  }
++
++  protected onEgSearchInput_(e: Event) {
++    this.egQuery_ = (e.target as HTMLInputElement).value;
++  }
++
++  // EG: Enter opens the first matching profile; Escape clears the search.
++  protected onEgSearchKeydown_(e: KeyboardEvent) {
++    if (e.key === 'Escape' && this.egQuery_) {
++      e.preventDefault();
++      (e.target as HTMLInputElement).value = '';
++      this.egQuery_ = '';
++      return;
++    }
++    if (e.key !== 'Enter' || this.pickerButtonsDisabled_) {
++      return;
++    }
++    const match = this.profilesList_.find(p => this.egMatchesQuery_(p));
++    if (!match || !this.egQuery_.trim()) {
++      return;
++    }
++    e.preventDefault();
++    this.disableAllPickerButtons_();
++    this.manageProfilesBrowserProxy_.launchSelectedProfile(match.profilePath);
++  }
++
+   private computeHideAskOnStartup_(): boolean {
+     return !isAskOnStartupAllowed() || this.profilesList_.length < 2;
+   }
+@@ -303,13 +363,18 @@
+       return;
+     }
+ 
+-    this.dragDelegate_.toggleDrag(e.detail.toggle);
++    // EG: no drag while a search hides cards.
++    this.dragDelegate_.toggleDrag(e.detail.toggle && !this.egQuery_);
+   }
+ 
+   protected onMoveProfile_(e: CustomEvent<{direction: MoveProfileDirection}>) {
+     if (!isProfilesReorderingEnabled()) {
+       return;
+     }
++    // EG: a move during a search could swap with a hidden card.
++    if (this.egQuery_) {
++      return;
++    }
+ 
+     const card = e.currentTarget as ProfileCardElement;
+     const initialIndex = card.profileIndex;
+@@ -341,7 +406,7 @@
+   private enableAllPickerButtons_() {
+     this.pickerButtonsDisabled_ = false;
+     if (this.dragDelegate_) {
+-      this.dragDelegate_.toggleDrag(true);
++      this.dragDelegate_.toggleDrag(!this.egQuery_);  // EG
+     }
+   }
+ 
+--- a/chrome/browser/ui/views/profiles/profile_menu_view.cc
++++ b/chrome/browser/ui/views/profiles/profile_menu_view.cc
+@@ -28,6 +28,7 @@
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/profiles/eg_profile_email.h"
+ #include "chrome/browser/enterprise/browser_management/browser_management_service.h"
+ #include "chrome/browser/enterprise/browser_management/management_service_factory.h"
+ #include "chrome/browser/enterprise/util/managed_browser_utils.h"
+@@ -1058,6 +1059,15 @@
+   }
+ 
+   IdentitySectionParams params = GetIdentitySectionParams(*entry);
++  // EG: without Chrome sign-in, show the Google email Xenon knows for this
++  // profile (import or Google account service) under the name.
++  if (params.email_subtitle.empty()) {
++    std::u16string eg_email = base::UTF8ToUTF16(
++        eg::profiles::GetProfileGoogleEmail(profile().GetPath()));
++    if (eg_email != params.subtitle) {
++      params.email_subtitle = std::move(eg_email);
++    }
++  }
+   if (!web_app::AppBrowserController::IsWebApp(&browser())) {
+     params.edit_label =
+         l10n_util::GetStringUTF16(IDS_PROFILE_MENU_CUSTOMIZE_PROFILE_BUTTON);
+@@ -1299,6 +1309,23 @@
+ 
+ void ProfileMenuView::BuildFeatureButtons() {
+   CHECK(!profile().IsGuestSession());
++  // EG: "Passwords" first, right under the identity (email) section; it
++  // opens chrome://password-manager in this window.
++  AddFeatureButton(
++      u"Passwords",
++      base::BindRepeating(
++          [](ProfileMenuView* view) {
++            view->OnActionableItemClicked(
++                ActionableItem::kAutofillSettingsButton);
++            if (!view->perform_menu_actions()) {
++              return;
++            }
++            chrome::ShowPasswordManager(&view->browser());
++          },
++          base::Unretained(this)),
++      features::IsRoundedIconsEnabled()
++          ? vector_icons::kPasswordManagerIcon
++          : vector_icons::kPasswordManagerOldIcon);
+ #if BUILDFLAG(ENABLE_DICE_SUPPORT)
+   MaybeBuildCrossDeviceSigninButton();
+ #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+--- a/chrome/browser/ui/webui/signin/profile_picker_handler.cc
++++ b/chrome/browser/ui/webui/signin/profile_picker_handler.cc
+@@ -25,6 +25,7 @@
+ #include "base/trace_event/trace_event.h"
+ #include "base/values.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/profiles/eg_profile_email.h"
+ #include "chrome/browser/new_tab_page/chrome_colors/chrome_colors_service.h"
+ #include "chrome/browser/new_tab_page/chrome_colors/generated_colors_info.h"
+ #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+@@ -43,6 +44,7 @@
+ #include "chrome/browser/sync/sync_service_factory.h"
+ #include "chrome/browser/ui/browser_window.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/profiles/profile_colors_util.h"
+ #include "chrome/browser/ui/profiles/profile_picker.h"
+@@ -194,6 +196,23 @@
+   return {webui::GetBitmapDataUrl(icon.AsBitmap()), has_gradient_ring};
+ }
+ 
++// EG: true when a browser window (normal or incognito) of the profile at
++// `profile_path` is open. Only an existence check, so the activation order of
++// the iteration does not matter.
++bool EgIsProfileOpen(const base::FilePath& profile_path) {
++  bool is_open = false;
++  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++      [&profile_path, &is_open](BrowserWindowInterface* browser) {
++        const Profile* const profile = browser->GetProfile();
++        if (profile && profile->GetPath() == profile_path) {
++          is_open = true;
++          return false;
++        }
++        return true;
++      });
++  return is_open;
++}
++
+ // ProfileState is the dictionary used to map a `ProfileAttributesEntry` in JS.
+ // This directly maps to `ProfileState` in
+ // `chrome/browser/resources/signin/profile_picker/manage_profiles_browser_proxy.ts`.
+@@ -214,6 +233,11 @@
+   // chrome.
+   profile_entry.Set("gaiaName", entry->GetGAIAName());
+   profile_entry.Set("userName", entry->GetUserName());
++  // EG: Xenon's own fields (ProfileState in profile_picker_main_view.ts).
++  // `userName` stays Chrome's: it drives the Chrome sign-in UI.
++  profile_entry.Set("egEmail",
++                    eg::profiles::GetProfileGoogleEmail(entry->GetPath()));
++  profile_entry.Set("egIsOpen", EgIsProfileOpen(entry->GetPath()));
+ 
+   const auto local_profile_name = entry->GetLocalProfileName();
+   std::u16string profileCardButtonLabel = l10n_util::GetStringFUTF16(
+--- /dev/null
++++ b/chrome/browser/eg/profiles/eg_profile_email.cc
+@@ -0,0 +1,40 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/profiles/eg_profile_email.h"
++
++#include "base/files/file_path.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/google_account/eg_google_account_meta.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "components/prefs/pref_service.h"
++
++namespace eg::profiles {
++
++std::string GetProfileGoogleEmail(const base::FilePath& profile_path) {
++  if (profile_path.empty() || !g_browser_process) {
++    return std::string();
++  }
++  ProfileManager* const profile_manager = g_browser_process->profile_manager();
++  const PrefService* const local_state = g_browser_process->local_state();
++  if (!profile_manager || !local_state) {
++    return std::string();
++  }
++  const ProfileAttributesEntry* const entry =
++      profile_manager->GetProfileAttributesStorage()
++          .GetProfileAttributesWithPath(profile_path);
++  if (!entry) {
++    return std::string();
++  }
++  const std::string eg_profile_id = entry->GetEgProfileId();
++  if (eg_profile_id.empty()) {
++    return std::string();
++  }
++  return google_account::ReadGoogleAccountMeta(*local_state, eg_profile_id)
++      .email;
++}
++
++}  // namespace eg::profiles
+--- /dev/null
++++ b/chrome/browser/eg/profiles/eg_profile_email.h
+@@ -0,0 +1,27 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_EG_PROFILES_EG_PROFILE_EMAIL_H_
++#define CHROME_BROWSER_EG_PROFILES_EG_PROFILE_EMAIL_H_
++
++#include <string>
++
++namespace base {
++class FilePath;
++}  // namespace base
++
++namespace eg::profiles {
++
++// The Google email Xenon knows for the profile at `profile_path`: the
++// EgProfileMeta `google_email` in Local State (set by the Chrome import and
++// by the Google account service), read through the profile's eg_profile_id.
++// Empty when the profile has no attributes entry, no eg_profile_id or no
++// email. Chromium UI (the profile picker cards and the profile menu) shows
++// it under the profile name; it never touches Chrome sign-in state.
++// UI thread.
++std::string GetProfileGoogleEmail(const base::FilePath& profile_path);
++
++}  // namespace eg::profiles
++
++#endif  // CHROME_BROWSER_EG_PROFILES_EG_PROFILE_EMAIL_H_
