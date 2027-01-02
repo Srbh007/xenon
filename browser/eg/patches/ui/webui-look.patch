@@ -223,7 +223,7 @@
 +}
 --- /dev/null
 +++ b/ui/webui/resources/css/eg_tokens.css
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,196 @@
 +/* Xenon design tokens.
 +   Purpose: the only place colours, fonts, sizes, radius, shadows and motion live for every EG page.
 +   GENERATED from design/tokens.json by scripts/gen-tokens.ps1. Do not edit; edit tokens.json.
@@ -334,6 +334,7 @@
 +  --eg-touch-min: 44px;
 +  --eg-blur-1: 32px;
 +  --eg-blur-2: 40px;
++  --eg-backdrop: none;
 +  /* Why derived: the primary button and the active menu item follow a user-chosen accent */
 +  --eg-accent-gradient: linear-gradient(135deg, var(--eg-accent), var(--eg-accent-2));
 +

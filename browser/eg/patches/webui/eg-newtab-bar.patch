@@ -226,7 +226,7 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 +  border: 1px solid var(--eg-border);
 +  border-radius: var(--eg-radius-xl);
 +  box-shadow: var(--eg-shadow-md), var(--eg-shadow-inset);
-+  backdrop-filter: blur(var(--eg-blur-2));
++  backdrop-filter: var(--eg-backdrop, blur(var(--eg-blur-2)));
 +}
 +
 +.popover {
@@ -753,7 +753,7 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 +  border: 1px solid var(--eg-border);
 +  border-radius: var(--eg-radius-xl);
 +  box-shadow: var(--eg-shadow-md), var(--eg-shadow-inset);
-+  backdrop-filter: blur(var(--eg-blur-2));
++  backdrop-filter: var(--eg-backdrop, blur(var(--eg-blur-2)));
 +}
 +
 +.menu {

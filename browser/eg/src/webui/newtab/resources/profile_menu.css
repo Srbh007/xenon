@@ -32,7 +32,7 @@
   border: 1px solid var(--eg-border);
   border-radius: var(--eg-radius-xl);
   box-shadow: var(--eg-shadow-md), var(--eg-shadow-inset);
-  backdrop-filter: blur(var(--eg-blur-2));
+  backdrop-filter: var(--eg-backdrop, blur(var(--eg-blur-2)));
 }
 
 .menu {

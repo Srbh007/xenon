@@ -108,6 +108,7 @@
   --eg-touch-min: 44px;
   --eg-blur-1: 32px;
   --eg-blur-2: 40px;
+  --eg-backdrop: none;
   /* Why derived: the primary button and the active menu item follow a user-chosen accent */
   --eg-accent-gradient: linear-gradient(135deg, var(--eg-accent), var(--eg-accent-2));
 

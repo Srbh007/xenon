@@ -182,7 +182,7 @@ function Invoke-Performance {
         $runs = if ($Level -eq 'full') { $s.runs } else { 1 }
         for ($run = 1; $run -le $runs; $run++) {
             $ErrorActionPreference = 'Continue'
-            $null = & powershell.exe -NoProfile -NonInteractive -File $harness -Browser eg -Exe $env:EG_EXE -Scenario $s.id -OutDir $outDir 2>&1
+            $null = & powershell.exe -NoProfile -NonInteractive -File $harness -Browser eg -Exe $env:EG_EXE -Scenario $s.id -Runs 1 -OutDir $outDir 2>&1
             $code = $LASTEXITCODE
             $ErrorActionPreference = 'Stop'
             $json = Get-ChildItem -LiteralPath $outDir -Filter '*.json' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1

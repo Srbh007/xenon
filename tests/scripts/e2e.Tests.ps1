@@ -11,7 +11,7 @@ Describe 'e2e wiring' {
     }
     It 'has RAM scenarios with a target at or under the limit' {
         $plan = Get-Content -LiteralPath (Join-Path $RepoRoot 'tests\ram\scenarios.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-        $plan.scenarios.Count | Should Be 5
+        $plan.scenarios.Count | Should Be 6
         @($plan.scenarios | Where-Object { $_.target_mb -gt $_.limit_mb }).Count | Should Be 0
         @($plan.scenarios | Where-Object { $_.quick }).Count | Should BeGreaterThan 0
     }
