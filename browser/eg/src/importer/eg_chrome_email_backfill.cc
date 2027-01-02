@@ -44,7 +44,8 @@ BackfillItem::~BackfillItem() = default;
 
 namespace {
 
-// Why a process flag next to the pref: GetProfilesToLaunch() runs for every
+// Why a process flag next to the pref: the startup hook
+// (StartupBrowserCreator::LaunchBrowserForLastProfiles) runs for every
 // command line, and a second run must not start while the first reads.
 bool g_backfill_started = false;
 

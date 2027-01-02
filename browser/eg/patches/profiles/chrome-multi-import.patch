@@ -346,7 +346,7 @@
 +#endif  // CHROME_BROWSER_EG_IMPORTER_EG_CHROME_ADDRESSES_H_
 --- /dev/null
 +++ b/chrome/browser/eg/importer/eg_chrome_email_backfill.cc
-@@ -0,0 +1,266 @@
+@@ -0,0 +1,267 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -393,7 +393,8 @@
 +
 +namespace {
 +
-+// Why a process flag next to the pref: GetProfilesToLaunch() runs for every
++// Why a process flag next to the pref: the startup hook
++// (StartupBrowserCreator::LaunchBrowserForLastProfiles) runs for every
 +// command line, and a second run must not start while the first reads.
 +bool g_backfill_started = false;
 +
@@ -615,7 +616,7 @@
 +}  // namespace eg::importer
 --- /dev/null
 +++ b/chrome/browser/eg/importer/eg_chrome_email_backfill.h
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,83 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -691,7 +692,9 @@
 +// reads Chrome's Local State (and Preferences) on the thread pool, then on
 +// the UI thread writes the identity of every Xenon profile ComputeBackfill()
 +// names, sets the pref (also when Chrome is not installed) and applies the
-+// photos one profile after another. At most once per browser run. UI thread.
++// photos one profile after another (loading a closed profile, or using the
++// one already open, e.g. from the picker). At most once per browser run.
++// Called at every start, before the profile picker branch. UI thread.
 +void MaybeBackfillImportedEmails(PrefService* local_state);
 +
 +}  // namespace eg::importer

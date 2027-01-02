@@ -9,7 +9,6 @@
 
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
-#include "chrome/browser/eg/importer/eg_chrome_email_backfill.h"
 #include "chrome/browser/eg/prefs/eg_prefs.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile.h"
@@ -46,10 +45,6 @@ std::vector<Profile*> GetProfilesToLaunch(
     const std::vector<Profile*>& last_opened_profiles,
     Profile* last_used_profile,
     bool add_startup_profiles) {
-  // Build 6 (D11): profiles imported from Chrome before build 6 get their
-  // Google e-mail and photo once. Here because this runs on the UI thread at
-  // every browser start that opens windows; it only posts a task.
-  eg::importer::MaybeBackfillImportedEmails(g_browser_process->local_state());
   std::vector<Profile*> profiles = last_opened_profiles;
   // Why not with an incognito or guest last-used profile and nothing else
   // open: Chromium restores that one through its own path, which a non-empty

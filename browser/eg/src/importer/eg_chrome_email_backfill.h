@@ -73,7 +73,9 @@ void ApplyChromePicture(Profile* profile, const SkBitmap& bitmap);
 // reads Chrome's Local State (and Preferences) on the thread pool, then on
 // the UI thread writes the identity of every Xenon profile ComputeBackfill()
 // names, sets the pref (also when Chrome is not installed) and applies the
-// photos one profile after another. At most once per browser run. UI thread.
+// photos one profile after another (loading a closed profile, or using the
+// one already open, e.g. from the picker). At most once per browser run.
+// Called at every start, before the profile picker branch. UI thread.
 void MaybeBackfillImportedEmails(PrefService* local_state);
 
 }  // namespace eg::importer

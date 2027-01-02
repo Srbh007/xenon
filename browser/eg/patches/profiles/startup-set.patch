@@ -18,7 +18,29 @@
  #include "chrome/browser/extensions/startup_helper.h"
  #include "chrome/browser/first_run/first_run.h"
  #include "chrome/browser/global_features.h"
-@@ -865,6 +866,13 @@
+@@ -117,6 +118,7 @@
+ #include "chromeos/ash/components/cryptohome/cryptohome_parameters.h"
+ #include "components/user_manager/user_manager.h"
+ #else
++#include "chrome/browser/eg/importer/eg_chrome_email_backfill.h"
+ #include "chrome/browser/extensions/api/messaging/native_messaging_launch_from_native.h"
+ #include "chrome/browser/sessions/profile_diff_after_restart_recorder.h"
+ #include "chrome/browser/ui/profiles/profile_picker.h"
+@@ -845,6 +847,13 @@
+            base::NotFatalUntil::M162);
+ 
+   Profile* profile = profile_info.profile;
++#if !BUILDFLAG(IS_CHROMEOS)
++  // EG build 6 (D11): the one-time Google e-mail and photo backfill of
++  // imported Chrome profiles. Before the profile picker branch, so a start
++  // that shows the picker runs it too. It only posts a task.
++  eg::importer::MaybeBackfillImportedEmails(g_browser_process->local_state());
++#endif  // !BUILDFLAG(IS_CHROMEOS)
++
+   // On Windows, when chrome is launched by notification activation where the
+   // kNotificationLaunchId switch is used, always use `profile` which contains
+   // the profile id extracted from the notification launch id.
+@@ -865,6 +874,13 @@
  #endif  // BUILDFLAG(IS_CHROMEOS)
    }
  
@@ -32,7 +54,7 @@
    // `last_opened_profiles` will be empty in the following circumstances:
    // - This is the first launch. `profile` is the initial profile.
    // - The user exited the browser by closing all windows for all profiles.
-@@ -873,7 +881,7 @@
+@@ -873,7 +889,7 @@
    //   `profile` is the last used incognito profile. Restoring it will create a
    //   browser window for the corresponding original profile.
    // - All of the last opened profiles fail to initialize.
@@ -41,7 +63,7 @@
      if (CanOpenProfileOnStartup(profile_info)) {
        Profile* profile_to_open = profile->IsGuestSession()
                                       ? profile->GetPrimaryOTRProfile(
-@@ -931,7 +939,7 @@
+@@ -931,7 +947,7 @@
  #endif  // BUILDFLAG(IS_CHROMEOS)
    }
    ProcessLastOpenedProfiles(command_line, cur_dir, process_startup,
@@ -50,7 +72,7 @@
  }
  
  // static
-@@ -1516,9 +1524,12 @@
+@@ -1516,9 +1532,12 @@
      // open pages.
      SessionStartupPref startup_pref =
          GetSessionStartupPref(command_line, profile);
@@ -66,7 +88,7 @@
      // Only record a launch mode histogram for |last_used_profile|. Pass a
 --- /dev/null
 +++ b/chrome/browser/eg/startup/BUILD.gn
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,27 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -79,10 +101,14 @@
 +    "eg_startup_profiles.cc",
 +    "eg_startup_profiles.h",
 +  ]
++  # Why public: startup_browser_creator.cc (startup-set.patch) calls
++  # MaybeBackfillImportedEmails() before the profile picker branch, and
++  # //chrome/browser/ui/startup reaches EG code only through this target, so
++  # no Chromium BUILD.gn line is needed.
++  public_deps = [ "//chrome/browser/eg/importer:email_backfill" ]
 +  deps = [
 +    "//base",
 +    "//chrome/browser:browser_process",
-+    "//chrome/browser/eg/importer:email_backfill",
 +    "//chrome/browser/eg/prefs",
 +    "//chrome/browser/profiles:profile",
 +    "//chrome/browser/profiles:profile_manager",
@@ -92,7 +118,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/startup/eg_startup_profiles.cc
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,88 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -104,7 +130,6 @@
 +
 +#include "base/values.h"
 +#include "chrome/browser/browser_process.h"
-+#include "chrome/browser/eg/importer/eg_chrome_email_backfill.h"
 +#include "chrome/browser/eg/prefs/eg_prefs.h"
 +#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 +#include "chrome/browser/profiles/profile.h"
@@ -141,10 +166,6 @@
 +    const std::vector<Profile*>& last_opened_profiles,
 +    Profile* last_used_profile,
 +    bool add_startup_profiles) {
-+  // Build 6 (D11): profiles imported from Chrome before build 6 get their
-+  // Google e-mail and photo once. Here because this runs on the UI thread at
-+  // every browser start that opens windows; it only posts a task.
-+  eg::importer::MaybeBackfillImportedEmails(g_browser_process->local_state());
 +  std::vector<Profile*> profiles = last_opened_profiles;
 +  // Why not with an incognito or guest last-used profile and nothing else
 +  // open: Chromium restores that one through its own path, which a non-empty
