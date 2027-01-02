@@ -1,0 +1,804 @@
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/rail/BUILD.gn
+@@ -0,0 +1,48 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++import("//ui/webui/resources/tools/build_webui.gni")
++
++# Shared Lit elements of every chrome://eg-* page (R7, B6-D15): the page shell
++# <eg-page-shell>, the side rail <eg-rail> and the toast <eg-toast>. No page
++# of its own: AddSharedResources() (../eg_webui_shared.cc) serves the files
++# at eg-shared/rail/ on each page's origin. Outputs chrome/grit/
++# eg_shared_rail_resources*.h and eg_shared_rail_resources.pak (resource_ids
++# and eg_webui_paks.gni entries: webui/eg-webui-host.patch).
++#
++# A page imports '/eg-shared/rail/eg_page_shell.js' and adds to build_webui():
++#   ts_deps += [ "//chrome/browser/eg/webui/shared/rail:build_ts" ]
++#   ts_path_mappings = [ "/eg-shared/rail/*|" + rebase_path(
++#       "$root_gen_dir/chrome/browser/eg/webui/shared/rail/tsc/*",
++#       target_gen_dir) ]
++build_webui("build") {
++  grd_prefix = "eg_shared_rail"
++
++  # Why: the map paths are then the served paths, so AddSharedResources()
++  # adds the whole map in one call.
++  grd_resource_path_prefix = "eg-shared/rail"
++
++  ts_files = [
++    "eg_page_shell.html.ts",
++    "eg_page_shell.ts",
++    "eg_rail.html.ts",
++    "eg_rail.ts",
++    "eg_rail_routes.ts",
++    "eg_toast.html.ts",
++    "eg_toast.ts",
++  ]
++
++  css_files = [
++    "eg_page_shell.css",
++    "eg_rail.css",
++    "eg_toast.css",
++  ]
++
++  ts_deps = [ "//third_party/lit/v3_0:build_ts" ]
++
++  # Why: pages reference this library from their own tsconfig.
++  ts_composite = true
++
++  webui_context_type = "trusted"
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/rail/eg_page_shell.css
+@@ -0,0 +1,110 @@
++/* Copyright 2026 Electro Global. All rights reserved.
++ * Use of this source code is governed by a BSD-style license that can be
++ * found in the LICENSE file. */
++
++/* #css_wrapper_metadata_start
++ * #type=style-lit
++ * #css_wrapper_metadata_end */
++
++/* <eg-page-shell>: the prototype's body (ambient light, rail, main glass
++   panel with radius 24 and 40 px padding). Tokens only. */
++
++:host {
++  /* Why here: the ambient strengths differ by theme (prototype: dark 40, 28,
++     30, 12 %; light 20, 18, 15, 8 %). */
++  --eg-shell-glow-1: 20%;
++  --eg-shell-glow-2: 18%;
++  --eg-shell-glow-3: 15%;
++  --eg-shell-glow-4: 8%;
++  display: block;
++  position: relative;
++  min-height: 100vh;
++  isolation: isolate;
++  color: var(--eg-text);
++  font-family: var(--eg-font-ui);
++  font-size: var(--eg-size-2);
++  line-height: var(--eg-line-height-2);
++}
++
++.ambient {
++  position: fixed;
++  z-index: -1;
++  inset: 0;
++  background:
++      radial-gradient(760px 520px at 8% -8%,
++          color-mix(in srgb, var(--eg-profile-color, var(--eg-accent))
++              var(--eg-shell-glow-1), transparent),
++          transparent 70%),
++      radial-gradient(680px 560px at 96% 4%,
++          color-mix(in srgb, var(--eg-accent-2) var(--eg-shell-glow-2),
++              transparent),
++          transparent 70%),
++      radial-gradient(960px 640px at 62% 118%,
++          color-mix(in srgb, var(--eg-profile-2) var(--eg-shell-glow-3),
++              transparent),
++          transparent 70%),
++      radial-gradient(560px 420px at 38% 48%,
++          color-mix(in srgb, var(--eg-accent) var(--eg-shell-glow-4),
++              transparent),
++          transparent 72%),
++      var(--eg-bg);
++  pointer-events: none;
++}
++
++.frame {
++  display: flex;
++  gap: var(--eg-space-2);
++  min-height: 100vh;
++  padding: var(--eg-space-2);
++  box-sizing: border-box;
++}
++
++.side {
++  position: sticky;
++  top: var(--eg-space-2);
++  flex: none;
++  align-self: flex-start;
++  height: calc(100vh - 2 * var(--eg-space-2));
++}
++
++.g1 {
++  background: var(--eg-glass-1);
++  border: 1px solid var(--eg-border);
++  /* Why one custom property (B6-D14): design/global.css can set
++     --eg-backdrop: none to drop every page blur in one place. */
++  backdrop-filter: var(--eg-backdrop, blur(var(--eg-blur-1)) saturate(140%));
++}
++
++.main {
++  flex: 1;
++  min-width: 0;
++  padding: calc(var(--eg-space-5) + var(--eg-space-4));
++  border-radius: var(--eg-radius-xl);
++  box-sizing: border-box;
++}
++
++@media (prefers-color-scheme: dark) {
++  :host {
++    --eg-shell-glow-1: 40%;
++    --eg-shell-glow-2: 28%;
++    --eg-shell-glow-3: 30%;
++    --eg-shell-glow-4: 12%;
++  }
++}
++
++/* Narrow windows: the rail becomes a row above the page. */
++@media (max-width: 640px) {
++  .frame {
++    flex-direction: column;
++  }
++
++  .side {
++    position: static;
++    align-self: stretch;
++    height: auto;
++  }
++
++  .main {
++    padding: var(--eg-space-5);
++  }
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/rail/eg_page_shell.html.ts
+@@ -0,0 +1,22 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Markup of <eg-page-shell>: ambient layer, rail and the main glass panel.
++
++import {html} from '//resources/lit/v3_0/lit.rollup.js';
++
++import type {EgPageShellElement} from './eg_page_shell.js';
++
++export function getHtml(this: EgPageShellElement) {
++  // clang-format off
++  return html`
++<div class="ambient" aria-hidden="true"></div>
++<div class="frame">
++  <eg-rail class="side" current="${this.current}"></eg-rail>
++  <main class="main g1">
++    <slot></slot>
++  </main>
++</div>`;
++  // clang-format on
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/rail/eg_page_shell.ts
+@@ -0,0 +1,64 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// <eg-page-shell current="memory">: the prototype's page shell for every
++// Xenon page (R7, B6-D15): the ambient light behind the whole page (four
++// radial gradients from the profile colour and the accent), the side rail on
++// the left and the main glass panel holding the page (default slot). The
++// shell owns the page's <main> landmark. Served at
++// /eg-shared/rail/eg_page_shell.js. eg-welcome (first run) does not use it.
++
++import './eg_rail.js';
++
++import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
++import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
++
++import {getCss} from './eg_page_shell.css.js';
++import {getHtml} from './eg_page_shell.html.js';
++
++export class EgPageShellElement extends CrLitElement {
++  static get is() {
++    return 'eg-page-shell';
++  }
++
++  static override get styles() {
++    return getCss();
++  }
++
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  static override get properties() {
++    return {
++      current: {type: String},
++      profileColor: {type: String},
++    };
++  }
++
++  // Route id of the page (eg_rail_routes.ts), e.g. 'memory'.
++  accessor current: string = '';
++  // CSS colour of the current profile for the ambient light; '' uses the
++  // accent.
++  accessor profileColor: string = '';
++
++  override updated(changedProperties: PropertyValues<this>) {
++    super.updated(changedProperties);
++    if (changedProperties.has('profileColor')) {
++      if (this.profileColor) {
++        this.style.setProperty('--eg-profile-color', this.profileColor);
++      } else {
++        this.style.removeProperty('--eg-profile-color');
++      }
++    }
++  }
++}
++
++declare global {
++  interface HTMLElementTagNameMap {
++    'eg-page-shell': EgPageShellElement;
++  }
++}
++
++customElements.define(EgPageShellElement.is, EgPageShellElement);
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/rail/eg_rail.css
+@@ -0,0 +1,103 @@
++/* Copyright 2026 Electro Global. All rights reserved.
++ * Use of this source code is governed by a BSD-style license that can be
++ * found in the LICENSE file. */
++
++/* #css_wrapper_metadata_start
++ * #type=style-lit
++ * #css_wrapper_metadata_end */
++
++/* <eg-rail>: the prototype's .rail and .rail.on. Tokens only: every value is
++   a var(--eg-*) from eg-shared/tokens.css, which the page's document loads;
++   custom properties inherit into this shadow root. */
++
++:host {
++  display: block;
++}
++
++.g1 {
++  background: var(--eg-glass-1);
++  border: 1px solid var(--eg-border);
++  /* Why one custom property (B6-D14): design/global.css can set
++     --eg-backdrop: none to drop every page blur in one place. */
++  backdrop-filter: var(--eg-backdrop, blur(var(--eg-blur-1)) saturate(140%));
++}
++
++.rail {
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  gap: var(--eg-space-2);
++  height: 100%;
++  margin: 0;
++  padding: var(--eg-space-2);
++  border-radius: var(--eg-radius-xl);
++  box-sizing: border-box;
++  overflow-y: auto;
++  scrollbar-width: none;
++}
++
++.item {
++  display: flex;
++  flex: none;
++  flex-direction: column;
++  align-items: center;
++  justify-content: center;
++  gap: var(--eg-space-half);
++  width: 72px;
++  min-height: 64px;
++  border-radius: var(--eg-radius-lg);
++  color: var(--eg-text-subtle);
++  font-family: var(--eg-font-ui);
++  font-size: var(--eg-size-1);
++  font-weight: var(--eg-weight-medium);
++  line-height: var(--eg-line-height-3);
++  text-align: center;
++  text-decoration: none;
++}
++
++.item:hover {
++  background: var(--eg-fill-1);
++  color: var(--eg-text);
++}
++
++.item:focus-visible {
++  outline: var(--eg-focus-ring) solid var(--eg-focus);
++  outline-offset: var(--eg-focus-ring);
++}
++
++.item.on {
++  background: var(--eg-fill-3);
++  color: var(--eg-text);
++  box-shadow: var(--eg-shadow-inset);
++}
++
++.icon {
++  flex: none;
++}
++
++.item.on .icon {
++  color: var(--eg-accent-text);
++}
++
++.label {
++  max-width: 100%;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++/* Narrow windows: the rail becomes a row above the page. */
++@media (max-width: 640px) {
++  .rail {
++    flex-direction: row;
++    height: auto;
++    overflow-x: auto;
++    overflow-y: hidden;
++  }
++}
++
++@media (forced-colors: active) {
++  .item.on {
++    outline: 2px solid CanvasText;
++  }
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/rail/eg_rail.html.ts
+@@ -0,0 +1,28 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Markup of <eg-rail>: a vertical nav landmark with one link per Xenon page,
++// each an icon (the prototype's line icons) over a 13 px label.
++
++import {html} from '//resources/lit/v3_0/lit.rollup.js';
++
++import type {EgRailElement, RailItem} from './eg_rail.js';
++
++export function getHtml(this: EgRailElement) {
++  // clang-format off
++  return html`
++<nav class="rail g1" aria-label="Xenon pages">
++  ${this.items_.map((item: RailItem) => html`
++    <a class="item ${item.cls}" href="${item.url}" data-route="${item.id}"
++        aria-current="${item.ariaCurrent}">
++      <svg class="icon" width="22" height="22" viewBox="0 0 24 24" fill="none"
++          stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
++          stroke-linejoin="round" aria-hidden="true" focusable="false">
++        <path d="${item.iconPath}"></path>
++      </svg>
++      <span class="label">${item.label}</span>
++    </a>`)}
++</nav>`;
++  // clang-format on
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/rail/eg_rail.ts
+@@ -0,0 +1,77 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// <eg-rail current="memory">: the side rail of every Xenon page (R7, B6-D15).
++// One link per menu route of eg_rail_routes.ts (Home, Profiles, Memory,
++// Shields, Passwords, Extensions, Settings); the current page is marked with
++// aria-current="page". Served at /eg-shared/rail/eg_rail.js.
++
++import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
++import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
++
++import {getCss} from './eg_rail.css.js';
++import {getHtml} from './eg_rail.html.js';
++import {RAIL_ICON_PATHS, RAIL_ROUTES} from './eg_rail_routes.js';
++
++// One rendered rail link.
++export interface RailItem {
++  id: string;
++  url: string;
++  label: string;
++  iconPath: string;
++  // 'page' on the current page's link, else 'false'.
++  ariaCurrent: 'page'|'false';
++  // 'on' on the current page's link, else ''.
++  cls: string;
++}
++
++export class EgRailElement extends CrLitElement {
++  static get is() {
++    return 'eg-rail';
++  }
++
++  static override get styles() {
++    return getCss();
++  }
++
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  static override get properties() {
++    return {
++      current: {type: String},
++      items_: {type: Array},
++    };
++  }
++
++  // Route id of the page showing the rail ('' marks no link).
++  accessor current: string = '';
++  protected accessor items_: RailItem[] = [];
++
++  override willUpdate(changedProperties: PropertyValues<this>) {
++    super.willUpdate(changedProperties);
++    if (changedProperties.has('current') || this.items_.length === 0) {
++      this.items_ = RAIL_ROUTES.map(route => {
++        const here = route.id === this.current;
++        return {
++          id: route.id,
++          url: route.url,
++          label: route.label,
++          iconPath: RAIL_ICON_PATHS[route.icon],
++          ariaCurrent: here ? 'page' : 'false',
++          cls: here ? 'on' : '',
++        };
++      });
++    }
++  }
++}
++
++declare global {
++  interface HTMLElementTagNameMap {
++    'eg-rail': EgRailElement;
++  }
++}
++
++customElements.define(EgRailElement.is, EgRailElement);
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/rail/eg_rail_routes.ts
+@@ -0,0 +1,48 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The side rail's items: the routes of chrome/browser/eg/ui/eg_routes.cc that
++// have in_menu = true, in the same order, with the same id, url, label and
++// icon (architecture 5.1, R2). tests/scripts/eg-routes-sync.Tests.ps1 fails
++// when this list and eg_routes.cc differ, so edit both together.
++
++// Icon names of the prototype's line icon set.
++export type RailIcon = 'home'|'users'|'chip'|'shield'|'key'|'puzzle'|'sliders';
++
++export interface RailRoute {
++  id: string;
++  url: string;
++  label: string;
++  icon: RailIcon;
++}
++
++// One route per line; the sync test reads these lines.
++// clang-format off
++export const RAIL_ROUTES: readonly RailRoute[] = [
++  {id: 'newtab', url: 'chrome://newtab', label: 'Home', icon: 'home'},
++  {id: 'profiles', url: 'chrome://eg-profiles', label: 'Profiles', icon: 'users'},
++  {id: 'memory', url: 'chrome://eg-memory', label: 'Memory', icon: 'chip'},
++  {id: 'shields', url: 'chrome://eg-shields', label: 'Shields', icon: 'shield'},
++  {id: 'passwords', url: 'chrome://password-manager', label: 'Passwords', icon: 'key'},
++  {id: 'extensions', url: 'chrome://extensions', label: 'Extensions', icon: 'puzzle'},
++  {id: 'settings', url: 'chrome://settings', label: 'Settings', icon: 'sliders'},
++];
++// clang-format on
++
++// SVG path data (24 x 24 view box, stroked) of the approved prototype's icons.
++export const RAIL_ICON_PATHS: Readonly<Record<RailIcon, string>> = {
++  home: 'M3 11l9-7 9 7M5 10v10h14V10',
++  users: 'M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 10a3.5 3.5 0 1 0 0-7 ' +
++      '3.5 3.5 0 0 0 0 7M22 19v-1a4 4 0 0 0-3-3.9M16 3.1a3.5 3.5 0 0 1 0 6.8',
++  chip: 'M6 6h12v12H6zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 ' +
++      '15h4',
++  shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
++  key: 'M21 2l-2 2m-7.6 7.6a5.5 5.5 0 1 1-7.78 7.78 5.5 5.5 0 0 1 ' +
++      '7.78-7.78zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4',
++  puzzle: 'M19.5 11H18V7a2 2 0 0 0-2-2h-4V3.5a2.5 2.5 0 0 0-5 0V5H3a1 1 0 ' +
++      '0 0-1 1v3.8h1.5a2.7 2.7 0 0 1 0 5.4H2V19a1 1 0 0 0 1 1h3.8v-1.5a2.7 ' +
++      '2.7 0 0 1 5.4 0V20H16a2 2 0 0 0 2-2v-4h1.5a2.5 2.5 0 0 0 0-5z',
++  sliders: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 ' +
++      '16h6',
++};
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/rail/eg_toast.css
+@@ -0,0 +1,109 @@
++/* Copyright 2026 Electro Global. All rights reserved.
++ * Use of this source code is governed by a BSD-style license that can be
++ * found in the LICENSE file. */
++
++/* #css_wrapper_metadata_start
++ * #type=style-lit
++ * #css_wrapper_metadata_end */
++
++/* <eg-toast>: the prototype's toast (.g3 pill, bottom centre, 48 px high).
++   Tokens only; only transform and opacity animate. */
++
++:host {
++  display: contents;
++}
++
++.region {
++  position: fixed;
++  z-index: 40;
++  bottom: var(--eg-space-6);
++  left: 50%;
++  max-width: calc(100% - var(--eg-space-6));
++  transform: translateX(-50%);
++}
++
++.g3 {
++  background: var(--eg-glass-3);
++  border: 1px solid var(--eg-border);
++  box-shadow: var(--eg-shadow-inset), var(--eg-shadow-md);
++  /* Why one custom property (B6-D14): design/global.css can set
++     --eg-backdrop: none to drop every page blur in one place. */
++  backdrop-filter: var(--eg-backdrop, blur(var(--eg-blur-2)) saturate(160%));
++}
++
++.toast {
++  display: flex;
++  align-items: center;
++  gap: var(--eg-space-4);
++  min-height: var(--eg-control-height-lg);
++  padding: var(--eg-space-2) var(--eg-space-5) var(--eg-space-2)
++      var(--eg-space-4);
++  border-radius: var(--eg-radius-full);
++  box-sizing: border-box;
++  color: var(--eg-text);
++  font-family: var(--eg-font-ui);
++  font-size: var(--eg-size-2);
++  line-height: var(--eg-line-height-2);
++  animation: toast-in var(--eg-motion-normal) var(--eg-ease);
++}
++
++.badge {
++  display: inline-flex;
++  flex: none;
++  align-items: center;
++  justify-content: center;
++  width: var(--eg-space-5);
++  height: var(--eg-space-5);
++  border-radius: 50%;
++  background: var(--eg-accent-gradient);
++  color: var(--eg-on-accent);
++}
++
++.message {
++  min-width: 0;
++}
++
++.action {
++  flex: none;
++  /* Why 40 px high, not 44: a secondary control inside a 48 px pill (the
++     prototype's toast); it is at least 44 px wide. */
++  height: var(--eg-control-height);
++  min-width: var(--eg-touch-min);
++  margin-inline-end: calc(-1 * var(--eg-space-3));
++  padding: 0 var(--eg-space-4);
++  border: 0;
++  border-radius: var(--eg-radius-full);
++  background: var(--eg-fill-2);
++  color: var(--eg-accent-text);
++  font: inherit;
++  font-size: var(--eg-size-1);
++  font-weight: var(--eg-weight-strong);
++  cursor: pointer;
++}
++
++.action:hover {
++  background: var(--eg-fill-4);
++}
++
++.action:focus-visible {
++  outline: var(--eg-focus-ring) solid var(--eg-focus);
++  outline-offset: var(--eg-focus-ring);
++}
++
++@keyframes toast-in {
++  from {
++    opacity: 0;
++    transform: translateY(var(--eg-space-2));
++  }
++
++  to {
++    opacity: 1;
++    transform: none;
++  }
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .toast {
++    animation: none;
++  }
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/rail/eg_toast.html.ts
+@@ -0,0 +1,36 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Markup of <eg-toast>: a status live region that is always in the page (so
++// screen readers announce each new message) holding the pill while shown.
++
++import {html} from '//resources/lit/v3_0/lit.rollup.js';
++
++import type {EgToastElement} from './eg_toast.js';
++
++export function getHtml(this: EgToastElement) {
++  // clang-format off
++  return html`
++<div class="region" role="status">
++  ${this.open_ ? html`
++    <div class="toast g3" @mouseenter="${this.onToastMouseenter_}"
++        @mouseleave="${this.onToastMouseleave_}"
++        @focusin="${this.onToastFocusin_}"
++        @focusout="${this.onToastFocusout_}">
++      <span class="badge" aria-hidden="true">
++        <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
++            stroke="currentColor" stroke-width="2.5" stroke-linecap="round"
++            stroke-linejoin="round" focusable="false">
++          <path d="M20 6L9 17l-5-5"></path>
++        </svg>
++      </span>
++      <span class="message">${this.message_}</span>
++      ${this.actionLabel_ ? html`
++        <button class="action" type="button" @click="${this.onActionClick_}">
++          ${this.actionLabel_}
++        </button>` : ''}
++    </div>` : ''}
++</div>`;
++  // clang-format on
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/rail/eg_toast.ts
+@@ -0,0 +1,126 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// <eg-toast>: the prototype's toast, a glass pill at the bottom centre that
++// says what just happened, with an optional action ("Undo"). One at a time:
++// a new show() replaces the visible toast. Served at
++// /eg-shared/rail/eg_toast.js.
++
++import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
++
++import {getCss} from './eg_toast.css.js';
++import {getHtml} from './eg_toast.html.js';
++
++// How long a toast stays up (the brief: 6 s).
++export const TOAST_DURATION_MS = 6000;
++
++export class EgToastElement extends CrLitElement {
++  static get is() {
++    return 'eg-toast';
++  }
++
++  static override get styles() {
++    return getCss();
++  }
++
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  static override get properties() {
++    return {
++      message_: {type: String},
++      actionLabel_: {type: String},
++      open_: {type: Boolean},
++    };
++  }
++
++  protected accessor message_: string = '';
++  protected accessor actionLabel_: string = '';
++  protected accessor open_: boolean = false;
++  private timer_: number|null = null;
++  private resolve_: ((actionClicked: boolean) => void)|null = null;
++
++  // Shows `message` for 6 s. Resolves true when the user clicks the action
++  // button, false when the toast times out, is hidden or is replaced.
++  show(message: string, actionLabel?: string): Promise<boolean> {
++    this.finish_(false);
++    this.message_ = message;
++    this.actionLabel_ = actionLabel || '';
++    this.open_ = true;
++    this.startTimer_();
++    return new Promise<boolean>(resolve => {
++      this.resolve_ = resolve;
++    });
++  }
++
++  // Hides the visible toast, if any; its promise resolves false.
++  hide() {
++    this.finish_(false);
++  }
++
++  override disconnectedCallback() {
++    super.disconnectedCallback();
++    this.finish_(false);
++  }
++
++  protected onActionClick_() {
++    this.finish_(true);
++  }
++
++  // Why (WCAG 2.2.1): the toast stays while the pointer or keyboard focus is
++  // on it, so "Undo" can't vanish mid-reach; the 6 s restart on leave.
++  protected onToastMouseenter_() {
++    this.stopTimer_();
++  }
++
++  protected onToastMouseleave_() {
++    if (!this.shadowRoot.activeElement) {
++      this.startTimer_();
++    }
++  }
++
++  protected onToastFocusin_() {
++    this.stopTimer_();
++  }
++
++  protected onToastFocusout_() {
++    this.startTimer_();
++  }
++
++  private startTimer_() {
++    this.stopTimer_();
++    if (this.open_) {
++      this.timer_ = setTimeout(() => this.finish_(false), TOAST_DURATION_MS);
++    }
++  }
++
++  private stopTimer_() {
++    if (this.timer_ !== null) {
++      clearTimeout(this.timer_);
++      this.timer_ = null;
++    }
++  }
++
++  // Why no replay of the entry animation when one toast replaces another:
++  // Lit keeps the pill's DOM and only the text changes, which the status
++  // region announces; that is enough.
++  private finish_(actionClicked: boolean) {
++    this.stopTimer_();
++    this.open_ = false;
++    const resolve = this.resolve_;
++    this.resolve_ = null;
++    if (resolve) {
++      resolve(actionClicked);
++    }
++  }
++}
++
++declare global {
++  interface HTMLElementTagNameMap {
++    'eg-toast': EgToastElement;
++  }
++}
++
++customElements.define(EgToastElement.is, EgToastElement);

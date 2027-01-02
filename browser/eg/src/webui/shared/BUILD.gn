@@ -6,7 +6,8 @@ import("//tools/grit/grit_rule.gni")
 
 # Xenon shared page styles (rule B7): tokens.css and global.css, copies of
 # design/ (tests/scripts/webui-shared-css.Tests.ps1 keeps them equal). Every
-# chrome://eg-* page serves them at eg-shared/ through AddSharedResources().
+# chrome://eg-* page serves them at eg-shared/ through AddSharedResources(),
+# together with the shared rail elements of rail/ at eg-shared/rail/.
 grit("resources") {
   source = "eg_shared_resources.grd"
   outputs = [
@@ -24,5 +25,8 @@ source_set("shared") {
     "eg_webui_shared.h",
   ]
   public_deps = [ "//content/public/browser" ]
-  deps = [ ":resources" ]
+  deps = [
+    ":resources",
+    "rail:resources",
+  ]
 }

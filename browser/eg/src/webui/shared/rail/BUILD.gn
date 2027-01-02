@@ -1,0 +1,48 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+import("//ui/webui/resources/tools/build_webui.gni")
+
+# Shared Lit elements of every chrome://eg-* page (R7, B6-D15): the page shell
+# <eg-page-shell>, the side rail <eg-rail> and the toast <eg-toast>. No page
+# of its own: AddSharedResources() (../eg_webui_shared.cc) serves the files
+# at eg-shared/rail/ on each page's origin. Outputs chrome/grit/
+# eg_shared_rail_resources*.h and eg_shared_rail_resources.pak (resource_ids
+# and eg_webui_paks.gni entries: webui/eg-webui-host.patch).
+#
+# A page imports '/eg-shared/rail/eg_page_shell.js' and adds to build_webui():
+#   ts_deps += [ "//chrome/browser/eg/webui/shared/rail:build_ts" ]
+#   ts_path_mappings = [ "/eg-shared/rail/*|" + rebase_path(
+#       "$root_gen_dir/chrome/browser/eg/webui/shared/rail/tsc/*",
+#       target_gen_dir) ]
+build_webui("build") {
+  grd_prefix = "eg_shared_rail"
+
+  # Why: the map paths are then the served paths, so AddSharedResources()
+  # adds the whole map in one call.
+  grd_resource_path_prefix = "eg-shared/rail"
+
+  ts_files = [
+    "eg_page_shell.html.ts",
+    "eg_page_shell.ts",
+    "eg_rail.html.ts",
+    "eg_rail.ts",
+    "eg_rail_routes.ts",
+    "eg_toast.html.ts",
+    "eg_toast.ts",
+  ]
+
+  css_files = [
+    "eg_page_shell.css",
+    "eg_rail.css",
+    "eg_toast.css",
+  ]
+
+  ts_deps = [ "//third_party/lit/v3_0:build_ts" ]
+
+  # Why: pages reference this library from their own tsconfig.
+  ts_composite = true
+
+  webui_context_type = "trusted"
+}
