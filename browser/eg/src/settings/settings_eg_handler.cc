@@ -269,7 +269,9 @@ base::DictValue SettingsEgHandler::SearchEngineState() {
   std::string_view id = kEngineOther;
   bool managed = false;
   if (template_urls && template_urls->loaded()) {
-    managed = template_urls->is_default_search_managed();
+    // Why not only is_default_search_managed(): an extension can control
+    // the default too; both lock the segment.
+    managed = !template_urls->CanDefaultSearchProviderBeModifiedByUser();
     if (const TemplateURL* engine =
             template_urls->GetDefaultSearchProvider()) {
       switch (engine->GetEngineType(template_urls->search_terms_data())) {
@@ -303,8 +305,8 @@ void SettingsEgHandler::HandleSetSearchEngine(const base::ListValue& args) {
   TemplateURLService* template_urls =
       TemplateURLServiceFactory::GetForProfile(profile_);
   if (!template_urls || !template_urls->loaded() ||
-      template_urls->is_default_search_managed()) {
-    // Why: a policy-set engine is shown locked; an unloaded list cannot
+      !template_urls->CanDefaultSearchProviderBeModifiedByUser()) {
+    // Why: a policy- or extension-set engine is shown locked; an unloaded list cannot
     // change yet (the page offers the segment only after it loads).
     LOG(WARNING) << "egSetSearchEngine: ignored (not loaded or managed)";
     return;
