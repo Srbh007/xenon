@@ -1,0 +1,152 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon Google account of a profile without Chrome sign-in (B6-D10, D11).
+# "meta" and "parser" are pure (prefs and JSON only) so the unit test runs
+# without a browser. "avatar" and "avatar_setter" read and write the profile
+# avatar. The default target is the per-profile service, in
+# //chrome/browser:core deps; it must never depend on //chrome/browser/ui
+# (ui depends on core). "signin_prompt" is the UI side of D11, linked from
+# //chrome/browser/ui/startup.
+
+source_set("meta") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_google_account_meta.cc",
+    "eg_google_account_meta.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser/eg/prefs",
+    "//components/prefs",
+  ]
+}
+
+source_set("parser") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_list_accounts_parser.cc",
+    "eg_list_accounts_parser.h",
+  ]
+  deps = [
+    "//base",
+    "//url",
+  ]
+}
+
+source_set("avatar") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_google_account_avatar.cc",
+    "eg_google_account_avatar.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser:browser_process",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_util",
+    "//skia",
+    "//ui/base",
+    "//ui/gfx",
+  ]
+}
+
+source_set("avatar_setter") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_google_avatar_setter.cc",
+    "eg_google_avatar_setter.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    ":meta",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_util",
+    "//chrome/common:constants",
+    "//components/prefs",
+    "//content/public/browser",
+    "//crypto",
+    "//ui/gfx",
+  ]
+}
+
+source_set("google_account") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_google_account_service.cc",
+    "eg_google_account_service.h",
+    "eg_google_account_service_factory.cc",
+    "eg_google_account_service_factory.h",
+  ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_util",
+    "//components/keyed_service/core",
+    "//components/prefs",
+    "//mojo/public/cpp/bindings",
+    "//net",
+    "//services/network/public/mojom",
+  ]
+  deps = [
+    ":avatar_setter",
+    ":meta",
+    ":parser",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/profiles:profile_manager",
+    "//components/keyed_service/content",
+    "//content/public/browser",
+    "//services/data_decoder/public/cpp",
+    "//services/network/public/cpp",
+    "//skia",
+    "//ui/gfx",
+    "//ui/gfx/geometry",
+    "//url",
+  ]
+}
+
+source_set("signin_prompt") {
+  # Why: //chrome/browser/ui/startup calls it at each launch.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_signin_prompt.cc",
+    "eg_signin_prompt.h",
+  ]
+  deps = [
+    ":google_account",
+    "//base",
+    "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/navigator",
+    "//content/public/browser",
+    "//ui/base",
+    "//ui/base/mojom",
+    "//url",
+  ]
+}
+
+# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_google_account_unittest.cc" ]
+  deps = [
+    ":meta",
+    ":parser",
+    "//base",
+    "//chrome/browser/eg/prefs",
+    "//components/prefs",
+    "//components/prefs:test_support",
+    "//testing/gtest",
+  ]
+}
