@@ -29,7 +29,7 @@
    g_browser_process->resource_coordinator_parts()
 --- /dev/null
 +++ b/chrome/browser/eg/memory/BUILD.gn
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,89 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -68,8 +68,13 @@
 +    "//chrome/browser/performance_manager",
 +    "//chrome/browser/profiles:profile",
 +    "//chrome/browser/resource_coordinator",
++
++    # Why only this leaf: BrowserWindowInterface::IsActive() for the focused
++    # window (D13); it depends on nothing else in //chrome, so no cycle.
++    "//chrome/browser/ui/browser_window",
 +    "//components/prefs",
 +    "//content/public/browser",
++    "//content/public/common",
 +  ]
 +}
 +
@@ -116,7 +121,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/memory/eg_memory_budget.cc
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,160 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -151,20 +156,53 @@
 +    return a.hidden_for > b.hidden_for;
 +  });
 +  std::vector<int> picked;
++  std::vector<bool> taken(candidates.size(), false);
 +  uint64_t remaining = input.total_bytes;
-+  for (const SleepCandidate& c : candidates) {
-+    if (picked.size() >= input.max_sleeps) {
-+      break;
++  auto full = [&] { return picked.size() >= input.max_sleeps; };
++  auto take = [&](size_t i) {
++    picked.push_back(candidates[i].id);
++    taken[i] = true;
++    remaining -= std::min(remaining, candidates[i].bytes);
++  };
++  // Every picked tab was awake, so each pick lowers the awake count by one.
++  auto over_cap = [&] {
++    return input.awake_count > input.awake_cap &&
++           input.awake_count - input.awake_cap > picked.size();
++  };
++
++  // (1) Idle tabs. Why the shorter limit: a non-focused window's tabs must
++  // never sleep later than the focused window's.
++  for (size_t i = 0; i < candidates.size() && !full(); ++i) {
++    const SleepCandidate& c = candidates[i];
++    const base::TimeDelta limit =
++        c.in_focused_window ? input.idle_limit
++                            : std::min(input.idle_limit, input.unfocused_limit);
++    if (c.hidden_for >= limit) {
++      take(i);
 +    }
-+    const bool idle = c.hidden_for >= input.idle_limit;
-+    const bool over_budget =
-+        input.budget_enabled && remaining > input.budget_bytes;
-+    if (!idle && !over_budget) {
-+      // Sorted by hidden time, so no later tab is idle either.
-+      break;
++  }
++  // (2a) D13: a tab opened in the background while over the cap sleeps right
++  // after its first load.
++  for (size_t i = 0; i < candidates.size() && !full() && over_cap(); ++i) {
++    if (!taken[i] && candidates[i].opened_in_background) {
++      take(i);
 +    }
-+    picked.push_back(c.id);
-+    remaining -= std::min(remaining, c.bytes);
++  }
++  // (2b) The awake cap, least recently used first.
++  for (size_t i = 0; i < candidates.size() && !full() && over_cap(); ++i) {
++    if (!taken[i] && candidates[i].hidden_for >= input.min_hidden_for_cap) {
++      take(i);
++    }
++  }
++  // (3) The budget, least recently used first.
++  if (input.budget_enabled) {
++    for (size_t i = 0; i < candidates.size() && !full() &&
++                       remaining > input.budget_bytes;
++         ++i) {
++      if (!taken[i] && candidates[i].hidden_for >= input.min_hidden_for_cap) {
++        take(i);
++      }
++    }
 +  }
 +  return picked;
 +}
@@ -203,6 +241,15 @@
 +  return std::clamp(ms, 0, kHoverWakeMsMax);
 +}
 +
++int ClampAwakeCap(int cap) {
++  return std::clamp(cap, kAwakeCapMin, kAwakeCapMax);
++}
++
++int ClampUnfocusedSleepMinutes(int minutes) {
++  return std::clamp(minutes, kUnfocusedSleepMinutesMin,
++                    kUnfocusedSleepMinutesMax);
++}
++
 +base::TimeDelta IdleLimit(int idle_sleep_min,
 +                          int battery_sleep_min,
 +                          bool on_battery) {
@@ -237,7 +284,7 @@
 +}  // namespace eg::memory
 --- /dev/null
 +++ b/chrome/browser/eg/memory/eg_memory_budget.h
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,127 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -251,6 +298,7 @@
 +
 +#include <cstddef>
 +#include <cstdint>
++#include <limits>
 +#include <vector>
 +
 +#include "base/time/time.h"
@@ -265,8 +313,18 @@
 +inline constexpr int kSleepMinutesMax = 24 * 60;
 +// Hover-wake delay: 0 (off) to 5 s.
 +inline constexpr int kHoverWakeMsMax = 5000;
++// D13: awake tabs across all profiles, 2 to 30 (same range as
++// eg::pref_names::kMemoryAwakeCap{Min,Max}; EgMemoryPolicy asserts it).
++inline constexpr int kAwakeCapMin = 2;
++inline constexpr int kAwakeCapMax = 30;
++// D13: idle minutes for tabs of a window that is not the focused one.
++inline constexpr int kUnfocusedSleepMinutesMin = 1;
++inline constexpr int kUnfocusedSleepMinutesMax = 60;
++// Why 30 s: a tab the user just left must not sleep at once for the awake
++// cap or the budget; Chromium's urgent discards use a similar guard.
++inline constexpr base::TimeDelta kMinHiddenForCap = base::Seconds(30);
 +// Why a cap: a large budget overrun must not discard a burst of tabs in one
-+// tick; the next tick (30 s later) continues with fresh numbers.
++// tick; the next tick (10 s later) continues with fresh numbers.
 +inline constexpr size_t kMaxSleepsPerTick = 8;
 +
 +// One tab that already passed the never-sleep rules (pinned, audio, call,
@@ -278,6 +336,12 @@
 +  uint64_t bytes = 0;
 +  // Time since the tab was last visible.
 +  base::TimeDelta hidden_for;
++  // False for a tab of a window that is not the focused one: it uses
++  // BudgetInput::unfocused_limit instead of idle_limit.
++  bool in_focused_window = true;
++  // D13: never visible, finished its first load while over the awake cap.
++  // The awake-cap rule sleeps it first, even if hidden under 30 s.
++  bool opened_in_background = false;
 +};
 +
 +struct BudgetInput {
@@ -287,11 +351,24 @@
 +  bool budget_enabled = true;
 +  // Tabs hidden at least this long sleep even under the budget.
 +  base::TimeDelta idle_limit;
++  // The same for tabs of a non-focused window; the shorter of the two
++  // applies to them. Max() = no separate limit.
++  base::TimeDelta unfocused_limit = base::TimeDelta::Max();
++  // D13: awake tabs now (live main frame, not discarded, visible ones
++  // included) and the most that may stay awake across all profiles.
++  size_t awake_count = 0;
++  size_t awake_cap = std::numeric_limits<size_t>::max();
++  // The awake-cap and budget rules only pick tabs hidden at least this long.
++  base::TimeDelta min_hidden_for_cap = kMinHiddenForCap;
 +  size_t max_sleeps = kMaxSleepsPerTick;
 +};
 +
-+// Returns the ids of the tabs to sleep, least recently used first (F45):
-+// every idle tab, then more tabs while the total stays over the budget.
++// Returns the ids of the tabs to sleep, at most `max_sleeps`, in this order:
++// (1) every idle tab (hidden past its idle or unfocused limit), least
++// recently used first; (2) while awake tabs stay over the awake cap, first
++// the tabs opened in the background, then the least recently used tabs
++// hidden at least min_hidden_for_cap; (3) while the total stays over the
++// budget, more least recently used tabs hidden that long (F45).
 +std::vector<int> PickTabsToSleep(const BudgetInput& input,
 +                                 std::vector<SleepCandidate> candidates);
 +
@@ -316,6 +393,8 @@
 +int ClampBudgetMb(int mb);
 +int ClampSleepMinutes(int minutes);
 +int ClampHoverWakeMs(int ms);
++int ClampAwakeCap(int cap);
++int ClampUnfocusedSleepMinutes(int minutes);
 +
 +// DM11: on battery the shorter of the two idle times applies.
 +base::TimeDelta IdleLimit(int idle_sleep_min,
@@ -335,7 +414,7 @@
 +#endif  // CHROME_BROWSER_EG_MEMORY_EG_MEMORY_BUDGET_H_
 --- /dev/null
 +++ b/chrome/browser/eg/memory/eg_memory_budget_unittest.cc
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,226 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -353,48 +432,145 @@
 +
 +constexpr uint64_t kMB = 1024 * 1024;
 +
-+SleepCandidate Tab(int id, uint64_t mb, int hidden_min) {
++SleepCandidate TabS(int id, uint64_t mb, int hidden_s) {
 +  SleepCandidate c;
 +  c.id = id;
 +  c.bytes = mb * kMB;
-+  c.hidden_for = base::Minutes(hidden_min);
++  c.hidden_for = base::Seconds(hidden_s);
 +  return c;
 +}
 +
-+// Why a helper: every test sets the same four fields.
++SleepCandidate Tab(int id, uint64_t mb, int hidden_min) {
++  return TabS(id, mb, hidden_min * 60);
++}
++
++SleepCandidate Unfocused(SleepCandidate c) {
++  c.in_focused_window = false;
++  return c;
++}
++
++SleepCandidate Background(SleepCandidate c) {
++  c.opened_in_background = true;
++  return c;
++}
++
++// Why a helper: every test sets the same fields. The defaults of build 6
++// (D13): budget 750 MB, idle 5 min, unfocused 2 min, no awake cap here.
 +BudgetInput Input(uint64_t total_mb, uint64_t budget_mb, bool enabled = true) {
 +  BudgetInput in;
 +  in.total_bytes = total_mb * kMB;
 +  in.budget_bytes = budget_mb * kMB;
 +  in.budget_enabled = enabled;
-+  in.idle_limit = base::Minutes(15);
++  in.idle_limit = base::Minutes(5);
++  in.unfocused_limit = base::Minutes(2);
++  return in;
++}
++
++BudgetInput CapInput(size_t awake_count, size_t awake_cap) {
++  BudgetInput in = Input(400, 750);
++  in.awake_count = awake_count;
++  in.awake_cap = awake_cap;
 +  return in;
 +}
 +
 +// Under the budget only idle tabs sleep.
 +TEST(EgMemoryBudgetTest, UnderBudgetSleepsOnlyIdleTabs) {
-+  BudgetInput in = Input(600, 1024);
++  BudgetInput in = Input(600, 750);
 +  EXPECT_EQ(PickTabsToSleep(in, {Tab(1, 100, 3), Tab(2, 100, 20)}),
 +            std::vector<int>({2}));
 +}
 +
 +// Over the budget the least recently used tabs sleep until it fits (F45).
 +TEST(EgMemoryBudgetTest, OverBudgetSleepsLeastRecentlyUsedFirst) {
-+  BudgetInput in = Input(1300, 1024);
-+  EXPECT_EQ(PickTabsToSleep(in, {Tab(1, 200, 2), Tab(2, 200, 9),
-+                                 Tab(3, 200, 5)}),
++  BudgetInput in = Input(1100, 750);
++  EXPECT_EQ(PickTabsToSleep(in, {Tab(1, 200, 1), Tab(2, 200, 4),
++                                 Tab(3, 200, 3)}),
 +            std::vector<int>({2, 3}));
 +}
 +
 +// With the budget off only the idle rule applies.
 +TEST(EgMemoryBudgetTest, BudgetOffIgnoresTotal) {
-+  BudgetInput in = Input(4000, 1024, /*enabled=*/false);
++  BudgetInput in = Input(4000, 750, /*enabled=*/false);
 +  EXPECT_TRUE(PickTabsToSleep(in, {Tab(1, 500, 2)}).empty());
++}
++
++// D13: a tab of a non-focused window sleeps after 2 minutes, a tab of the
++// focused window after 5.
++TEST(EgMemoryBudgetTest, UnfocusedWindowUsesShorterLimit) {
++  BudgetInput in = Input(400, 750);
++  EXPECT_EQ(PickTabsToSleep(in, {Tab(1, 50, 3), Unfocused(Tab(2, 50, 3)),
++                                 Unfocused(Tab(3, 50, 1)), Tab(4, 50, 6)}),
++            std::vector<int>({4, 2}));
++}
++
++// The unfocused limit never makes a tab sleep later than the idle limit
++// (on battery the idle limit of 2 minutes can be the shorter one).
++TEST(EgMemoryBudgetTest, UnfocusedLimitNeverLongerThanIdleLimit) {
++  BudgetInput in = Input(400, 750);
++  in.idle_limit = base::Minutes(2);
++  in.unfocused_limit = base::Minutes(10);
++  EXPECT_EQ(PickTabsToSleep(in, {Unfocused(Tab(1, 50, 3))}),
++            std::vector<int>({1}));
++}
++
++// D13: over the awake cap the least recently used tabs sleep until the cap
++// is met.
++TEST(EgMemoryBudgetTest, AwakeCapSleepsLeastRecentlyUsedBeyondCap) {
++  BudgetInput in = CapInput(/*awake_count=*/9, /*awake_cap=*/6);
++  EXPECT_EQ(PickTabsToSleep(in, {TabS(1, 50, 40), TabS(2, 50, 200),
++                                 TabS(3, 50, 90), TabS(4, 50, 60),
++                                 TabS(5, 50, 120)}),
++            std::vector<int>({2, 5, 3}));
++}
++
++// At or under the cap the cap rule picks nothing.
++TEST(EgMemoryBudgetTest, AwakeCapNotReachedPicksNothing) {
++  EXPECT_TRUE(PickTabsToSleep(CapInput(6, 6), {TabS(1, 50, 200)}).empty());
++  EXPECT_TRUE(PickTabsToSleep(CapInput(3, 6), {TabS(1, 50, 200)}).empty());
++}
++
++// Idle tabs count toward the cap: they leave the awake set first.
++TEST(EgMemoryBudgetTest, IdleTabsCountTowardCap) {
++  BudgetInput in = CapInput(/*awake_count=*/8, /*awake_cap=*/6);
++  EXPECT_EQ(PickTabsToSleep(in, {Tab(1, 50, 10), TabS(2, 50, 60),
++                                 TabS(3, 50, 45)}),
++            std::vector<int>({1, 2}));
++}
++
++// The cap and budget rules skip tabs hidden under 30 s.
++TEST(EgMemoryBudgetTest, CapAndBudgetNeedThirtySecondsHidden) {
++  BudgetInput cap = CapInput(/*awake_count=*/10, /*awake_cap=*/6);
++  EXPECT_EQ(PickTabsToSleep(cap, {TabS(1, 50, 29), TabS(2, 50, 30)}),
++            std::vector<int>({2}));
++  BudgetInput budget = Input(2000, 750);
++  EXPECT_EQ(PickTabsToSleep(budget, {TabS(1, 300, 10), TabS(2, 300, 31)}),
++            std::vector<int>({2}));
++}
++
++// D13: a tab opened in the background over the cap sleeps first, even if
++// hidden under 30 s; never while under the cap.
++TEST(EgMemoryBudgetTest, BackgroundTabOverCapSleepsFirst) {
++  BudgetInput in = CapInput(/*awake_count=*/7, /*awake_cap=*/6);
++  EXPECT_EQ(PickTabsToSleep(in, {TabS(1, 50, 299),
++                                 Background(TabS(2, 50, 3))}),
++            std::vector<int>({2}));
++  EXPECT_TRUE(
++      PickTabsToSleep(CapInput(6, 6), {Background(TabS(1, 50, 3))}).empty());
++}
++
++// The cap rule and the budget rule share max_sleeps.
++TEST(EgMemoryBudgetTest, CapRuleRespectsMaxSleeps) {
++  BudgetInput in = CapInput(/*awake_count=*/20, /*awake_cap=*/6);
++  in.max_sleeps = 3;
++  EXPECT_EQ(PickTabsToSleep(in, {TabS(1, 50, 40), TabS(2, 50, 50),
++                                 TabS(3, 50, 60), TabS(4, 50, 70)})
++                .size(),
++            3u);
 +}
 +
 +// A large overrun sleeps at most max_sleeps tabs per tick.
 +TEST(EgMemoryBudgetTest, CapsSleepsPerTick) {
-+  BudgetInput in = Input(8000, 512);
++  BudgetInput in = Input(8000, 750);
 +  in.max_sleeps = 2;
 +  EXPECT_EQ(PickTabsToSleep(in, {Tab(1, 10, 1), Tab(2, 10, 2), Tab(3, 10, 3)})
 +                .size(),
@@ -427,10 +603,18 @@
 +
 +// DM11: on battery the shorter idle time applies.
 +TEST(EgMemoryBudgetTest, BatteryUsesShorterIdleTime) {
-+  EXPECT_EQ(IdleLimit(15, 5, /*on_battery=*/false), base::Minutes(15));
-+  EXPECT_EQ(IdleLimit(15, 5, /*on_battery=*/true), base::Minutes(5));
-+  EXPECT_EQ(IdleLimit(3, 5, /*on_battery=*/true), base::Minutes(3));
++  EXPECT_EQ(IdleLimit(5, 2, /*on_battery=*/false), base::Minutes(5));
++  EXPECT_EQ(IdleLimit(5, 2, /*on_battery=*/true), base::Minutes(2));
++  EXPECT_EQ(IdleLimit(1, 2, /*on_battery=*/true), base::Minutes(1));
 +  EXPECT_EQ(IdleLimit(0, 0, /*on_battery=*/true), base::Minutes(1));
++}
++
++// D13: on battery (2 min) a focused-window tab hidden 3 minutes sleeps.
++TEST(EgMemoryBudgetTest, BatteryLimitSleepsAfterTwoMinutes) {
++  BudgetInput in = Input(400, 750);
++  in.idle_limit = IdleLimit(5, 2, /*on_battery=*/true);
++  EXPECT_EQ(PickTabsToSleep(in, {Tab(1, 50, 3), Tab(2, 50, 1)}),
++            std::vector<int>({1}));
 +}
 +
 +TEST(EgMemoryBudgetTest, ClampsPrefs) {
@@ -438,6 +622,12 @@
 +  EXPECT_EQ(ClampBudgetMb(100000), 8192);
 +  EXPECT_EQ(ClampHoverWakeMs(-1), 0);
 +  EXPECT_EQ(ClampHoverWakeMs(300), 300);
++  EXPECT_EQ(ClampAwakeCap(0), 2);
++  EXPECT_EQ(ClampAwakeCap(6), 6);
++  EXPECT_EQ(ClampAwakeCap(99), 30);
++  EXPECT_EQ(ClampUnfocusedSleepMinutes(0), 1);
++  EXPECT_EQ(ClampUnfocusedSleepMinutes(2), 2);
++  EXPECT_EQ(ClampUnfocusedSleepMinutes(500), 60);
 +}
 +
 +// F50: 40 MB per profile, and 2 GB shared when there are many profiles.
@@ -453,7 +643,7 @@
 +}  // namespace eg::memory
 --- /dev/null
 +++ b/chrome/browser/eg/memory/eg_memory_policy.cc
-@@ -0,0 +1,437 @@
+@@ -0,0 +1,627 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -467,7 +657,9 @@
 +
 +#include "base/functional/bind.h"
 +#include "base/logging.h"
++#include "base/location.h"
 +#include "base/power_monitor/power_monitor.h"
++#include "base/task/sequenced_task_runner.h"
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/eg/memory/eg_memory_budget.h"
 +#include "chrome/browser/eg/prefs/eg_prefs.h"
@@ -476,12 +668,15 @@
 +#include "chrome/browser/performance_manager/policies/page_discarding_helper.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "components/performance_manager/public/decorators/page_live_state_decorator.h"
 +#include "components/performance_manager/public/graph/process_node.h"
 +#include "components/performance_manager/public/performance_manager.h"
 +#include "components/prefs/pref_service.h"
 +#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/render_frame_host.h"
 +#include "content/public/browser/web_contents.h"
++#include "content/public/common/process_type.h"
 +
 +namespace eg::memory {
 +
@@ -498,9 +693,14 @@
 +using performance_manager::policies::PageDiscardingHelper;
 +
 +constexpr uint64_t kMiB = 1024 * 1024;
-+// Why 1 minute: a tab the user just left must not sleep at once when the
-+// budget is passed; Chromium's urgent discards use a similar guard.
-+constexpr base::TimeDelta kMinHiddenForBudget = base::Minutes(1);
++// Why 30 s: a tab the user just left must not sleep at once when the awake
++// cap or the budget is passed; Chromium's urgent discards use a similar
++// guard. D13 lowered it from 1 minute.
++constexpr base::TimeDelta kMinHiddenForBudget = kMinHiddenForCap;
++
++// The pure rules clamp to the same range the prefs are registered with.
++static_assert(kAwakeCapMin == pref_names::kMemoryAwakeCapMin);
++static_assert(kAwakeCapMax == pref_names::kMemoryAwakeCapMax);
 +// How long the budget step waits for fresh process numbers after a discard.
 +constexpr base::TimeDelta kFreshMetricsWaitLimit = base::Minutes(3);
 +
@@ -512,6 +712,8 @@
 +  int idle_sleep_min = pref_names::kMemoryIdleSleepMinDefault;
 +  int battery_sleep_min = pref_names::kMemoryBatterySleepMinDefault;
 +  bool never_sleep_pinned = true;
++  int awake_cap = pref_names::kMemoryAwakeCapDefault;
++  int unfocused_sleep_min = pref_names::kMemoryUnfocusedSleepMinDefault;
 +};
 +
 +MemoryPrefs ReadPrefs() {
@@ -529,6 +731,9 @@
 +      local_state->GetInteger(pref_names::kMemoryBatterySleepMin);
 +  p.never_sleep_pinned =
 +      local_state->GetBoolean(pref_names::kMemoryNeverSleepPinned);
++  p.awake_cap = local_state->GetInteger(pref_names::kMemoryAwakeCap);
++  p.unfocused_sleep_min =
++      local_state->GetInteger(pref_names::kMemoryUnfocusedSleepMin);
 +  return p;
 +}
 +
@@ -553,12 +758,66 @@
 +  return data && data->IsDiscarded();
 +}
 +
++// D5: a tab is awake when it has a live main frame and renderer. Discarded,
++// crashed and restored-but-never-loaded tabs are not awake.
++bool IsAwake(const PageNode* page_node) {
++  if (page_node->GetType() != PageType::kTab || IsSleeping(page_node)) {
++    return false;
++  }
++  content::WebContents* contents = page_node->GetWebContents().get();
++  if (!contents) {
++    return false;
++  }
++  content::RenderFrameHost* main_frame = contents->GetPrimaryMainFrame();
++  return main_frame && main_frame->IsRenderFrameLive();
++}
++
++// The window of `page_node`'s tab, or null (not a tab strip tab).
++const BrowserWindowInterface* WindowOf(const PageNode* page_node) {
++  content::WebContents* contents = page_node->GetWebContents().get();
++  if (!contents) {
++    return nullptr;
++  }
++  const tabs::TabInterface* tab =
++      tabs::TabInterface::MaybeGetFromContents(contents);
++  return tab ? tab->GetBrowserWindowInterface() : nullptr;
++}
++
++// The window the user works in: the active Xenon window, else the window of
++// the tab that last had focus (the user is in another app), else null.
++const BrowserWindowInterface* FocusedWindow(const Graph* graph,
++                                            tabs::TabHandle last_focused) {
++  for (const PageNode* page : graph->GetAllPageNodes()) {
++    if (page->GetType() != PageType::kTab) {
++      continue;
++    }
++    const BrowserWindowInterface* window = WindowOf(page);
++    if (window && window->IsActive()) {
++      return window;
++    }
++  }
++  const tabs::TabInterface* tab = last_focused.Get();
++  return tab ? tab->GetBrowserWindowInterface() : nullptr;
++}
++
 +// Sum of the private memory of every process (browser, GPU, renderers,
 +// utilities): the number the RAM meter and the 1 GB target use.
 +uint64_t TotalPrivateBytes(const Graph* graph) {
 +  uint64_t total = 0;
 +  for (const ProcessNode* process : graph->GetAllProcessNodes()) {
 +    total += process->GetPrivateFootprint().InBytes();
++  }
++  return total;
++}
++
++// D25: the private memory of the processes every profile shares (browser,
++// GPU, network, utilities): every process that is not a renderer.
++uint64_t SharedPrivateBytes(const Graph* graph) {
++  uint64_t total = 0;
++  for (const ProcessNode* process : graph->GetAllProcessNodes()) {
++    if (process->GetProcessType() != content::PROCESS_TYPE_RENDERER) {
++      total += process->GetPrivateFootprint().InBytes();
++    }
 +  }
 +  return total;
 +}
@@ -594,6 +853,7 @@
 +  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 +  metrics_interest_ = performance_manager::ProcessMetricsDecorator::
 +      RegisterInterestForProcessMetrics(graph);
++  graph->AddPageNodeObserver(this);
 +  // Why base::Unretained: the timer is a member, so it stops before `this`
 +  // goes away.
 +  check_timer_.Start(FROM_HERE, kCheckInterval,
@@ -603,9 +863,86 @@
 +
 +void EgMemoryPolicy::OnTakenFromGraph(Graph* graph) {
 +  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  graph->RemovePageNodeObserver(this);
 +  check_timer_.Stop();
++  // Why: a pending ScheduleCheck() task must not run after this.
++  weak_factory_.InvalidateWeakPtrs();
++  check_pending_ = false;
 +  metrics_interest_.reset();
 +  tabs_.clear();
++}
++
++void EgMemoryPolicy::OnIsVisibleChanged(const PageNode* page_node) {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  if (page_node->GetType() != PageType::kTab) {
++    return;
++  }
++  const tabs::TabHandle handle = HandleOf(page_node);
++  if (page_node->IsVisible() && handle != tabs::TabHandle::Null()) {
++    tabs_[handle].ever_visible = true;
++  }
++  // A tab switch: the tab just hidden may now be over the awake cap.
++  ScheduleCheck();
++}
++
++void EgMemoryPolicy::OnIsFocusedChanged(const PageNode* page_node) {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  if (page_node->GetType() != PageType::kTab) {
++    return;
++  }
++  if (page_node->IsFocused()) {
++    const tabs::TabHandle handle = HandleOf(page_node);
++    if (handle != tabs::TabHandle::Null()) {
++      last_focused_tab_ = handle;
++    }
++  }
++  // A window focus change: the unfocused limit moves to other tabs.
++  ScheduleCheck();
++}
++
++void EgMemoryPolicy::OnLoadingStateChanged(
++    const PageNode* page_node,
++    PageNode::LoadingState previous_state) {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  if (page_node->GetType() != PageType::kTab ||
++      page_node->GetLoadingState() != PageNode::LoadingState::kLoadedIdle) {
++    return;
++  }
++  const tabs::TabHandle handle = HandleOf(page_node);
++  if (handle == tabs::TabHandle::Null()) {
++    return;
++  }
++  TabRecord& record = tabs_[handle];
++  if (record.first_load_done) {
++    return;
++  }
++  record.first_load_done = true;
++  if (record.ever_visible || page_node->IsVisible()) {
++    return;
++  }
++  // D13: opened in the background; the next check sleeps it if the awake
++  // cap is reached.
++  record.opened_in_background = true;
++  ScheduleCheck();
++}
++
++void EgMemoryPolicy::ScheduleCheck() {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  if (check_pending_) {
++    return;
++  }
++  check_pending_ = true;
++  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE,
++      base::BindOnce(&EgMemoryPolicy::RunScheduledCheck,
++                     weak_factory_.GetWeakPtr()),
++      kEventCheckDelay);
++}
++
++void EgMemoryPolicy::RunScheduledCheck() {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  check_pending_ = false;
++  Check();
 +}
 +
 +EgMemorySnapshot EgMemoryPolicy::GetSnapshot() const {
@@ -617,6 +954,8 @@
 +  }
 +  const MemoryPrefs prefs = ReadPrefs();
 +  snapshot.total_bytes = TotalPrivateBytes(graph);
++  snapshot.shared_bytes = SharedPrivateBytes(graph);
++  snapshot.awake_cap = ClampAwakeCap(prefs.awake_cap);
 +  snapshot.budget_enabled = prefs.budget_enabled;
 +  snapshot.budget_bytes =
 +      static_cast<uint64_t>(ClampBudgetMb(prefs.budget_mb)) * kMiB;
@@ -662,6 +1001,9 @@
 +    if (tab.sleeping) {
 +      profile.sleeping_tabs++;
 +      snapshot.sleeping_tabs++;
++    }
++    if (IsAwake(page)) {
++      snapshot.awake_tab_count++;
 +    }
 +    snapshot.tab_list.push_back(std::move(tab));
 +  }
@@ -740,6 +1082,10 @@
 +      static_cast<uint64_t>(ClampBudgetMb(prefs.budget_mb)) * kMiB;
 +  input.idle_limit = IdleLimit(prefs.idle_sleep_min, prefs.battery_sleep_min,
 +                               IsOnBattery());
++  input.unfocused_limit =
++      base::Minutes(ClampUnfocusedSleepMinutes(prefs.unfocused_sleep_min));
++  input.awake_cap = static_cast<size_t>(ClampAwakeCap(prefs.awake_cap));
++  input.min_hidden_for_cap = kMinHiddenForBudget;
 +  // Why a limit: if the metrics answer never comes, the budget must not stay
 +  // off for good.
 +  if (awaiting_fresh_metrics_ &&
@@ -748,6 +1094,17 @@
 +  }
 +  // Closed tabs: their handle no longer resolves.
 +  std::erase_if(tabs_, [](const auto& entry) { return !entry.first.Get(); });
++
++  // D13: awake tabs across all profiles (visible ones included), first, so a
++  // tab opened in the background knows whether the cap is reached.
++  for (const PageNode* page : graph->GetAllPageNodes()) {
++    if (IsAwake(page)) {
++      input.awake_count++;
++    }
++  }
++  const bool over_cap = input.awake_count > input.awake_cap;
++  const BrowserWindowInterface* focused_window =
++      FocusedWindow(graph, last_focused_tab_);
 +
 +  std::vector<const PageNode*> pages;
 +  std::vector<SleepCandidate> candidates;
@@ -760,6 +1117,13 @@
 +      continue;
 +    }
 +    TabRecord& record = tabs_[handle];
++    // Why read and clear: D13 sleeps a background tab only at the first
++    // check after its first load; later it follows the normal rules.
++    const bool opened_in_background = record.opened_in_background && over_cap;
++    record.opened_in_background = false;
++    if (page->IsVisible()) {
++      record.ever_visible = true;
++    }
 +    if (IsSleeping(page)) {
 +      record.sleeping = true;
 +      record.can_sleep = false;
@@ -772,7 +1136,8 @@
 +      record.last_wake = now;
 +    }
 +    record.awake_bytes = page->EstimatePrivateFootprintSize().InBytes();
-+    record.can_sleep = CanSleep(page, kMinHiddenForBudget);
++    record.can_sleep = CanSleep(
++        page, opened_in_background ? base::TimeDelta() : kMinHiddenForBudget);
 +    if (!record.can_sleep) {
 +      continue;
 +    }
@@ -787,6 +1152,11 @@
 +    candidate.bytes = record.awake_bytes;
 +    candidate.hidden_for =
 +        HiddenFor(now, page->GetLastVisibilityChangeTime(), record.last_wake);
++    // Why "no focused window = focused": with no window known, the normal
++    // idle limit applies (the old behaviour).
++    candidate.in_focused_window =
++        !focused_window || WindowOf(page) == focused_window;
++    candidate.opened_in_background = opened_in_background;
 +    pages.push_back(page);
 +    candidates.push_back(candidate);
 +  }
@@ -795,7 +1165,7 @@
 +      UpdateBudgetExhausted(budget_exhausted_, input.total_bytes,
 +                            input.budget_bytes, candidates.size());
 +  // The budget step runs only on fresh numbers and while something is left
-+  // to sleep; the idle rule always runs.
++  // to sleep; the idle and awake-cap rules always run.
 +  input.budget_enabled = prefs.budget_enabled && !awaiting_fresh_metrics_ &&
 +                         !budget_exhausted_;
 +
@@ -809,7 +1179,8 @@
 +    NotifyObservers();
 +    return;
 +  }
-+  VLOG(1) << "EG memory: sleeping " << to_sleep.size() << " tabs, total "
++  VLOG(1) << "EG memory: sleeping " << to_sleep.size() << " tabs, awake "
++          << input.awake_count << " of cap " << input.awake_cap << ", total "
 +          << input.total_bytes / kMiB << " MB, budget "
 +          << input.budget_bytes / kMiB << " MB";
 +  Sleep(to_sleep);
@@ -838,6 +1209,15 @@
 +bool EgMemoryPolicy::CanSleep(const PageNode* page_node,
 +                              base::TimeDelta min_hidden) const {
 +  if (page_node->GetType() != PageType::kTab) {
++    return false;
++  }
++  // D4: the active tab of every window never sleeps, also when the window is
++  // minimised or occluded (then the page is hidden). Chromium's kActiveTab
++  // rule needs PageLiveStateDecorator data, which a page may not have yet.
++  content::WebContents* contents = page_node->GetWebContents().get();
++  const tabs::TabInterface* tab =
++      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
++  if (!tab || tab->IsActivated()) {
 +    return false;
 +  }
 +  auto* eligibility = DiscardEligibilityPolicy::GetFromGraph(GetOwningGraph());
@@ -893,19 +1273,25 @@
 +}  // namespace eg::memory
 --- /dev/null
 +++ b/chrome/browser/eg/memory/eg_memory_policy.h
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,239 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+// Xenon RAM budget (P3-11, P3-13): one budget for all profiles. Every 30 s
-+// the least recently used background tab in any profile sleeps (Chromium's
-+// own discard) while total use is over eg.memory.budget_mb, and any tab
-+// hidden longer than eg.memory.idle_sleep_min (eg.memory.battery_sleep_min
-+// on battery) sleeps too. Never-sleep rules come from Chromium's
-+// DiscardEligibilityPolicy (pinned, audio, calls and capture, form text,
-+// notifications, "keep awake"). Also the C++ API for the RAM meter (P3-16)
-+// and chrome://eg-memory (P3-17). UI thread only.
++// Xenon RAM budget (P3-11, P3-13, B6-D13): one budget for all profiles.
++// Every 10 s, and 1 s after a tab switch or window focus change, it sleeps
++// (Chromium's own discard): any tab hidden longer than
++// eg.memory.idle_sleep_min (eg.memory.battery_sleep_min on battery,
++// eg.memory.unfocused_sleep_min in a window that is not the focused one);
++// the least recently used background tabs while more than
++// eg.memory.awake_cap tabs are awake across all profiles; and more of them
++// while total use is over eg.memory.budget_mb. A tab opened in the
++// background while the cap is reached sleeps right after its first load.
++// Never-sleep rules come from Chromium's DiscardEligibilityPolicy (pinned,
++// audio, calls and capture, form text, notifications, "keep awake"), and the
++// active tab of every window never sleeps (also minimised or occluded).
++// Also the C++ API for the RAM meter (P3-16) and chrome://eg-memory (P3-17).
++// UI thread only.
 +
 +#ifndef CHROME_BROWSER_EG_MEMORY_EG_MEMORY_POLICY_H_
 +#define CHROME_BROWSER_EG_MEMORY_EG_MEMORY_POLICY_H_
@@ -953,7 +1339,7 @@
 +  uint64_t saved_bytes = 0;
 +  bool sleeping = false;
 +  // True if the never-sleep rules allowed this tab to sleep at the last
-+  // check (about every 30 s).
++  // check (about every 10 s).
 +  bool can_sleep = false;
 +  // The per-tab "keep awake" switch (F46).
 +  bool keep_awake = false;
@@ -975,14 +1361,24 @@
 +  EgMemorySnapshot& operator=(const EgMemorySnapshot&);
 +  ~EgMemorySnapshot();
 +
-+  // Private memory of every browser process (what the RAM meter shows).
++  // Private memory footprint (Performance Manager) of every browser process
++  // (what the RAM meter shows). Not the Windows private working set, which
++  // the Performance Manager does not measure.
 +  uint64_t total_bytes = 0;
++  // D25: the part of total_bytes used by processes every profile shares
++  // (browser, GPU, network, utilities: every non-renderer process).
++  uint64_t shared_bytes = 0;
 +  uint64_t budget_bytes = 0;
 +  bool budget_enabled = true;
 +  // "Saved by sleeping": the last awake memory of every sleeping tab.
 +  uint64_t saved_bytes = 0;
 +  int tabs = 0;
 +  int sleeping_tabs = 0;
++  // D13: tabs with a live main frame and renderer (visible ones included;
++  // discarded and restored-but-unloaded tabs are not awake), and the most
++  // that may stay awake across all profiles (eg.memory.awake_cap).
++  size_t awake_tab_count = 0;
++  int awake_cap = 0;
 +  bool on_battery = false;
 +  // Hidden time after which a tab sleeps (shorter on battery, DM11).
 +  base::TimeDelta idle_limit;
@@ -992,18 +1388,24 @@
 +};
 +
 +class EgMemoryPolicy
-+    : public performance_manager::GraphOwnedAndRegistered<EgMemoryPolicy> {
++    : public performance_manager::GraphOwnedAndRegistered<EgMemoryPolicy>,
++      public performance_manager::PageNodeObserver {
 + public:
 +  // For the RAM meter and chrome://eg-memory (rule W2: events, not polls).
 +  class Observer : public base::CheckedObserver {
 +   public:
-+    // Called after every check (about every 30 s) and after FreeMemoryNow().
++    // Called after every check (every 10 s and after tab switches) and after
++    // FreeMemoryNow().
 +    virtual void OnMemorySnapshotUpdated(const EgMemorySnapshot& snapshot) = 0;
 +  };
 +
-+  // How often the budget is checked. Why 30 s: DM11 asks the battery rule
-+  // to apply within 1 minute of unplugging.
-+  static constexpr base::TimeDelta kCheckInterval = base::Seconds(30);
++  // How often the budget is checked. Why 10 s: D13 keeps at most
++  // eg.memory.awake_cap tabs awake, so a tab over the cap must sleep soon
++  // (DM11 also asks the battery rule to apply within 1 minute).
++  static constexpr base::TimeDelta kCheckInterval = base::Seconds(10);
++  // A tab switch or window focus change runs one check after this delay.
++  // Why a delay: one switch fires several events; they share one check.
++  static constexpr base::TimeDelta kEventCheckDelay = base::Seconds(1);
 +
 +  EgMemoryPolicy();
 +  EgMemoryPolicy(const EgMemoryPolicy&) = delete;
@@ -1035,6 +1437,15 @@
 +  void OnPassedToGraph(performance_manager::Graph* graph) override;
 +  void OnTakenFromGraph(performance_manager::Graph* graph) override;
 +
++  // PageNodeObserver:
++  void OnIsVisibleChanged(const performance_manager::PageNode* page_node)
++      override;
++  void OnIsFocusedChanged(const performance_manager::PageNode* page_node)
++      override;
++  void OnLoadingStateChanged(
++      const performance_manager::PageNode* page_node,
++      performance_manager::PageNode::LoadingState previous_state) override;
++
 + private:
 +  // What the policy remembers about one tab between checks. Why keyed by
 +  // TabHandle, not PageNode: a discard can replace the tab's WebContents and
@@ -1047,6 +1458,13 @@
 +    bool can_sleep = false;
 +    // When the tab was last seen waking from sleep (hover-wake or click).
 +    base::TimeTicks last_wake;
++    // D13: seen visible at least once since the policy started.
++    bool ever_visible = false;
++    // D13: its first load finished (kLoadedIdle).
++    bool first_load_done = false;
++    // D13: the first load finished while the tab had never been visible;
++    // the next check sleeps it if the awake cap is reached, then clears it.
++    bool opened_in_background = false;
 +  };
 +
 +  // Asks ProcessMetricsDecorator for fresh process numbers (after a discard)
@@ -1057,6 +1475,9 @@
 +  // Runs every kCheckInterval: records awake sizes, sleeps idle and
 +  // over-budget tabs, then tells observers.
 +  void Check();
++  // Runs one Check() kEventCheckDelay from now, unless one is pending.
++  void ScheduleCheck();
++  void RunScheduledCheck();
 +  // True if the never-sleep rules let `page_node` sleep after it has been
 +  // hidden at least `min_hidden`.
 +  bool CanSleep(const performance_manager::PageNode* page_node,
@@ -1076,6 +1497,11 @@
 +  base::TimeTicks metrics_requested_at_;
 +  // See UpdateBudgetExhausted() in eg_memory_budget.h.
 +  bool budget_exhausted_ = false;
++  // True while a ScheduleCheck() task is pending (never more than one).
++  bool check_pending_ = false;
++  // The tab that last had focus: its window counts as the focused one while
++  // no Xenon window is active (the user is in another app).
++  tabs::TabHandle last_focused_tab_ = tabs::TabHandle::Null();
 +  base::RepeatingTimer check_timer_;
 +  base::ObserverList<Observer> observers_;
 +

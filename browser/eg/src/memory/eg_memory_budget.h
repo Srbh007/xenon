@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "base/time/time.h"
@@ -25,8 +26,18 @@ inline constexpr int kSleepMinutesMin = 1;
 inline constexpr int kSleepMinutesMax = 24 * 60;
 // Hover-wake delay: 0 (off) to 5 s.
 inline constexpr int kHoverWakeMsMax = 5000;
+// D13: awake tabs across all profiles, 2 to 30 (same range as
+// eg::pref_names::kMemoryAwakeCap{Min,Max}; EgMemoryPolicy asserts it).
+inline constexpr int kAwakeCapMin = 2;
+inline constexpr int kAwakeCapMax = 30;
+// D13: idle minutes for tabs of a window that is not the focused one.
+inline constexpr int kUnfocusedSleepMinutesMin = 1;
+inline constexpr int kUnfocusedSleepMinutesMax = 60;
+// Why 30 s: a tab the user just left must not sleep at once for the awake
+// cap or the budget; Chromium's urgent discards use a similar guard.
+inline constexpr base::TimeDelta kMinHiddenForCap = base::Seconds(30);
 // Why a cap: a large budget overrun must not discard a burst of tabs in one
-// tick; the next tick (30 s later) continues with fresh numbers.
+// tick; the next tick (10 s later) continues with fresh numbers.
 inline constexpr size_t kMaxSleepsPerTick = 8;
 
 // One tab that already passed the never-sleep rules (pinned, audio, call,
@@ -38,6 +49,12 @@ struct SleepCandidate {
   uint64_t bytes = 0;
   // Time since the tab was last visible.
   base::TimeDelta hidden_for;
+  // False for a tab of a window that is not the focused one: it uses
+  // BudgetInput::unfocused_limit instead of idle_limit.
+  bool in_focused_window = true;
+  // D13: never visible, finished its first load while over the awake cap.
+  // The awake-cap rule sleeps it first, even if hidden under 30 s.
+  bool opened_in_background = false;
 };
 
 struct BudgetInput {
@@ -47,11 +64,24 @@ struct BudgetInput {
   bool budget_enabled = true;
   // Tabs hidden at least this long sleep even under the budget.
   base::TimeDelta idle_limit;
+  // The same for tabs of a non-focused window; the shorter of the two
+  // applies to them. Max() = no separate limit.
+  base::TimeDelta unfocused_limit = base::TimeDelta::Max();
+  // D13: awake tabs now (live main frame, not discarded, visible ones
+  // included) and the most that may stay awake across all profiles.
+  size_t awake_count = 0;
+  size_t awake_cap = std::numeric_limits<size_t>::max();
+  // The awake-cap and budget rules only pick tabs hidden at least this long.
+  base::TimeDelta min_hidden_for_cap = kMinHiddenForCap;
   size_t max_sleeps = kMaxSleepsPerTick;
 };
 
-// Returns the ids of the tabs to sleep, least recently used first (F45):
-// every idle tab, then more tabs while the total stays over the budget.
+// Returns the ids of the tabs to sleep, at most `max_sleeps`, in this order:
+// (1) every idle tab (hidden past its idle or unfocused limit), least
+// recently used first; (2) while awake tabs stay over the awake cap, first
+// the tabs opened in the background, then the least recently used tabs
+// hidden at least min_hidden_for_cap; (3) while the total stays over the
+// budget, more least recently used tabs hidden that long (F45).
 std::vector<int> PickTabsToSleep(const BudgetInput& input,
                                  std::vector<SleepCandidate> candidates);
 
@@ -76,6 +106,8 @@ bool UpdateBudgetExhausted(bool was_exhausted,
 int ClampBudgetMb(int mb);
 int ClampSleepMinutes(int minutes);
 int ClampHoverWakeMs(int ms);
+int ClampAwakeCap(int cap);
+int ClampUnfocusedSleepMinutes(int minutes);
 
 // DM11: on battery the shorter of the two idle times applies.
 base::TimeDelta IdleLimit(int idle_sleep_min,

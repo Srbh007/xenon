@@ -36,8 +36,13 @@ source_set("memory") {
     "//chrome/browser/performance_manager",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/resource_coordinator",
+
+    # Why only this leaf: BrowserWindowInterface::IsActive() for the focused
+    # window (D13); it depends on nothing else in //chrome, so no cycle.
+    "//chrome/browser/ui/browser_window",
     "//components/prefs",
     "//content/public/browser",
+    "//content/public/common",
   ]
 }
 
