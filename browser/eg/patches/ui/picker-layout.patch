@@ -91,7 +91,17 @@
    --paper-tooltip-duration-in: 200ms;
 --- a/chrome/browser/resources/signin/profile_picker/profile_card.html.ts
 +++ b/chrome/browser/resources/signin/profile_picker/profile_card.html.ts
-@@ -23,10 +23,23 @@
+@@ -12,7 +12,8 @@
+ <div id="profileCardContainer">
+   <cr-button id="profileCardButton" @click="${this.onProfileClick_}"
+       ?disabled="${this.disabled}"
+-      aria-label="${this.profileState.profileCardButtonLabel}">
++      aria-label="${this.profileState.profileCardButtonLabel}"
++      aria-describedby="egEmail egStatus">
+     <div id="avatarContainer">
+       <img
+           class="profile-avatar ${
+@@ -23,10 +24,23 @@
          <cr-icon icon="${this.profileState.avatarBadge}"></cr-icon>
        </div>
      </div>
@@ -400,6 +410,35 @@
    private computeHideAskOnStartup_(): boolean {
      return !isAskOnStartupAllowed() || this.profilesList_.length < 2;
    }
+@@ -303,13 +363,18 @@
+       return;
+     }
+ 
+-    this.dragDelegate_.toggleDrag(e.detail.toggle);
++    // EG: no drag while a search hides cards.
++    this.dragDelegate_.toggleDrag(e.detail.toggle && !this.egQuery_);
+   }
+ 
+   protected onMoveProfile_(e: CustomEvent<{direction: MoveProfileDirection}>) {
+     if (!isProfilesReorderingEnabled()) {
+       return;
+     }
++    // EG: a move during a search could swap with a hidden card.
++    if (this.egQuery_) {
++      return;
++    }
+ 
+     const card = e.currentTarget as ProfileCardElement;
+     const initialIndex = card.profileIndex;
+@@ -341,7 +406,7 @@
+   private enableAllPickerButtons_() {
+     this.pickerButtonsDisabled_ = false;
+     if (this.dragDelegate_) {
+-      this.dragDelegate_.toggleDrag(true);
++      this.dragDelegate_.toggleDrag(!this.egQuery_);  // EG
+     }
+   }
+ 
 --- a/chrome/browser/ui/views/profiles/profile_menu_view.cc
 +++ b/chrome/browser/ui/views/profiles/profile_menu_view.cc
 @@ -28,6 +28,7 @@

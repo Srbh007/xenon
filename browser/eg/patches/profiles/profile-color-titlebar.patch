@@ -134,8 +134,8 @@
 +    "eg_profile_email.cc",
 +    "eg_profile_email.h",
 +  ]
-+  public_deps = [ "//base" ]
 +  deps = [
++    "//base",
 +    "//chrome/browser:browser_process",
 +    "//chrome/browser/eg/google_account:meta",
 +    "//chrome/browser/profiles:profile_manager",
