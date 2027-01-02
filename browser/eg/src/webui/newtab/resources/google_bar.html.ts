@@ -13,9 +13,10 @@ export function getHtml(this: EgGoogleBarElement) {
 <nav class="bar" aria-label="Google">
   <a class="link" href="https://mail.google.com/mail/">Gmail</a>
   <a class="link" href="https://www.google.com/imghp">Images</a>
-  <div id="appsWrap" class="anchor" @focusout="${this.onAppsFocusout_}">
+  <div id="appsWrap" class="anchor" @focusout="${this.onAppsFocusout_}"
+      @keydown="${this.onAppsWrapKeydown_}">
     <button id="appsButton" class="icon-btn" aria-label="Google apps"
-        aria-haspopup="dialog" aria-controls="apps"
+        aria-haspopup="dialog"
         aria-expanded="${this.appsOpen_ ? 'true' : 'false'}"
         @click="${this.onAppsButtonClick_}">
       <svg class="dots" viewBox="0 0 24 24" aria-hidden="true"
@@ -52,10 +53,10 @@ export function getHtml(this: EgGoogleBarElement) {
   </div>
   ${this.me ? html`
   <div id="accountWrap" class="anchor"
-      @focusout="${this.onAccountFocusout_}">
+      @focusout="${this.onAccountFocusout_}"
+      @keydown="${this.onAccountWrapKeydown_}">
     <button id="avatarButton" class="avatar-btn"
         aria-label="${this.avatarLabel_()}" aria-haspopup="dialog"
-        aria-controls="menu"
         aria-expanded="${this.menuOpen_ ? 'true' : 'false'}"
         @click="${this.onAvatarClick_}">${this.hasPhoto_() ? html`
       <img class="photo" src="${this.me.avatarDataUrl}" alt="">` : html`

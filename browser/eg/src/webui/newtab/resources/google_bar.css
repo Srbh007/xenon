@@ -66,7 +66,7 @@
 }
 
 .icon-btn:hover,
-.icon-btn[aria-expanded="true"] {
+.icon-btn[aria-expanded='true'] {
   background: var(--eg-fill-2);
 }
 
@@ -80,9 +80,9 @@
    click target. */
 .photo,
 .initial {
-  width: var(--eg-control-height);
-  height: var(--eg-control-height);
-  border: var(--eg-focus-ring) solid
+  width: calc(var(--eg-space-6) + var(--eg-space-2));
+  height: calc(var(--eg-space-6) + var(--eg-space-2));
+  border: calc(var(--eg-space-1) / 2) solid
       var(--eg-profile-color, var(--eg-border-strong));
   border-radius: var(--eg-radius-full);
 }

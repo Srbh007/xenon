@@ -55,7 +55,7 @@
 .initial {
   width: calc(var(--eg-space-7) + var(--eg-space-2));
   height: calc(var(--eg-space-7) + var(--eg-space-2));
-  border: var(--eg-focus-ring) solid
+  border: calc(var(--eg-space-1) / 2) solid
       var(--eg-profile-color, var(--eg-border-strong));
   border-radius: var(--eg-radius-full);
 }

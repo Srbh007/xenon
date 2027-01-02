@@ -76,10 +76,15 @@ export class EgProfileMenuElement extends CrLitElement {
     return first ? first.toLocaleUpperCase() : '';
   }
 
+  // The profile's Google email shows even when its Google cookies are gone
+  // (an imported profile), so the user knows which account to sign in to.
   protected emailText_(): string {
-    return this.signedIn && this.me && this.me.email ?
-        this.me.email :
-        'Not signed in to Google';
+    return this.me && this.me.email ? this.me.email : 'Not signed in to Google';
+  }
+
+  // Second line when there is an email but no Google sign-in.
+  protected showSignedOutNote_(): boolean {
+    return !this.signedIn && !!this.me && !!this.me.email;
   }
 
   protected onSwitchProfileClick_() {
@@ -90,6 +95,7 @@ export class EgProfileMenuElement extends CrLitElement {
   protected onMenuKeydown_(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.preventDefault();
+      e.stopPropagation();
       this.fire('close');
       return;
     }

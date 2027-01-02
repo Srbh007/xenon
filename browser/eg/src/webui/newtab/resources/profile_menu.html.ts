@@ -17,7 +17,9 @@ export function getHtml(this: EgProfileMenuElement) {
       <span class="initial">${this.initial_()}</span>`}
     </span>
     <p id="name" class="name">${this.me.name}</p>
-    <p class="email">${this.emailText_()}</p>
+    <p class="email">${this.emailText_()}</p>${
+    this.showSignedOutNote_() ? html`
+    <p class="email">Not signed in to Google</p>` : ''}
   </div>
   <ul class="items">${!this.signedIn ? html`
     <li><a class="item" href="${this.signInUrl_}">Sign in to Google</a></li>` : ''}

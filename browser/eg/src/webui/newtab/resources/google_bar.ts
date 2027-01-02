@@ -102,8 +102,9 @@ export class EgGoogleBarElement extends CrLitElement {
     if (!this.me) {
       return '';
     }
-    if (this.signedIn && this.me.email) {
-      return `Google account: ${this.me.name} (${this.me.email})`;
+    if (this.me.email) {
+      const label = `Google account: ${this.me.name} (${this.me.email})`;
+      return this.signedIn ? label : `${label}, not signed in`;
     }
     return `Profile ${this.me.name}`;
   }
@@ -141,12 +142,26 @@ export class EgGoogleBarElement extends CrLitElement {
     }
   }
 
-  protected onAppsKeydown_(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
+  // Esc anywhere in the apps area (grid or its button) closes the grid.
+  protected onAppsWrapKeydown_(e: KeyboardEvent) {
+    if (e.key === 'Escape' && this.appsOpen_) {
       e.preventDefault();
+      e.stopPropagation();
       this.closeApps_(/* restoreFocus= */ true);
-      return;
     }
+  }
+
+  // Esc on the avatar while the menu is open closes it (inside the menu,
+  // <eg-profile-menu> handles Esc and fires `close`).
+  protected onAccountWrapKeydown_(e: KeyboardEvent) {
+    if (e.key === 'Escape' && this.menuOpen_) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.onMenuClose_();
+    }
+  }
+
+  protected onAppsKeydown_(e: KeyboardEvent) {
     const tiles = this.appTiles_();
     const index = tiles.indexOf(e.composedPath()[0] as HTMLElement);
     if (index < 0) {

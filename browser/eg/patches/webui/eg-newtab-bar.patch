@@ -4,7 +4,7 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 
 --- /dev/null
 +++ b/chrome/browser/eg/webui/newtab/resources/google_apps.ts
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,100 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -97,14 +97,13 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 +
 +// chrome://favicon2 (chrome::FaviconUrlFormat::kFavicon2, parsed by
 +// components/favicon_base/favicon_url_parser.cc in 159):
-+// allowGoogleServerFallback=0 keeps it local; fallbackToHost=1 matches any
-+// visited page on the app's host; forceEmptyDefaultFavicon=1 returns no bytes
++// allowGoogleServerFallback=0 keeps it local (that path already matches any
++// visited page on the app's host); forceEmptyDefaultFavicon=1 returns no bytes
 +// (the <img> fails) instead of the globe icon, so the letter tile shows.
 +export function getAppIconUrl(app: GoogleApp): string {
 +  return 'chrome://favicon2/?size=32&scaleFactor=2x&pageUrl=' +
 +      encodeURIComponent(app.url) +
-+      '&allowGoogleServerFallback=0&fallbackToHost=1' +
-+      '&forceEmptyDefaultFavicon=1';
++      '&allowGoogleServerFallback=0&forceEmptyDefaultFavicon=1';
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/newtab/resources/google_bar.css
@@ -177,7 +176,7 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 +}
 +
 +.icon-btn:hover,
-+.icon-btn[aria-expanded="true"] {
++.icon-btn[aria-expanded='true'] {
 +  background: var(--eg-fill-2);
 +}
 +
@@ -191,9 +190,9 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 +   click target. */
 +.photo,
 +.initial {
-+  width: var(--eg-control-height);
-+  height: var(--eg-control-height);
-+  border: var(--eg-focus-ring) solid
++  width: calc(var(--eg-space-6) + var(--eg-space-2));
++  height: calc(var(--eg-space-6) + var(--eg-space-2));
++  border: calc(var(--eg-space-1) / 2) solid
 +      var(--eg-profile-color, var(--eg-border-strong));
 +  border-radius: var(--eg-radius-full);
 +}
@@ -364,7 +363,7 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/newtab/resources/google_bar.html.ts
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,71 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -380,9 +379,10 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 +<nav class="bar" aria-label="Google">
 +  <a class="link" href="https://mail.google.com/mail/">Gmail</a>
 +  <a class="link" href="https://www.google.com/imghp">Images</a>
-+  <div id="appsWrap" class="anchor" @focusout="${this.onAppsFocusout_}">
++  <div id="appsWrap" class="anchor" @focusout="${this.onAppsFocusout_}"
++      @keydown="${this.onAppsWrapKeydown_}">
 +    <button id="appsButton" class="icon-btn" aria-label="Google apps"
-+        aria-haspopup="dialog" aria-controls="apps"
++        aria-haspopup="dialog"
 +        aria-expanded="${this.appsOpen_ ? 'true' : 'false'}"
 +        @click="${this.onAppsButtonClick_}">
 +      <svg class="dots" viewBox="0 0 24 24" aria-hidden="true"
@@ -419,10 +419,10 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 +  </div>
 +  ${this.me ? html`
 +  <div id="accountWrap" class="anchor"
-+      @focusout="${this.onAccountFocusout_}">
++      @focusout="${this.onAccountFocusout_}"
++      @keydown="${this.onAccountWrapKeydown_}">
 +    <button id="avatarButton" class="avatar-btn"
 +        aria-label="${this.avatarLabel_()}" aria-haspopup="dialog"
-+        aria-controls="menu"
 +        aria-expanded="${this.menuOpen_ ? 'true' : 'false'}"
 +        @click="${this.onAvatarClick_}">${this.hasPhoto_() ? html`
 +      <img class="photo" src="${this.me.avatarDataUrl}" alt="">` : html`
@@ -437,7 +437,7 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/newtab/resources/google_bar.ts
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,278 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -542,8 +542,9 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 +    if (!this.me) {
 +      return '';
 +    }
-+    if (this.signedIn && this.me.email) {
-+      return `Google account: ${this.me.name} (${this.me.email})`;
++    if (this.me.email) {
++      const label = `Google account: ${this.me.name} (${this.me.email})`;
++      return this.signedIn ? label : `${label}, not signed in`;
 +    }
 +    return `Profile ${this.me.name}`;
 +  }
@@ -581,12 +582,26 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 +    }
 +  }
 +
-+  protected onAppsKeydown_(e: KeyboardEvent) {
-+    if (e.key === 'Escape') {
++  // Esc anywhere in the apps area (grid or its button) closes the grid.
++  protected onAppsWrapKeydown_(e: KeyboardEvent) {
++    if (e.key === 'Escape' && this.appsOpen_) {
 +      e.preventDefault();
++      e.stopPropagation();
 +      this.closeApps_(/* restoreFocus= */ true);
-+      return;
 +    }
++  }
++
++  // Esc on the avatar while the menu is open closes it (inside the menu,
++  // <eg-profile-menu> handles Esc and fires `close`).
++  protected onAccountWrapKeydown_(e: KeyboardEvent) {
++    if (e.key === 'Escape' && this.menuOpen_) {
++      e.preventDefault();
++      e.stopPropagation();
++      this.onMenuClose_();
++    }
++  }
++
++  protected onAppsKeydown_(e: KeyboardEvent) {
 +    const tiles = this.appTiles_();
 +    const index = tiles.indexOf(e.composedPath()[0] as HTMLElement);
 +    if (index < 0) {
@@ -761,7 +776,7 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 +.initial {
 +  width: calc(var(--eg-space-7) + var(--eg-space-2));
 +  height: calc(var(--eg-space-7) + var(--eg-space-2));
-+  border: var(--eg-focus-ring) solid
++  border: calc(var(--eg-space-1) / 2) solid
 +      var(--eg-profile-color, var(--eg-border-strong));
 +  border-radius: var(--eg-radius-full);
 +}
@@ -859,7 +874,7 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/newtab/resources/profile_menu.html.ts
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,38 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -879,7 +894,9 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 +      <span class="initial">${this.initial_()}</span>`}
 +    </span>
 +    <p id="name" class="name">${this.me.name}</p>
-+    <p class="email">${this.emailText_()}</p>
++    <p class="email">${this.emailText_()}</p>${
++    this.showSignedOutNote_() ? html`
++    <p class="email">Not signed in to Google</p>` : ''}
 +  </div>
 +  <ul class="items">${!this.signedIn ? html`
 +    <li><a class="item" href="${this.signInUrl_}">Sign in to Google</a></li>` : ''}
@@ -898,7 +915,7 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/newtab/resources/profile_menu.ts
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,140 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -977,10 +994,15 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 +    return first ? first.toLocaleUpperCase() : '';
 +  }
 +
++  // The profile's Google email shows even when its Google cookies are gone
++  // (an imported profile), so the user knows which account to sign in to.
 +  protected emailText_(): string {
-+    return this.signedIn && this.me && this.me.email ?
-+        this.me.email :
-+        'Not signed in to Google';
++    return this.me && this.me.email ? this.me.email : 'Not signed in to Google';
++  }
++
++  // Second line when there is an email but no Google sign-in.
++  protected showSignedOutNote_(): boolean {
++    return !this.signedIn && !!this.me && !!this.me.email;
 +  }
 +
 +  protected onSwitchProfileClick_() {
@@ -991,6 +1013,7 @@ the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists 
 +  protected onMenuKeydown_(e: KeyboardEvent) {
 +    if (e.key === 'Escape') {
 +      e.preventDefault();
++      e.stopPropagation();
 +      this.fire('close');
 +      return;
 +    }

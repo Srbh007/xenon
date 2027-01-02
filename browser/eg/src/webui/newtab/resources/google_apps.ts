@@ -90,12 +90,11 @@ export const GOOGLE_APPS: GoogleApp[] = [
 
 // chrome://favicon2 (chrome::FaviconUrlFormat::kFavicon2, parsed by
 // components/favicon_base/favicon_url_parser.cc in 159):
-// allowGoogleServerFallback=0 keeps it local; fallbackToHost=1 matches any
-// visited page on the app's host; forceEmptyDefaultFavicon=1 returns no bytes
+// allowGoogleServerFallback=0 keeps it local (that path already matches any
+// visited page on the app's host); forceEmptyDefaultFavicon=1 returns no bytes
 // (the <img> fails) instead of the globe icon, so the letter tile shows.
 export function getAppIconUrl(app: GoogleApp): string {
   return 'chrome://favicon2/?size=32&scaleFactor=2x&pageUrl=' +
       encodeURIComponent(app.url) +
-      '&allowGoogleServerFallback=0&fallbackToHost=1' +
-      '&forceEmptyDefaultFavicon=1';
+      '&allowGoogleServerFallback=0&forceEmptyDefaultFavicon=1';
 }
