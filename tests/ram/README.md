@@ -79,3 +79,80 @@ time and it runs the same exe, so a reused PID never brings in another program.
 
 Exit code 2 means an input was refused and nothing was started. Exit code 4 means the
 test build closed on its own before it could be measured.
+
+## Scenario mode (build 6): `-Scenario <id>`
+
+```powershell
+powershell -NoProfile -File tests/ram/ram-harness.ps1 -Browser eg -Scenario five-profiles-60 `
+  -Exe "$env:LOCALAPPDATA\ElectroGlobal\Xenon\Application\chrome.exe" -UserDataDir $env:TEMP\xenon-ram-b6 -Runs 3
+```
+
+The installed Xenon is `%LOCALAPPDATA%\ElectroGlobal\Xenon\Application\chrome.exe`. Its real
+profiles are in `%LOCALAPPDATA%\ElectroGlobal\Xenon\User Data`: never pass that folder. The
+harness refuses any folder that is, holds or sits inside a real browser profile folder (any
+`User Data` folder, Xenon's, Chrome's, Edge's, Brave's), by name, before it touches the disk,
+even if `%TEMP%` points somewhere odd. A second copy started with its own `-UserDataDir` is a
+separate browser: it never joins the owner's open windows, and only its own processes (by PID)
+are measured and stopped. Windows are asked to close first (so the browser releases its files),
+then anything left is stopped.
+
+`-Scenario` reads `tests/ram/scenarios.json` and sets profiles, tabs, the gap between tabs,
+settle time, runs, pages and browser switches (`-UserDataDir` defaults to a new folder under
+`%TEMP%`). It then, for each run, in a fresh folder:
+
+1. makes the pictures of the page set (`pages/make-assets.ps1`, seed 7, about 2 MB, into a temp folder),
+2. serves `tests/ram/pages` on `127.0.0.1` (a free port, loopback only; only the page files and
+   pictures, everything else is 404),
+3. opens one tab every `load_gap_sec` seconds, round-robin over the profiles; tab N of a profile is
+   on host `siteN.localhost` (12 hosts = 12 distinct sites; ports alone would be one site, and
+   Chromium sends `*.localhost` to 127.0.0.1 itself),
+   Each start must finish before the next one (the first shows its window, later ones hand
+   their tab over and exit); starting faster makes Chromium show "Xenon is unresponsive.
+   Relaunch now?". A start that does not finish in 60 s stops the run (exit 4),
+4. waits `settle_sec` (and `login_wait_sec` first for the report-only real-sites scenario),
+5. samples the private working set of every process of this run (Task Manager "Memory") and
+   the private footprint (commit) next to it, then stops the run and deletes its folder.
+
+The report gives the median of the runs, the split by process type, the shared part (browser,
+GPU, utility), the average tab memory per profile (a renderer carries no profile flag, so a
+per-profile split is not possible from outside) and the verdict against the target and limit.
+
+| Section of scenarios.json | Verdict |
+|---|---|
+| `scenarios` | gated: PASS under `target_mb`, WARN under `limit_mb`, FAIL over it (audit 5 runs these) |
+| `reported` | `real-sites-reported`: Gmail, YouTube, Drive on TEST accounts you log in to in the temp windows (5 minutes to log in). Report only: one awake Gmail tab alone can be 150-300 MB |
+| `probes` | the GPU and floor investigation of docs/performance.md 1.1b, report only |
+
+A pass of `five-profiles-60` proves 800 MB for the synthetic page set only, not for real sites.
+
+| Page (`pages/`) | What it loads |
+|---|---|
+| `article.html` | a long article with 10 local pictures (about 2 MB) |
+| `list.html` | a 5,000-row table built by script |
+| `app.html` | about 5 MB of JS objects and a canvas |
+| `form.html` | a form with 20 fields (never typed into, so it may sleep) |
+| `video.html` | a looping canvas animation in place of a video (no sound) |
+| `blur.html` | the prototype's glass panels; `?blur=1` with backdrop blur, `?blur=0` solid |
+
+More options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-Scenario` | none | A scenario id; implies `-Scripted` |
+| `-ScenarioFile` | `tests/ram/scenarios.json` | Another scenario file (tests) |
+| `-Runs` | from the scenario, else 1 | Fresh runs; the report uses the median |
+| `-Gradual` | from the scenario | One start per tab instead of one per profile |
+| `-BrowserSwitch` | none | Only `--force-gpu-mem-discardable-limit-mb=N`, `--force-gpu-mem-available-mb=N`, `--disable-gpu-rasterization`, `--disable-features=SpareRendererForSitePerProcess` |
+| `-Pages` | from the scenario | The page folder (must be inside the repo) |
+
+### GPU investigation commands (build 6, MISSING-5)
+
+```powershell
+$x = "$env:LOCALAPPDATA\ElectroGlobal\Xenon\Application\chrome.exe"
+foreach ($id in 'probe-1x1-newtab','probe-5x3','probe-5x3-discard64','probe-5x3-available256','probe-5x3-nospare',
+  'probe-5x3-norast','probe-5x3-egmemory-visible','probe-5x3-egmemory-hidden','probe-1x15','probe-5x12-blank',
+  'probe-5x1-pages','probe-blur-on','probe-blur-off') {
+  powershell -NoProfile -File tests/ram/ram-harness.ps1 -Browser eg -Scenario $id -Exe $x
+}
+```
+

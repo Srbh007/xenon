@@ -1,10 +1,29 @@
 {
-  "purpose": "RAM proof run (P3-19): the scenarios of docs/performance.md 1.1. Read by scripts/audit.ps1 (audit 5) and by the harness scripted mode (P3-18), which builds each one in a throwaway user-data folder. target_mb is the goal, limit_mb blocks a release.",
+  "purpose": "RAM proof runs: the scenarios of docs/performance.md 1.1. 'scenarios' are gated (target_mb is the goal, limit_mb blocks a release) and are read by scripts/audit.ps1 (audit 5); 'reported' are measured and reported only (no pass/fail); 'probes' are the build 6 GPU and floor investigation runs (performance.md 1.1b). The harness runs any of them with -Scenario <id> in a throwaway user-data folder under %TEMP%. Older scenarios give live_tabs + sleeping_tabs in total (spread over the profiles, about:blank); five-profiles-60 and the probes open the offline page set tests/ram/pages one tab at a time (load_gap_sec) on one host per site.",
   "scenarios": [
     { "id": "one-profile", "quick": true, "profiles": 1, "live_tabs": 1, "sleeping_tabs": 0, "minutes": 2, "runs": 3, "target_mb": 250, "limit_mb": 350 },
     { "id": "five-profiles", "quick": true, "profiles": 5, "live_tabs": 3, "sleeping_tabs": 12, "minutes": 2, "runs": 3, "target_mb": 700, "limit_mb": 900 },
     { "id": "fifteen-profiles", "quick": false, "profiles": 15, "live_tabs": 5, "sleeping_tabs": 40, "minutes": 2, "runs": 3, "target_mb": 1024, "limit_mb": 1331 },
     { "id": "twenty-profiles", "quick": false, "profiles": 20, "live_tabs": 5, "sleeping_tabs": 60, "minutes": 2, "runs": 3, "target_mb": 1331, "limit_mb": 1536 },
-    { "id": "budget-30-min", "quick": false, "profiles": 15, "live_tabs": 5, "sleeping_tabs": 40, "minutes": 30, "runs": 1, "target_mb": 1126, "limit_mb": 1331 }
+    { "id": "budget-30-min", "quick": false, "profiles": 15, "live_tabs": 5, "sleeping_tabs": 40, "minutes": 30, "runs": 1, "target_mb": 1126, "limit_mb": 1331 },
+    { "id": "five-profiles-60", "quick": false, "profiles": 5, "tabs_per_profile": 12, "awake_expected": 6, "load_gap_sec": 3, "settle_sec": 180, "runs": 3, "target_mb": 800, "limit_mb": 900, "pages": "tests/ram/pages" }
+  ],
+  "reported": [
+    { "id": "real-sites-reported", "profiles": 1, "tabs_per_profile": 3, "load_gap_sec": 3, "login_wait_sec": 300, "settle_sec": 180, "runs": 1, "urls": ["https://mail.google.com/", "https://www.youtube.com/", "https://drive.google.com/"] }
+  ],
+  "probes": [
+    { "id": "probe-1x1-newtab", "profiles": 1, "tabs_per_profile": 1, "load_gap_sec": 1, "settle_sec": 45, "runs": 3, "urls": ["chrome://newtab/"] },
+    { "id": "probe-5x3", "profiles": 5, "tabs_per_profile": 3, "load_gap_sec": 1, "settle_sec": 45, "runs": 1, "pages": "tests/ram/pages" },
+    { "id": "probe-5x3-discard64", "profiles": 5, "tabs_per_profile": 3, "load_gap_sec": 1, "settle_sec": 45, "runs": 1, "pages": "tests/ram/pages", "switches": ["--force-gpu-mem-discardable-limit-mb=64"] },
+    { "id": "probe-5x3-available256", "profiles": 5, "tabs_per_profile": 3, "load_gap_sec": 1, "settle_sec": 45, "runs": 1, "pages": "tests/ram/pages", "switches": ["--force-gpu-mem-available-mb=256"] },
+    { "id": "probe-5x3-nospare", "profiles": 5, "tabs_per_profile": 3, "load_gap_sec": 1, "settle_sec": 45, "runs": 1, "pages": "tests/ram/pages", "switches": ["--disable-features=SpareRendererForSitePerProcess"] },
+    { "id": "probe-5x3-norast", "profiles": 5, "tabs_per_profile": 3, "load_gap_sec": 1, "settle_sec": 45, "runs": 1, "pages": "tests/ram/pages", "switches": ["--disable-gpu-rasterization"] },
+    { "id": "probe-5x3-egmemory-visible", "profiles": 5, "tabs_per_profile": 3, "load_gap_sec": 1, "settle_sec": 45, "runs": 1, "pages": "tests/ram/pages", "profile1_urls": ["article.html", "list.html", "chrome://eg-memory/"] },
+    { "id": "probe-5x3-egmemory-hidden", "profiles": 5, "tabs_per_profile": 3, "load_gap_sec": 1, "settle_sec": 45, "runs": 1, "pages": "tests/ram/pages", "profile1_urls": ["chrome://eg-memory/", "article.html", "list.html"] },
+    { "id": "probe-1x15", "profiles": 1, "tabs_per_profile": 15, "load_gap_sec": 1, "settle_sec": 45, "runs": 3, "pages": "tests/ram/pages" },
+    { "id": "probe-5x12-blank", "profiles": 5, "tabs_per_profile": 12, "load_gap_sec": 1, "settle_sec": 45, "runs": 1, "urls": ["about:blank"] },
+    { "id": "probe-5x1-pages", "profiles": 5, "tabs_per_profile": 1, "load_gap_sec": 1, "settle_sec": 45, "runs": 1, "pages": "tests/ram/pages", "urls": ["article.html"] },
+    { "id": "probe-blur-on", "profiles": 1, "tabs_per_profile": 1, "load_gap_sec": 1, "settle_sec": 45, "runs": 3, "pages": "tests/ram/pages", "urls": ["blur.html?blur=1"] },
+    { "id": "probe-blur-off", "profiles": 1, "tabs_per_profile": 1, "load_gap_sec": 1, "settle_sec": 45, "runs": 3, "pages": "tests/ram/pages", "urls": ["blur.html?blur=0"] }
   ]
 }
