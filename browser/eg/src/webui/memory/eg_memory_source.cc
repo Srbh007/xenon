@@ -102,7 +102,8 @@ mojom::SleepingTabPtr MakeSleepingTab(const std::u16string& title,
 }
 
 // B6-D13: a tab is awake when its main frame has a live renderer. A
-// discarded tab, and a restored tab that never loaded, is asleep.
+// discarded tab, and a restored tab that never loaded, is asleep. A crashed
+// tab also counts as asleep here (it uses no renderer memory either).
 bool IsAwake(content::WebContents* contents) {
   if (contents->WasDiscarded()) {
     return false;

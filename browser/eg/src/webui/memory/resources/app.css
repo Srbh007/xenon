@@ -114,6 +114,10 @@
   background: var(--eg-profile-color, var(--eg-accent));
 }
 
+.mem-key.mem-seg--shared {
+  background: var(--eg-text-subtle);
+}
+
 .mem-dim {
   color: var(--eg-text-subtle);
 }
@@ -121,7 +125,7 @@
 /* Two panels side by side; one column on a narrow window. */
 .mem-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--eg-size-grid-min)), 1fr));
   gap: var(--eg-space-5);
   align-items: start;
 }

@@ -348,7 +348,7 @@
 +#endif  // CHROME_BROWSER_EG_WEBUI_MEMORY_EG_MEMORY_PAGE_HANDLER_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/memory/eg_memory_source.cc
-@@ -0,0 +1,455 @@
+@@ -0,0 +1,456 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -453,7 +453,8 @@
 +}
 +
 +// B6-D13: a tab is awake when its main frame has a live renderer. A
-+// discarded tab, and a restored tab that never loaded, is asleep.
++// discarded tab, and a restored tab that never loaded, is asleep. A crashed
++// tab also counts as asleep here (it uses no renderer memory either).
 +bool IsAwake(content::WebContents* contents) {
 +  if (contents->WasDiscarded()) {
 +    return false;
@@ -1052,7 +1053,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/memory/resources/app.css
-@@ -0,0 +1,359 @@
+@@ -0,0 +1,363 @@
 +/* Copyright 2026 Electro Global. All rights reserved.
 + * Use of this source code is governed by a BSD-style license that can be
 + * found in the LICENSE file. */
@@ -1169,6 +1170,10 @@
 +  background: var(--eg-profile-color, var(--eg-accent));
 +}
 +
++.mem-key.mem-seg--shared {
++  background: var(--eg-text-subtle);
++}
++
 +.mem-dim {
 +  color: var(--eg-text-subtle);
 +}
@@ -1176,7 +1181,7 @@
 +/* Two panels side by side; one column on a narrow window. */
 +.mem-grid {
 +  display: grid;
-+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
++  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--eg-size-grid-min)), 1fr));
 +  gap: var(--eg-space-5);
 +  align-items: start;
 +}
@@ -1414,7 +1419,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/memory/resources/app.html.ts
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,237 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1571,13 +1576,14 @@
 +        <span class="mem-label-row" id="idle-label">
 +          Put idle tabs to sleep after
 +        </span>
-+        <div class="mem-seg-ctl" role="group" aria-labelledby="idle-label">
++        <div class="mem-seg-ctl" role="group" aria-labelledby="idle-label"
++            aria-describedby="idle-help">
 +          ${this.idleChoices_.map((c: MemoryChoice) => html`
 +            <button class="mem-choice" value="${c.value}"
 +                aria-pressed="${c.on}"
 +                @click="${this.onIdleChoiceClick_}">${c.label}</button>`)}
 +        </div>
-+        <span class="mem-help">${this.batteryLine_}</span>
++        <span class="mem-help" id="idle-help">${this.batteryLine_}</span>
 +      </div>
 +
 +      <div class="mem-field">
@@ -1653,7 +1659,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/memory/resources/app.ts
-@@ -0,0 +1,420 @@
+@@ -0,0 +1,427 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1864,6 +1870,9 @@
 +  private computeLabels_(data: MemoryPageData) {
 +    const budgetMb = this.pendingBudgetMb_ ?? data.budgetMb;
 +    this.budgetValue_ = budgetMb;
++    // Why: a stored budget above 4 GB (import, up to 8 GB) must not be
++    // pinned to 4 GB and overwritten by the first arrow key.
++    this.budgetMaxMb_ = Math.max(BUDGET_MAX_MB, budgetMb);
 +    this.showBudget_ = data.budgetEnabled && budgetMb > 0;
 +    this.totalLabel_ = formatMb(data.totalMb);
 +    this.budgetLabel_ = formatMb(budgetMb);
@@ -1997,7 +2006,9 @@
 +        this.setData_(ok ? {...this.data_, budgetMb: mb} : {...this.data_});
 +      }
 +    }
-+    this.status_ = ok ? '' : SAVE_FAILED;
++    if (!ok) {
++      this.showToast_(SAVE_FAILED);
++    }
 +  }
 +
 +  protected async onAwakeChoiceClick_(e: Event) {
@@ -2063,7 +2074,9 @@
 +    if (ok && this.data_) {
 +      this.setData_({...this.data_, ...change});
 +    }
-+    this.status_ = ok ? '' : SAVE_FAILED;
++    if (!ok) {
++      this.showToast_(SAVE_FAILED);
++    }
 +  }
 +}
 +

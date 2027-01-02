@@ -154,13 +154,14 @@ export function getHtml(this: EgMemoryAppElement) {
         <span class="mem-label-row" id="idle-label">
           Put idle tabs to sleep after
         </span>
-        <div class="mem-seg-ctl" role="group" aria-labelledby="idle-label">
+        <div class="mem-seg-ctl" role="group" aria-labelledby="idle-label"
+            aria-describedby="idle-help">
           ${this.idleChoices_.map((c: MemoryChoice) => html`
             <button class="mem-choice" value="${c.value}"
                 aria-pressed="${c.on}"
                 @click="${this.onIdleChoiceClick_}">${c.label}</button>`)}
         </div>
-        <span class="mem-help">${this.batteryLine_}</span>
+        <span class="mem-help" id="idle-help">${this.batteryLine_}</span>
       </div>
 
       <div class="mem-field">

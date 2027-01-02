@@ -208,6 +208,9 @@ export class EgMemoryAppElement extends CrLitElement {
   private computeLabels_(data: MemoryPageData) {
     const budgetMb = this.pendingBudgetMb_ ?? data.budgetMb;
     this.budgetValue_ = budgetMb;
+    // Why: a stored budget above 4 GB (import, up to 8 GB) must not be
+    // pinned to 4 GB and overwritten by the first arrow key.
+    this.budgetMaxMb_ = Math.max(BUDGET_MAX_MB, budgetMb);
     this.showBudget_ = data.budgetEnabled && budgetMb > 0;
     this.totalLabel_ = formatMb(data.totalMb);
     this.budgetLabel_ = formatMb(budgetMb);
@@ -341,7 +344,9 @@ export class EgMemoryAppElement extends CrLitElement {
         this.setData_(ok ? {...this.data_, budgetMb: mb} : {...this.data_});
       }
     }
-    this.status_ = ok ? '' : SAVE_FAILED;
+    if (!ok) {
+      this.showToast_(SAVE_FAILED);
+    }
   }
 
   protected async onAwakeChoiceClick_(e: Event) {
@@ -407,7 +412,9 @@ export class EgMemoryAppElement extends CrLitElement {
     if (ok && this.data_) {
       this.setData_({...this.data_, ...change});
     }
-    this.status_ = ok ? '' : SAVE_FAILED;
+    if (!ok) {
+      this.showToast_(SAVE_FAILED);
+    }
   }
 }
 
