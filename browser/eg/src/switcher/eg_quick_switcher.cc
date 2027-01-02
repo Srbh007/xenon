@@ -489,7 +489,7 @@ class QuickSwitcher : public views::TextfieldController,
     if (!is_current) {
       // Why always_create false: a profile with a window already open gets
       // that window focused instead of a second one.
-      profiles::SwitchToProfile(path, /*always_create=*/false);
+      ::profiles::SwitchToProfile(path, /*always_create=*/false);
     }
   }
 

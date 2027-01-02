@@ -337,7 +337,7 @@ void EgProfilesPageHandler::OpenProfile(const std::string& eg_profile_id) {
     return;
   }
   // Why always_create false: focus the profile's window if one is open.
-  profiles::SwitchToProfile(path, /*always_create=*/false);
+  ::profiles::SwitchToProfile(path, /*always_create=*/false);
 }
 
 void EgProfilesPageHandler::OpenProfilePicker() {
@@ -358,7 +358,7 @@ void EgProfilesPageHandler::CloseProfile(const std::string& eg_profile_id) {
   // still runs the pages' beforeunload prompts, so no typed text is lost
   // without asking. It deletes nothing (a temporary profile deletes its own
   // data when its last window closes; the page warns first).
-  profiles::CloseProfileWindows(loaded);
+  ::profiles::CloseProfileWindows(loaded);
 }
 
 void EgProfilesPageHandler::UpdateProfile(eg::mojom::ProfileInfoPtr info,

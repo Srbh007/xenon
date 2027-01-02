@@ -338,7 +338,7 @@ void EgNewTabPageHandler::FocusOmnibox(const std::string& text) {
     // Chromium's fakebox path (SearchTabHelper::FocusOmnibox): invisible
     // focus, caret hidden, existing text selected, so the next key the user
     // types goes straight into the omnibox, which then shows its popup.
-    search::FocusOmnibox(/*focus=*/true, contents);
+    ::search::FocusOmnibox(/*focus=*/true, contents);
     return;
   }
   LocationBar* location_bar = GetLocationBar();
@@ -389,7 +389,7 @@ void EgNewTabPageHandler::OpenProfile(const std::string& eg_profile_id) {
     return;
   }
   // Why always_create false: focus the profile's window if one is open.
-  profiles::SwitchToProfile(path, /*always_create=*/false);
+  ::profiles::SwitchToProfile(path, /*always_create=*/false);
 }
 
 // ---- Observers ----

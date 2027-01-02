@@ -43,7 +43,7 @@ void OnProfileInitialized(base::OnceCallback<void(Profile*)> done,
   // ephemeral and omitted; it stays ephemeral but must show in the picker
   // and switcher while it is open, so the user can go back to it.
   entry->SetIsOmitted(false);
-  profiles::OpenBrowserWindowForProfile(
+  ::profiles::OpenBrowserWindowForProfile(
       base::OnceCallback<void(BrowserWindowInterface*)>(),
       /*always_create=*/true, /*is_new_profile=*/false,
       /*open_command_line_urls=*/false, profile);
