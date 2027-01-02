@@ -10,8 +10,11 @@
 #define CHROME_BROWSER_EG_SETTINGS_SETTINGS_EG_HANDLER_H_
 
 #include "base/memory/raw_ptr.h"
+#include "base/scoped_observation.h"
 #include "base/values.h"
 #include "components/prefs/pref_change_registrar.h"
+#include "components/search_engines/template_url_service.h"
+#include "components/search_engines/template_url_service_observer.h"
 #include "content/public/browser/web_ui_message_handler.h"
 
 class Profile;
@@ -37,7 +40,16 @@ struct ThemeSettings;
 // private HIBP lookup (P5-04):
 //   "egGetLeakCheck" -> {enabled, managed}
 //   "egSetLeakCheck"(bool), then the "eg-leak-check-changed" event.
-class SettingsEgHandler : public content::WebUIMessageHandler {
+// Build 6 (L17) adds the "Use my Google account name and photo" switch
+// (eg::pref_names::kGoogleAccountEnabled, read by the Google account
+// service) and the default search engine segment:
+//   "getGoogleAccountSetting" -> {enabled, managed}
+//   "setGoogleAccountSetting"(bool), then "googleAccountSettingChanged"
+//   "egGetSearchEngine" -> {id: "google" | "bing" | "other", managed,
+//                           loaded}
+//   "egSetSearchEngine"("google" | "bing"), then "eg-search-engine-changed"
+class SettingsEgHandler : public content::WebUIMessageHandler,
+                          public TemplateURLServiceObserver {
  public:
   explicit SettingsEgHandler(Profile* profile);
   SettingsEgHandler(const SettingsEgHandler&) = delete;
@@ -49,6 +61,10 @@ class SettingsEgHandler : public content::WebUIMessageHandler {
   void OnJavascriptAllowed() override;
   void OnJavascriptDisallowed() override;
 
+  // TemplateURLServiceObserver:
+  void OnTemplateURLServiceChanged() override;
+  void OnTemplateURLServiceShuttingDown() override;
+
  private:
   void HandleGetThemeSettings(const base::ListValue& args);
   void HandleSetThemeSettings(const base::ListValue& args);
@@ -56,6 +72,16 @@ class SettingsEgHandler : public content::WebUIMessageHandler {
   void HandleSetLeakCheck(const base::ListValue& args);
   base::DictValue LeakCheckState();
   void OnLeakCheckPrefChanged();
+  void HandleGetGoogleAccountSetting(const base::ListValue& args);
+  void HandleSetGoogleAccountSetting(const base::ListValue& args);
+  base::DictValue GoogleAccountState();
+  void OnGoogleAccountPrefChanged();
+  void HandleGetSearchEngine(const base::ListValue& args);
+  void HandleSetSearchEngine(const base::ListValue& args);
+  // {id, managed, loaded} of the profile's default search engine; id is "other"
+  // while the engine list is still loading or for any engine but Google
+  // and Bing.
+  base::DictValue SearchEngineState();
   // Sends the current prefs to the page after a change made anywhere (this
   // window, another Settings window or another profile).
   void OnThemePrefChanged();
@@ -63,6 +89,8 @@ class SettingsEgHandler : public content::WebUIMessageHandler {
   raw_ptr<Profile> profile_;
   PrefChangeRegistrar local_state_registrar_;
   PrefChangeRegistrar profile_registrar_;
+  base::ScopedObservation<TemplateURLService, TemplateURLServiceObserver>
+      template_url_observation_{this};
 };
 
 // Applies `after` to the native UI: mode (Local State) goes to every loaded

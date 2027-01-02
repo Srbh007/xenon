@@ -5,7 +5,11 @@
 // <eg-account-app>: the root of chrome://eg-account (P4-14, P4-15). Makes
 // the one GetPageData() call on load, then follows OnPageDataChanged (rule
 // W2). Renders into the document, not a shadow root, so the shared classes
-// of eg-shared/global.css apply (rule B7).
+// of eg-shared/global.css apply (rule B7). Build 6: wrapped in the shared
+// <eg-page-shell current="profiles"> (B6-D15; eg-account is not in the rail,
+// its content belongs to Profiles).
+
+import '/eg-shared/rail/eg_shell.js';
 
 import {assert} from '//resources/js/assert.js';
 import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
@@ -96,6 +100,27 @@ export class EgAccountAppElement extends CrLitElement {
 
   protected isState_(state: SyncServerState): boolean {
     return this.data_ !== null && this.data_.serverState === state;
+  }
+
+  // The pill next to "Sync account": 'ok' (signed in), 'warn' (server not
+  // set up or not reachable) or 'off' (signed out).
+  protected syncChipState_(): string {
+    if (this.isState_(SyncServerState.kNotSetUp) ||
+        this.isState_(SyncServerState.kUnreachable)) {
+      return 'warn';
+    }
+    return this.data_ !== null && this.data_.signedIn ? 'ok' : 'off';
+  }
+
+  protected syncChipText_(): string {
+    if (this.isState_(SyncServerState.kNotSetUp)) {
+      return 'Not set up';
+    }
+    if (this.isState_(SyncServerState.kUnreachable)) {
+      return 'Not reachable';
+    }
+    return this.data_ !== null && this.data_.signedIn ? 'Signed in' :
+                                                        'Signed out';
   }
 
   protected isTypeOn_(id: string): boolean {

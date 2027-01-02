@@ -3432,7 +3432,7 @@
 +}  // namespace eg::backup
 --- /dev/null
 +++ b/chrome/browser/eg/webui/account/resources/BUILD.gn
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,47 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -3464,10 +3464,17 @@
 +      [ "$root_gen_dir/chrome/browser/eg/webui/account/eg_account.mojom-webui.ts" ]
 +
 +  ts_deps = [
++    "//chrome/browser/eg/webui/shared/rail:build_ts",
 +    "//third_party/lit/v3_0:build_ts",
 +    "//ui/webui/resources/js:build_ts",
 +    "//ui/webui/resources/mojo:build_ts",
 +  ]
++
++  # Build 6 (B6-D15): <eg-page-shell> from the shared rail target, served at
++  # chrome://eg-account/eg-shared/rail/* by AddSharedResources().
++  ts_path_mappings = [ "/eg-shared/rail/*|" + rebase_path(
++                           "$root_gen_dir/chrome/browser/eg/webui/shared/rail/tsc/*",
++                           target_gen_dir) ]
 +
 +  ts_composite = true
 +
@@ -3510,17 +3517,88 @@
 +let instance: AccountBrowserProxy|null = null;
 --- /dev/null
 +++ b/chrome/browser/eg/webui/account/resources/eg_account.css
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,130 @@
 +/* Copyright 2026 Electro Global. All rights reserved.
 + * Use of this source code is governed by a BSD-style license that can be
 + * found in the LICENSE file. */
 +
 +/* chrome://eg-account styles. The page renders into the document (no shadow
 +   root), so eg-shared/global.css classes apply; this file adds only the few
-+   page rules. Tokens only (rule W1): every value is a var(--eg-*). */
++   page rules. Tokens only (rule W1): every value is a var(--eg-*). Build 6
++   (L17): the prototype's cards (.g2 = .eg-panel, radius 24) in a two-column
++   grid, a 40 px title with a 16 px lead, 20 px card titles, 13 px help and
++   pill chips. The shell (eg-shared/rail) gives the ambient, rail and glass
++   panel around it. */
 +
-+.eg-account-section > h2 {
++.eg-account-head > h1 {
 +  margin-block-end: var(--eg-space-2);
++}
++
++.eg-account-lead {
++  margin: 0;
++  max-inline-size: calc(var(--eg-size-grid-min) * 3);
++  color: var(--eg-text-muted);
++  font-size: var(--eg-size-2);
++  line-height: var(--eg-line-height-2);
++}
++
++.eg-account-grid {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--eg-size-grid-min) * 1.5)), 1fr));
++  gap: var(--eg-space-5);
++  align-items: start;
++}
++
++.eg-account-wide {
++  grid-column: 1 / -1;
++}
++
++.eg-account-section {
++  border-radius: var(--eg-radius-xl);
++}
++
++.eg-account-section > h2,
++.eg-account-title > h2 {
++  margin-block-end: var(--eg-space-2);
++  font-size: var(--eg-size-3);
++}
++
++.eg-account-title {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--eg-space-3);
++}
++
++.eg-account-chip {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--eg-space-2);
++  min-block-size: var(--eg-control-height-sm);
++  padding: 0 var(--eg-space-3);
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-full);
++  background: var(--eg-well);
++  color: var(--eg-text-muted);
++  font-size: var(--eg-size-1);
++  font-weight: var(--eg-weight-medium);
++}
++
++.eg-account-chip::before {
++  content: '';
++  inline-size: var(--eg-size-dot);
++  block-size: var(--eg-size-dot);
++  border-radius: var(--eg-radius-full);
++  background: var(--eg-text-subtle);
++}
++
++.eg-account-chip[data-state='ok']::before {
++  background: var(--eg-success);
++}
++
++.eg-account-chip[data-state='warn']::before {
++  background: var(--eg-warning);
 +}
 +
 +.eg-account-form {
@@ -3540,6 +3618,12 @@
 +  align-items: center;
 +  gap: var(--eg-space-2);
 +  min-block-size: var(--eg-touch-min);
++  font-size: var(--eg-size-2);
++}
++
++.eg-account-check > input:focus-visible {
++  outline: 2px solid var(--eg-focus);
++  outline-offset: 2px;
 +}
 +
 +.eg-account-words {
@@ -3583,13 +3667,16 @@
 +</html>
 --- /dev/null
 +++ b/chrome/browser/eg/webui/account/resources/eg_account_app.html.ts
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,284 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +// Template of <eg-account-app>. Every list has loading, empty and error
-+// states and every control a label (rules W3, W4).
++// states and every control a label (rules W3, W4). Build 6 (L17): the page
++// sits in the shared shell (ambient, rail, glass panel; the rail marks
++// Profiles, where the account belongs) and uses the prototype's cards: a
++// 40 px title, a 16 px lead, cards with 20 px titles and 13 px help, pills.
 +
 +import {html, nothing} from '//resources/lit/v3_0/lit.rollup.js';
 +
@@ -3602,8 +3689,14 @@
 +export function getHtml(this: EgAccountAppElement) {
 +  // clang-format off
 +  return html`
-+<main class="eg-page eg-stack">
-+  <h1>Account and backup</h1>
++<eg-page-shell current="profiles">
++<div class="eg-account eg-stack">
++  <header class="eg-account-head">
++    <h1>Account and backup</h1>
++    <p class="eg-account-lead">Back up every profile: passwords, settings
++      and what syncs. Backups are encrypted on this PC before they leave
++      it.</p>
++  </header>
 +
 +  ${this.recoveryWords_.length !== 0 ? html`
 +<section class="eg-panel eg-stack eg-account-section"
@@ -3621,9 +3714,15 @@
 +  </div>
 +</section>` : nothing}
 +
++  <div class="eg-account-grid">
 +  <section class="eg-panel eg-stack eg-account-section"
 +      aria-labelledby="account-title" aria-busy="${this.data_ === null}">
-+    <h2 id="account-title">Sync account</h2>
++    <div class="eg-account-title">
++      <h2 id="account-title">Sync account</h2>
++      ${this.data_ !== null ? html`<span class="eg-account-chip"
++          data-state="${this.syncChipState_()}">${this.syncChipText_()}</span>`
++          : nothing}
++    </div>
 +    ${this.data_ === null ? html`
 +<p class="eg-loading" role="status">
 +  Checking the sync server…</p>` : html`${
@@ -3769,7 +3868,7 @@
 +
 +  ${this.data_ !== null && this.data_.signedIn &&
 +      this.isState_(SyncServerState.kReady) ? html`
-+<section class="eg-panel eg-stack eg-account-section"
++<section class="eg-panel eg-stack eg-account-section eg-account-wide"
 +    aria-labelledby="devices-title">
 +  <h2 id="devices-title">Devices</h2>
 +  ${this.data_.devices.length === 0 ?
@@ -3789,7 +3888,7 @@
 +  </ul>`}
 +</section>` : nothing}
 +
-+  <section class="eg-panel eg-stack eg-account-section"
++  <section class="eg-panel eg-stack eg-account-section eg-account-wide"
 +      aria-labelledby="backup-title">
 +    <h2 id="backup-title">Backup file</h2>
 +    <p class="eg-muted">One encrypted .egbak file with every profile's saved
@@ -3816,7 +3915,7 @@
 +<p class="eg-error" role="alert">${this.backupMessage_.text}</p>` : html`
 +<p class="eg-muted" role="status">${this.backupMessage_.text}</p>`}` : nothing}
 +      <div class="eg-account-actions">
-+        <button class="eg-btn eg-btn--primary" type="submit"
++        <button class="eg-btn" type="submit"
 +            ?disabled="${this.isBusy_()}"
 +            aria-busy="${this.busy_ === 'backup'}">
 +          Back up now</button>
@@ -3848,12 +3947,14 @@
 +      </div>
 +    </form>
 +  </section>
-+</main>`;
++  </div>
++</div>
++</eg-page-shell>`;
 +  // clang-format on
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/account/resources/eg_account_app.ts
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,331 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -3861,7 +3962,11 @@
 +// <eg-account-app>: the root of chrome://eg-account (P4-14, P4-15). Makes
 +// the one GetPageData() call on load, then follows OnPageDataChanged (rule
 +// W2). Renders into the document, not a shadow root, so the shared classes
-+// of eg-shared/global.css apply (rule B7).
++// of eg-shared/global.css apply (rule B7). Build 6: wrapped in the shared
++// <eg-page-shell current="profiles"> (B6-D15; eg-account is not in the rail,
++// its content belongs to Profiles).
++
++import '/eg-shared/rail/eg_shell.js';
 +
 +import {assert} from '//resources/js/assert.js';
 +import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
@@ -3952,6 +4057,27 @@
 +
 +  protected isState_(state: SyncServerState): boolean {
 +    return this.data_ !== null && this.data_.serverState === state;
++  }
++
++  // The pill next to "Sync account": 'ok' (signed in), 'warn' (server not
++  // set up or not reachable) or 'off' (signed out).
++  protected syncChipState_(): string {
++    if (this.isState_(SyncServerState.kNotSetUp) ||
++        this.isState_(SyncServerState.kUnreachable)) {
++      return 'warn';
++    }
++    return this.data_ !== null && this.data_.signedIn ? 'ok' : 'off';
++  }
++
++  protected syncChipText_(): string {
++    if (this.isState_(SyncServerState.kNotSetUp)) {
++      return 'Not set up';
++    }
++    if (this.isState_(SyncServerState.kUnreachable)) {
++      return 'Not reachable';
++    }
++    return this.data_ !== null && this.data_.signedIn ? 'Signed in' :
++                                                        'Signed out';
 +  }
 +
 +  protected isTypeOn_(id: string): boolean {

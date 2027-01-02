@@ -27,14 +27,18 @@ source_set("settings") {
   public_deps = [
     "//base",
     "//components/prefs",
+    "//components/search_engines",
     "//content/public/browser",
   ]
   deps = [
     ":theme",
+    "//base/version_info",
     "//chrome/browser:browser_process",
     "//chrome/browser/eg/prefs",
+    "//chrome/browser/eg/search",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/search_engines",
     "//chrome/browser/themes",
     "//components/password_manager/core/common",
   ]
