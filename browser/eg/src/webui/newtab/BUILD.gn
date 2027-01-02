@@ -1,0 +1,85 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# chrome://eg-newtab (build 6, B6-D6..D9): the WebUIController, its config
+# and the Mojo handler; resources/ holds the TypeScript + Lit page. The
+# shortcuts store is its own pure target so its unit test needs no browser.
+source_set("newtab") {
+  # Why: only the registry (//chrome/browser/eg/webui:host) creates pages.
+  visibility = [ "//chrome/browser/eg/webui:host" ]
+  sources = [
+    "eg_newtab_page_handler.cc",
+    "eg_newtab_page_handler.h",
+    "eg_newtab_ui.cc",
+    "eg_newtab_ui.h",
+  ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/eg/memory",
+    "//chrome/browser/eg/webui:mojo_bindings",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/browser_window",
+    "//components/history/core/browser",
+    "//components/prefs",
+    "//components/search_engines",
+    "//content/public/browser",
+    "//mojo/public/cpp/bindings",
+    "//ui/webui",
+  ]
+  deps = [
+    ":shortcuts",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/google_account",
+    "//chrome/browser/eg/google_account:avatar",
+    "//chrome/browser/eg/google_account:meta",
+    "//chrome/browser/eg/links",
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/eg/search",
+    "//chrome/browser/eg/shields/net",
+    "//chrome/browser/eg/webui:hosts",
+    "//chrome/browser/eg/webui/newtab/resources:resources",
+    "//chrome/browser/eg/webui/shared",
+    "//chrome/browser/history",
+    "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_util",
+    "//chrome/browser/search_engines",
+    "//chrome/browser/ui:browser_window_header",
+    "//chrome/browser/ui/location_bar",
+    "//chrome/browser/ui/omnibox",
+    "//chrome/browser/ui/profiles",
+    "//chrome/browser/ui/search",
+    "//chrome/browser/ui/webui:favicon_source",
+    "//components/favicon_base",
+    "//components/tabs:public",
+    "//services/network/public/mojom",
+    "//url",
+  ]
+}
+
+source_set("shortcuts") {
+  visibility = [ ":*" ]
+  sources = [
+    "eg_ntp_shortcuts.cc",
+    "eg_ntp_shortcuts.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser/eg/prefs",
+    "//url",
+  ]
+}
+
+# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_ntp_shortcuts_unittest.cc" ]
+  deps = [
+    ":shortcuts",
+    "//base",
+    "//chrome/browser/eg/prefs",
+    "//testing/gtest",
+    "//url",
+  ]
+}

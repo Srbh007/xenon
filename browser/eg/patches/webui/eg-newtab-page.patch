@@ -1,0 +1,1711 @@
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab/BUILD.gn
+@@ -0,0 +1,85 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# chrome://eg-newtab (build 6, B6-D6..D9): the WebUIController, its config
++# and the Mojo handler; resources/ holds the TypeScript + Lit page. The
++# shortcuts store is its own pure target so its unit test needs no browser.
++source_set("newtab") {
++  # Why: only the registry (//chrome/browser/eg/webui:host) creates pages.
++  visibility = [ "//chrome/browser/eg/webui:host" ]
++  sources = [
++    "eg_newtab_page_handler.cc",
++    "eg_newtab_page_handler.h",
++    "eg_newtab_ui.cc",
++    "eg_newtab_ui.h",
++  ]
++  public_deps = [
++    "//base",
++    "//chrome/browser/eg/memory",
++    "//chrome/browser/eg/webui:mojo_bindings",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/ui/browser_window",
++    "//components/history/core/browser",
++    "//components/prefs",
++    "//components/search_engines",
++    "//content/public/browser",
++    "//mojo/public/cpp/bindings",
++    "//ui/webui",
++  ]
++  deps = [
++    ":shortcuts",
++    "//chrome/browser:browser_process",
++    "//chrome/browser/eg/google_account",
++    "//chrome/browser/eg/google_account:avatar",
++    "//chrome/browser/eg/google_account:meta",
++    "//chrome/browser/eg/links",
++    "//chrome/browser/eg/prefs",
++    "//chrome/browser/eg/search",
++    "//chrome/browser/eg/shields/net",
++    "//chrome/browser/eg/webui:hosts",
++    "//chrome/browser/eg/webui/newtab/resources:resources",
++    "//chrome/browser/eg/webui/shared",
++    "//chrome/browser/history",
++    "//chrome/browser/lifetime:termination_notification",
++    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/profiles:profile_util",
++    "//chrome/browser/search_engines",
++    "//chrome/browser/ui:browser_window_header",
++    "//chrome/browser/ui/location_bar",
++    "//chrome/browser/ui/omnibox",
++    "//chrome/browser/ui/profiles",
++    "//chrome/browser/ui/search",
++    "//chrome/browser/ui/webui:favicon_source",
++    "//components/favicon_base",
++    "//components/tabs:public",
++    "//services/network/public/mojom",
++    "//url",
++  ]
++}
++
++source_set("shortcuts") {
++  visibility = [ ":*" ]
++  sources = [
++    "eg_ntp_shortcuts.cc",
++    "eg_ntp_shortcuts.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [
++    "//chrome/browser/eg/prefs",
++    "//url",
++  ]
++}
++
++# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
++source_set("unit_tests") {
++  testonly = true
++  sources = [ "eg_ntp_shortcuts_unittest.cc" ]
++  deps = [
++    ":shortcuts",
++    "//base",
++    "//chrome/browser/eg/prefs",
++    "//testing/gtest",
++    "//url",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab/eg_newtab_page_handler.cc
+@@ -0,0 +1,745 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-newtab handler. See eg_newtab_page_handler.h.
++
++#include "chrome/browser/eg/webui/newtab/eg_newtab_page_handler.h"
++
++#include <algorithm>
++#include <string_view>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/logging.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/values.h"
++#include "chrome/browser/eg/google_account/eg_google_account_avatar.h"
++#include "chrome/browser/eg/google_account/eg_google_account_meta.h"
++#include "chrome/browser/eg/google_account/eg_google_account_service.h"
++#include "chrome/browser/eg/links/eg_link_profile.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/eg/search/eg_search_default.h"
++#include "chrome/browser/eg/shields/net/eg_shields_blocked_counter.h"
++#include "chrome/browser/eg/webui/newtab/eg_ntp_shortcuts.h"
++#include "chrome/browser/history/top_sites_factory.h"
++#include "chrome/browser/lifetime/termination_notification.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/profiles/profile_window.h"
++#include "chrome/browser/search_engines/template_url_service_factory.h"
++#include "chrome/browser/ui/browser_window.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
++#include "chrome/browser/ui/location_bar/location_bar.h"
++#include "chrome/browser/ui/omnibox/omnibox_view.h"
++#include "chrome/browser/ui/profiles/profile_picker.h"
++#include "chrome/browser/ui/search/omnibox_utils.h"
++#include "components/prefs/pref_service.h"
++#include "components/search_engines/template_url.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/visibility.h"
++#include "content/public/browser/web_contents.h"
++#include "url/gurl.h"
++
++namespace eg::webui {
++
++namespace {
++
++namespace pn = eg::pref_names;
++
++// Why 2 s: the page redraws its cards on every push; more often only costs
++// renderer time and the owner cannot read it anyway (build-6.md W2 rule).
++constexpr base::TimeDelta kPushInterval = base::Seconds(2);
++// Why 10 s: the memory card is a glance-level number (as eg-memory).
++constexpr base::TimeDelta kMemoryPushInterval = base::Seconds(10);
++// Why 2 s: discarded tabs give their memory back over a second or so.
++constexpr base::TimeDelta kAfterFreeDelay = base::Seconds(2);
++constexpr base::TimeDelta kFreeMinInterval = base::Seconds(2);
++
++constexpr size_t kMaxMostVisited = 8;
++constexpr int kAvatarSizePx = 64;
++// Why a cap: a paste is a search or a URL; a whole document in the omnibox
++// only slows the suggestion providers down.
++constexpr size_t kMaxPasteChars = 2048;
++
++// Prepopulated engine ids of Chromium's prepopulated_engines.json (Helium's
++// restore-google.patch keeps Google at id 1 as "break_stuff_google").
++constexpr int kGooglePrepopulateId = 1;
++constexpr int kBingPrepopulateId = 3;
++constexpr char kGoogleEngineId[] = "google";
++constexpr char kBingEngineId[] = "bing";
++
++// EgProfileMeta key for the profile colour (as eg_profile_color.cc).
++constexpr char kColorKey[] = "color";
++
++uint32_t BytesToMb(uint64_t bytes) {
++  return static_cast<uint32_t>((bytes + 512 * 1024) / (1024 * 1024));
++}
++
++// "google", "bing", or the engine's keyword.
++std::string EngineIdOf(const TemplateURL& turl) {
++  // Why the keyword too: a profile may hold a user-added copy of the engine
++  // with no prepopulate id.
++  if (turl.prepopulate_id() == kGooglePrepopulateId ||
++      turl.keyword() == u"google.com") {
++    return kGoogleEngineId;
++  }
++  if (turl.prepopulate_id() == kBingPrepopulateId ||
++      turl.keyword() == u"bing.com") {
++    return kBingEngineId;
++  }
++  return base::UTF16ToUTF8(turl.keyword());
++}
++
++eg::mojom::NtpEnginePtr MakeEngine(const TemplateURL& turl) {
++  auto engine = eg::mojom::NtpEngine::New();
++  engine->id = EngineIdOf(turl);
++  engine->name = base::UTF16ToUTF8(turl.short_name());
++  return engine;
++}
++
++// The first word of a full name ("Ada Lovelace" gives "Ada").
++std::string FirstWord(std::string_view name) {
++  std::string_view trimmed = base::TrimWhitespaceASCII(name, base::TRIM_ALL);
++  return std::string(trimmed.substr(0, trimmed.find_first_of(" \t")));
++}
++
++bool IsRegularProfile(const Profile* profile) {
++  return profile && !profile->IsOffTheRecord() && !profile->IsGuestSession() &&
++         !profile->IsSystemProfile();
++}
++
++bool HasBrowserWindow(Profile* profile) {
++  ProfileBrowserCollection* const collection =
++      ProfileBrowserCollection::GetForProfile(profile);
++  return collection && !collection->IsEmpty();
++}
++
++}  // namespace
++
++EgNewTabPageHandler::EgNewTabPageHandler(
++    Profile* profile,
++    ProfileManager* profile_manager,
++    PrefService* local_state,
++    content::WebContents* web_contents,
++    mojo::PendingRemote<eg::mojom::NewTabPage> page,
++    mojo::PendingReceiver<eg::mojom::NewTabPageHandler> receiver)
++    : content::WebContentsObserver(web_contents),
++      profile_(profile),
++      profile_manager_(profile_manager),
++      local_state_(local_state),
++      page_(std::move(page)),
++      receiver_(this, std::move(receiver)) {
++  visible_ = !web_contents ||
++             web_contents->GetVisibility() == content::Visibility::VISIBLE;
++
++  // Why base::Unretained in every callback below: the registrars, the
++  // observations and the timers are members, so they stop calling back
++  // before this object is gone.
++  PrefService* prefs = profile_->GetPrefs();
++  profile_pref_registrar_.Init(prefs);
++  if (HasShortcutsPref()) {
++    profile_pref_registrar_.Add(
++        pn::kNtpShortcuts,
++        base::BindRepeating(&EgNewTabPageHandler::RequestPush,
++                            base::Unretained(this)));
++  }
++  if (local_state_) {
++    // Why Local State: the profile colour and the Google email and name
++    // (EgProfileMeta) live there, written by other profiles' code too.
++    local_state_registrar_.Init(local_state_);
++    if (local_state_->FindPreference(pn::kProfiles)) {
++      local_state_registrar_.Add(
++          pn::kProfiles,
++          base::BindRepeating(&EgNewTabPageHandler::RequestPush,
++                              base::Unretained(this)));
++    }
++  }
++  if (profile_manager_) {
++    storage_observation_.Observe(
++        &profile_manager_->GetProfileAttributesStorage());
++  }
++  if (TemplateURLService* service =
++          TemplateURLServiceFactory::GetForProfile(profile_)) {
++    template_url_observation_.Observe(service);
++    // Why: the engine switch needs the engine list; Load() does nothing
++    // when the service is already loaded.
++    service->Load();
++  }
++  if (GlobalBrowserCollection* collection =
++          GlobalBrowserCollection::GetInstance()) {
++    browser_observation_.Observe(collection);
++    // Why: the browser collection goes away during shutdown, possibly
++    // before this page; stop observing it first (as profile_lock does).
++    terminating_subscription_ = browser_shutdown::AddAppTerminatingCallback(
++        base::BindOnce(&EgNewTabPageHandler::OnAppTerminating,
++                       base::Unretained(this)));
++  }
++  ObserveMemoryPolicy();
++
++  top_sites_ = TopSitesFactory::GetForProfile(profile_);
++  if (top_sites_) {
++    top_sites_observation_.Observe(top_sites_.get());
++    // Why: Chromium's NTP asks TopSites to catch up with history when it
++    // opens (InstantService::OnNewTabPageOpened); ours does the same.
++    top_sites_->SyncWithHistory();
++    FetchMostVisited();
++  } else {
++    most_visited_ready_ = true;
++  }
++}
++
++EgNewTabPageHandler::~EgNewTabPageHandler() {
++  if (observed_policy_ &&
++      eg::memory::EgMemoryPolicy::Get() == observed_policy_) {
++    observed_policy_->RemoveObserver(this);
++  }
++}
++
++// ---- NewTabPageHandler ----
++
++void EgNewTabPageHandler::GetPageData(GetPageDataCallback callback) {
++  if (!most_visited_ready_) {
++    // Why wait: TopSites answers at once when loaded, and otherwise as soon
++    // as it loads; a first paint without the most visited row would jump.
++    pending_page_data_.push_back(std::move(callback));
++    return;
++  }
++  std::move(callback).Run(BuildPageData());
++}
++
++void EgNewTabPageHandler::AddShortcut(const std::string& title,
++                                      const std::string& url,
++                                      AddShortcutCallback callback) {
++  base::ListValue list = ReadShortcutsPref();
++  const bool ok =
++      HasShortcutsPref() && eg::webui::AddShortcut(list, title, url);
++  if (ok) {
++    WriteShortcuts(std::move(list));
++  }
++  std::move(callback).Run(ok);
++}
++
++void EgNewTabPageHandler::UpdateShortcut(const std::string& old_url,
++                                         const std::string& title,
++                                         const std::string& url,
++                                         UpdateShortcutCallback callback) {
++  base::ListValue list = ReadShortcutsPref();
++  const bool ok = HasShortcutsPref() &&
++                  eg::webui::UpdateShortcut(list, old_url, title, url);
++  if (ok) {
++    WriteShortcuts(std::move(list));
++  }
++  std::move(callback).Run(ok);
++}
++
++void EgNewTabPageHandler::RemoveShortcut(const std::string& url,
++                                         RemoveShortcutCallback callback) {
++  base::ListValue list = ReadShortcutsPref();
++  const bool ok = HasShortcutsPref() && eg::webui::RemoveShortcut(list, url);
++  if (ok) {
++    WriteShortcuts(std::move(list));
++  }
++  std::move(callback).Run(ok);
++}
++
++void EgNewTabPageHandler::MoveShortcut(const std::string& url,
++                                       uint32_t new_index,
++                                       MoveShortcutCallback callback) {
++  base::ListValue list = ReadShortcutsPref();
++  const bool ok =
++      HasShortcutsPref() && eg::webui::MoveShortcut(list, url, new_index);
++  if (ok) {
++    WriteShortcuts(std::move(list));
++  }
++  std::move(callback).Run(ok);
++}
++
++void EgNewTabPageHandler::RemoveMostVisited(const std::string& url) {
++  const GURL gurl(url);
++  if (!top_sites_ || !gurl.is_valid() || !gurl.SchemeIsHTTPOrHTTPS()) {
++    return;
++  }
++  // TopSitesChanged(BLOCKED_URLS) follows and refreshes the row.
++  top_sites_->AddBlockedUrl(gurl);
++}
++
++void EgNewTabPageHandler::UndoRemoveMostVisited(const std::string& url) {
++  const GURL gurl(url);
++  if (!top_sites_ || !gurl.is_valid() || !gurl.SchemeIsHTTPOrHTTPS()) {
++    return;
++  }
++  top_sites_->RemoveBlockedUrl(gurl);
++}
++
++void EgNewTabPageHandler::SetSearchEngine(const std::string& engine_id,
++                                          SetSearchEngineCallback callback) {
++  // Why only these two: the switch next to the box offers Google and Bing
++  // (B6-D8); other engines are chosen in chrome://settings/search.
++  if (engine_id != kGoogleEngineId && engine_id != kBingEngineId) {
++    std::move(callback).Run(false);
++    return;
++  }
++  // Why the shared helper: the palette and Settings -> Xenon switch the
++  // engine the same way (A5/A6); this page never writes the service itself.
++  eg::search::SetDefaultEngine(profile_, engine_id);
++  TemplateURLService* service =
++      TemplateURLServiceFactory::GetForProfile(profile_);
++  const TemplateURL* current =
++      service ? service->GetDefaultSearchProvider() : nullptr;
++  std::move(callback).Run(current && EngineIdOf(*current) == engine_id);
++}
++
++void EgNewTabPageHandler::FocusOmnibox(const std::string& text) {
++  content::WebContents* contents = web_contents();
++  const tabs::TabInterface* tab =
++      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
++  // Why the active tab only: the omnibox belongs to the window; a page in a
++  // background tab must never steal it.
++  if (!tab || !tab->IsActivated()) {
++    return;
++  }
++  std::u16string paste =
++      base::CollapseWhitespace(base::UTF8ToUTF16(text), true);
++  if (paste.empty()) {
++    // Chromium's fakebox path (SearchTabHelper::FocusOmnibox): invisible
++    // focus, caret hidden, existing text selected, so the next key the user
++    // types goes straight into the omnibox, which then shows its popup.
++    search::FocusOmnibox(/*focus=*/true, contents);
++    return;
++  }
++  LocationBar* location_bar = GetLocationBar();
++  if (!location_bar) {
++    return;
++  }
++  if (paste.size() > kMaxPasteChars) {
++    paste.resize(kMaxPasteChars);
++  }
++  // A paste: visible focus and the text as if the user had typed it, with
++  // the suggestion popup open (B6-D8, C6).
++  location_bar->FocusLocation(/*is_user_initiated=*/true,
++                              /*clear_focus_if_failed=*/false);
++  if (OmniboxView* view = location_bar->GetOmniboxView()) {
++    view->SetUserText(paste, /*update_popup=*/true);
++  }
++}
++
++void EgNewTabPageHandler::FreeMemoryNow(FreeMemoryNowCallback callback) {
++  const base::TimeTicks now = base::TimeTicks::Now();
++  if (!last_free_.is_null() && now - last_free_ < kFreeMinInterval) {
++    std::move(callback).Run(0);
++    return;
++  }
++  last_free_ = now;
++  eg::memory::EgMemoryPolicy* policy = eg::memory::EgMemoryPolicy::Get();
++  const int slept = policy ? policy->FreeMemoryNow() : 0;
++  std::move(callback).Run(static_cast<uint32_t>(std::max(0, slept)));
++  after_free_timer_.Start(FROM_HERE, kAfterFreeDelay,
++                          base::BindOnce(&EgNewTabPageHandler::RequestPush,
++                                         base::Unretained(this)));
++}
++
++void EgNewTabPageHandler::OpenProfilePicker() {
++  ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
++      ProfilePicker::EntryPoint::kProfileMenuManageProfiles));
++}
++
++void EgNewTabPageHandler::OpenProfile(const std::string& eg_profile_id) {
++  // Why the link-rule lookup (as eg-profiles): it already skips locked,
++  // hidden and deleted profiles, which must not open from here either.
++  base::FilePath path = eg::links::GetOpenableProfilePath(eg_profile_id);
++  if (path.empty()) {
++    LOG(WARNING) << "eg-newtab: no openable profile for id " << eg_profile_id;
++    return;
++  }
++  // Why always_create false: focus the profile's window if one is open.
++  profiles::SwitchToProfile(path, /*always_create=*/false);
++}
++
++// ---- Observers ----
++
++void EgNewTabPageHandler::OnVisibilityChanged(content::Visibility visibility) {
++  const bool visible = visibility == content::Visibility::VISIBLE;
++  if (visible == visible_) {
++    return;
++  }
++  visible_ = visible;
++  if (visible_) {
++    ObserveMemoryPolicy();
++    // Why always: the memory and shields numbers shown before the tab was
++    // hidden are stale even if nothing else changed.
++    RequestPush();
++  }
++}
++
++void EgNewTabPageHandler::TopSitesLoaded(history::TopSites* top_sites) {
++  FetchMostVisited();
++}
++
++void EgNewTabPageHandler::TopSitesChanged(history::TopSites* top_sites,
++                                          ChangeReason change_reason) {
++  FetchMostVisited();
++}
++
++void EgNewTabPageHandler::OnProfileAdded(const base::FilePath& profile_path) {
++  RequestPush();
++}
++
++void EgNewTabPageHandler::OnProfileWasRemoved(
++    const base::FilePath& profile_path,
++    const std::u16string& profile_name) {
++  avatar_cache_.erase(profile_path);
++  RequestPush();
++}
++
++void EgNewTabPageHandler::OnProfileNameChanged(
++    const base::FilePath& profile_path,
++    const std::u16string& old_profile_name) {
++  RequestPush();
++}
++
++void EgNewTabPageHandler::OnProfileAvatarChanged(
++    const base::FilePath& profile_path) {
++  avatar_cache_.erase(profile_path);
++  RequestPush();
++}
++
++void EgNewTabPageHandler::OnProfileHighResAvatarLoaded(
++    const base::FilePath& profile_path) {
++  avatar_cache_.erase(profile_path);
++  RequestPush();
++}
++
++void EgNewTabPageHandler::OnTemplateURLServiceChanged() {
++  RequestPush();
++}
++
++void EgNewTabPageHandler::OnTemplateURLServiceShuttingDown() {
++  template_url_observation_.Reset();
++}
++
++void EgNewTabPageHandler::OnBrowserCreated(BrowserWindowInterface* browser) {
++  RequestPush();
++}
++
++void EgNewTabPageHandler::OnBrowserClosed(BrowserWindowInterface* browser) {
++  RequestPush();
++}
++
++void EgNewTabPageHandler::OnMemorySnapshotUpdated(
++    const eg::memory::EgMemorySnapshot& snapshot) {
++  if (!visible_) {
++    return;
++  }
++  const base::TimeTicks now = base::TimeTicks::Now();
++  if (!last_memory_push_.is_null() &&
++      now - last_memory_push_ < kMemoryPushInterval) {
++    return;
++  }
++  last_memory_push_ = now;
++  RequestPush();
++}
++
++// ---- Page data ----
++
++eg::mojom::NewTabPageDataPtr EgNewTabPageHandler::BuildPageData() {
++  ObserveMemoryPolicy();
++  auto data = eg::mojom::NewTabPageData::New();
++
++  data->me = BuildProfile(profile_);
++  data->me->is_open = true;
++  if (profile_manager_) {
++    for (Profile* loaded : profile_manager_->GetLoadedProfiles()) {
++      if (IsRegularProfile(loaded) && HasBrowserWindow(loaded)) {
++        data->open_profiles.push_back(BuildProfile(loaded));
++      }
++    }
++    std::ranges::sort(data->open_profiles,
++                      [](const eg::mojom::NtpProfilePtr& a,
++                         const eg::mojom::NtpProfilePtr& b) {
++                        return a->name < b->name;
++                      });
++    uint32_t count = 0;
++    for (ProfileAttributesEntry* entry : profile_manager_
++                                             ->GetProfileAttributesStorage()
++                                             .GetAllProfilesAttributes()) {
++      // Why: omitted entries are half-created or being deleted; Chromium's
++      // own picker hides them too.
++      if (!entry->IsOmitted()) {
++        ++count;
++      }
++    }
++    data->profile_count = count;
++  }
++
++  FillMemory(*data);
++
++  data->shields_last_7_days = eg::shields::GetDailyBlocked(profile_, 7);
++  data->shields_week_total = eg::shields::GetWeekBlocked(profile_);
++
++  const base::ListValue shortcuts = ReadShortcutsPref();
++  for (const NtpShortcut& shortcut : ReadShortcuts(shortcuts)) {
++    auto tile = eg::mojom::NtpTile::New();
++    tile->title = shortcut.title;
++    tile->url = shortcut.url;
++    data->shortcuts.push_back(std::move(tile));
++  }
++  data->most_visited = BuildMostVisited(shortcuts);
++
++  FillEngines(*data);
++
++  // Why the service first: it knows about a live Google session cookie; the
++  // stored email only says the profile had an account once.
++  if (eg::google_account::EgGoogleAccountService* service =
++          eg::google_account::EgGoogleAccountService::Get(profile_)) {
++    data->google_signed_in = service->HasGoogleSession();
++  } else {
++    data->google_signed_in = !data->me->email.empty();
++  }
++  return data;
++}
++
++eg::mojom::NtpProfilePtr EgNewTabPageHandler::BuildProfile(Profile* profile) {
++  auto out = eg::mojom::NtpProfile::New();
++  const base::FilePath& path = profile->GetPath();
++  ProfileAttributesEntry* entry =
++      profile_manager_ ? profile_manager_->GetProfileAttributesStorage()
++                             .GetProfileAttributesWithPath(path)
++                       : nullptr;
++  if (entry) {
++    out->eg_profile_id = entry->GetEgProfileId();
++    out->name = base::UTF16ToUTF8(entry->GetLocalProfileName());
++  }
++  if (local_state_ && !out->eg_profile_id.empty()) {
++    const eg::google_account::GoogleAccountMeta meta =
++        eg::google_account::ReadGoogleAccountMeta(*local_state_,
++                                                  out->eg_profile_id);
++    out->email = meta.email;
++    // D24: the greeting uses the given name, else the first word of the
++    // full name, else nothing (the page then greets without a name).
++    out->given_name =
++        !meta.given_name.empty() ? meta.given_name : FirstWord(meta.name);
++    if (local_state_->FindPreference(pn::kProfiles)) {
++      // Why FindDict and not a dotted path: the keys are uuids, kept whole.
++      if (const base::DictValue* profile_meta =
++              local_state_->GetDict(pn::kProfiles)
++                  .FindDict(out->eg_profile_id)) {
++        if (const std::string* color = profile_meta->FindString(kColorKey)) {
++          out->color = *color;
++        }
++      }
++    }
++  }
++  out->avatar_data_url = AvatarDataUrl(path);
++  out->is_open = HasBrowserWindow(profile);
++  return out;
++}
++
++void EgNewTabPageHandler::FillMemory(eg::mojom::NewTabPageData& data) {
++  eg::memory::EgMemoryPolicy* policy = eg::memory::EgMemoryPolicy::Get();
++  if (!policy) {
++    // Early startup or no Performance Manager graph: no numbers, only the
++    // budget the owner set (the card says "not measured yet").
++    data.memory_available = false;
++    if (local_state_ && local_state_->FindPreference(pn::kMemoryBudgetMb)) {
++      data.memory_budget_mb = static_cast<uint32_t>(
++          std::max(0, local_state_->GetInteger(pn::kMemoryBudgetMb)));
++    }
++    return;
++  }
++  const eg::memory::EgMemorySnapshot snapshot = policy->GetSnapshot();
++  data.memory_available = true;
++  data.memory_total_mb = BytesToMb(snapshot.total_bytes);
++  data.memory_budget_mb =
++      static_cast<uint32_t>(snapshot.budget_bytes / (1024 * 1024));
++  // D25: shared = browser + GPU + network + utility processes. The policy's
++  // process walk puts every process in total_bytes and only renderers in
++  // the per-profile shares, so the shared part is the difference.
++  uint64_t profiles_bytes = 0;
++  for (const eg::memory::EgProfileMemory& profile : snapshot.profiles) {
++    profiles_bytes += profile.bytes;
++  }
++  data.memory_shared_mb = BytesToMb(snapshot.total_bytes > profiles_bytes
++                                        ? snapshot.total_bytes - profiles_bytes
++                                        : 0);
++}
++
++void EgNewTabPageHandler::FillEngines(eg::mojom::NewTabPageData& data) const {
++  TemplateURLService* service =
++      TemplateURLServiceFactory::GetForProfile(profile_);
++  if (!service || !service->loaded()) {
++    return;  // OnTemplateURLServiceChanged() pushes once it has loaded.
++  }
++  const TemplateURL* current = service->GetDefaultSearchProvider();
++  if (current) {
++    data.engine_id = EngineIdOf(*current);
++  }
++  const TemplateURL* google = nullptr;
++  const TemplateURL* bing = nullptr;
++  for (const TemplateURL* turl : service->GetTemplateURLs()) {
++    if (!turl) {
++      continue;
++    }
++    const std::string id = EngineIdOf(*turl);
++    // Why prefer the default: a profile may hold two Google entries (the
++    // prepopulated one and a user copy); the one in use is the one shown.
++    if (id == kGoogleEngineId && (!google || turl == current)) {
++      google = turl;
++    } else if (id == kBingEngineId && (!bing || turl == current)) {
++      bing = turl;
++    }
++  }
++  if (google) {
++    data.engines.push_back(MakeEngine(*google));
++  }
++  if (bing) {
++    data.engines.push_back(MakeEngine(*bing));
++  }
++  if (current && current != google && current != bing) {
++    data.engines.push_back(MakeEngine(*current));
++  }
++}
++
++std::vector<eg::mojom::NtpTilePtr> EgNewTabPageHandler::BuildMostVisited(
++    const base::ListValue& shortcuts) const {
++  std::vector<eg::mojom::NtpTilePtr> tiles;
++  for (const history::MostVisitedURL& visited : most_visited_) {
++    if (tiles.size() >= kMaxMostVisited) {
++      break;
++    }
++    // Why http/https only: chrome:// pages, files and extension pages are
++    // not sites; TopSites already leaves out blocked URLs.
++    if (!visited.url.is_valid() || !visited.url.SchemeIsHTTPOrHTTPS() ||
++        HasShortcut(shortcuts, visited.url)) {
++      continue;
++    }
++    auto tile = eg::mojom::NtpTile::New();
++    tile->title = visited.title.empty() ? std::string(visited.url.host())
++                                        : base::UTF16ToUTF8(visited.title);
++    tile->url = visited.url.spec();
++    tiles.push_back(std::move(tile));
++  }
++  return tiles;
++}
++
++const std::string& EgNewTabPageHandler::AvatarDataUrl(
++    const base::FilePath& profile_path) {
++  auto it = avatar_cache_.find(profile_path);
++  if (it == avatar_cache_.end()) {
++    it = avatar_cache_
++             .emplace(profile_path, eg::google_account::GetAvatarDataUrl(
++                                        profile_path, kAvatarSizePx))
++             .first;
++  }
++  return it->second;
++}
++
++bool EgNewTabPageHandler::HasShortcutsPref() const {
++  return profile_->GetPrefs()->FindPreference(pn::kNtpShortcuts) != nullptr;
++}
++
++base::ListValue EgNewTabPageHandler::ReadShortcutsPref() const {
++  if (!HasShortcutsPref()) {
++    return base::ListValue();
++  }
++  return profile_->GetPrefs()->GetList(pn::kNtpShortcuts).Clone();
++}
++
++void EgNewTabPageHandler::WriteShortcuts(base::ListValue list) {
++  profile_->GetPrefs()->SetList(pn::kNtpShortcuts, std::move(list));
++}
++
++// ---- Most visited ----
++
++void EgNewTabPageHandler::FetchMostVisited() {
++  if (!top_sites_) {
++    return;
++  }
++  // Why a weak pointer: TopSites may answer later, after the page closed.
++  top_sites_->GetMostVisitedURLs(base::BindOnce(
++      &EgNewTabPageHandler::OnMostVisited, weak_factory_.GetWeakPtr()));
++}
++
++void EgNewTabPageHandler::OnMostVisited(
++    const history::MostVisitedURLList& urls) {
++  most_visited_ = urls;
++  const bool first = !most_visited_ready_;
++  most_visited_ready_ = true;
++  if (first) {
++    // Why no push: the first answer feeds the waiting GetPageData() calls;
++    // the page has nothing to update yet.
++    std::vector<GetPageDataCallback> pending;
++    pending.swap(pending_page_data_);
++    for (GetPageDataCallback& callback : pending) {
++      std::move(callback).Run(BuildPageData());
++    }
++    return;
++  }
++  RequestPush();
++}
++
++// ---- Memory policy ----
++
++void EgNewTabPageHandler::ObserveMemoryPolicy() {
++  eg::memory::EgMemoryPolicy* policy = eg::memory::EgMemoryPolicy::Get();
++  if (policy == observed_policy_) {
++    return;
++  }
++  // Why not RemoveObserver on the old one: it is gone or was replaced, and
++  // may already be freed; it is never touched.
++  observed_policy_ = policy;
++  if (policy) {
++    policy->AddObserver(this);
++  }
++}
++
++// ---- Push coalescing ----
++
++void EgNewTabPageHandler::RequestPush() {
++  push_pending_ = true;
++  if (!visible_ || push_timer_.IsRunning()) {
++    return;  // Hidden: OnVisibilityChanged() pushes once the tab is shown.
++  }
++  const base::TimeTicks now = base::TimeTicks::Now();
++  if (last_push_.is_null() || now - last_push_ >= kPushInterval) {
++    PushNow();
++    return;
++  }
++  push_timer_.Start(FROM_HERE, kPushInterval - (now - last_push_),
++                    base::BindOnce(&EgNewTabPageHandler::PushNow,
++                                   base::Unretained(this)));
++}
++
++void EgNewTabPageHandler::PushNow() {
++  // Why wait for the first GetPageData(): a push before it would only race
++  // the page's own first load.
++  if (!visible_ || !push_pending_ || !page_.is_bound() ||
++      !most_visited_ready_) {
++    return;
++  }
++  push_pending_ = false;
++  last_push_ = base::TimeTicks::Now();
++  page_->OnPageDataChanged(BuildPageData());
++}
++
++// ---- Omnibox ----
++
++LocationBar* EgNewTabPageHandler::GetLocationBar() {
++  // Same lookup as chrome/browser/ui/search/omnibox_utils.cc: the tab's
++  // window, then its location bar.
++  content::WebContents* contents = web_contents();
++  tabs::TabInterface* tab =
++      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
++  BrowserWindowInterface* bwi = tab ? tab->GetBrowserWindowInterface() : nullptr;
++  BrowserWindow* window = bwi ? BrowserWindow::FromBrowser(bwi) : nullptr;
++  return window ? window->GetLocationBar() : nullptr;
++}
++
++void EgNewTabPageHandler::OnAppTerminating() {
++  browser_observation_.Reset();
++}
++
++}  // namespace eg::webui
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab/eg_newtab_page_handler.h
+@@ -0,0 +1,215 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-newtab handler (B6-D6..D9, R1). One GetPageData() on load
++// builds everything the page shows (W2); after that the page only gets
++// OnPageDataChanged() pushes, at most one per 2 s, and none while the tab is
++// hidden (one push when it is shown again, if something changed).
++//
++// What pushes:
++//  - eg.ntp.shortcuts changed (this profile's prefs)
++//  - TopSites changed or loaded (most visited, blocked URLs)
++//  - a profile's name or avatar changed, a profile was added or removed
++//  - Local State eg.profiles changed (colour, Google email and name)
++//  - the default search engine changed
++//  - a browser window opened or closed (the open-profiles list)
++//  - a new memory snapshot (at most every 10 s) and 2 s after FreeMemoryNow
++// UI thread only.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_NEWTAB_EG_NEWTAB_PAGE_HANDLER_H_
++#define CHROME_BROWSER_EG_WEBUI_NEWTAB_EG_NEWTAB_PAGE_HANDLER_H_
++
++#include <cstdint>
++#include <map>
++#include <string>
++#include <vector>
++
++#include "base/callback_list.h"
++#include "base/files/file_path.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "base/values.h"
++#include "chrome/browser/eg/memory/eg_memory_policy.h"
++#include "chrome/browser/eg/webui/eg_pages.mojom.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
++#include "components/history/core/browser/history_types.h"
++#include "components/history/core/browser/top_sites.h"
++#include "components/history/core/browser/top_sites_observer.h"
++#include "components/prefs/pref_change_registrar.h"
++#include "components/search_engines/template_url_service.h"
++#include "components/search_engines/template_url_service_observer.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "mojo/public/cpp/bindings/remote.h"
++
++class BrowserWindowInterface;
++class LocationBar;
++class PrefService;
++class Profile;
++class ProfileManager;
++
++namespace content {
++class WebContents;
++}  // namespace content
++
++namespace eg::webui {
++
++class EgNewTabPageHandler : public eg::mojom::NewTabPageHandler,
++                            public content::WebContentsObserver,
++                            public history::TopSitesObserver,
++                            public ProfileAttributesStorage::Observer,
++                            public TemplateURLServiceObserver,
++                            public BrowserCollectionObserver,
++                            public eg::memory::EgMemoryPolicy::Observer {
++ public:
++  EgNewTabPageHandler(
++      Profile* profile,
++      ProfileManager* profile_manager,
++      PrefService* local_state,
++      content::WebContents* web_contents,
++      mojo::PendingRemote<eg::mojom::NewTabPage> page,
++      mojo::PendingReceiver<eg::mojom::NewTabPageHandler> receiver);
++  EgNewTabPageHandler(const EgNewTabPageHandler&) = delete;
++  EgNewTabPageHandler& operator=(const EgNewTabPageHandler&) = delete;
++  ~EgNewTabPageHandler() override;
++
++  // eg::mojom::NewTabPageHandler:
++  void GetPageData(GetPageDataCallback callback) override;
++  void AddShortcut(const std::string& title,
++                   const std::string& url,
++                   AddShortcutCallback callback) override;
++  void UpdateShortcut(const std::string& old_url,
++                      const std::string& title,
++                      const std::string& url,
++                      UpdateShortcutCallback callback) override;
++  void RemoveShortcut(const std::string& url,
++                      RemoveShortcutCallback callback) override;
++  void MoveShortcut(const std::string& url,
++                    uint32_t new_index,
++                    MoveShortcutCallback callback) override;
++  void RemoveMostVisited(const std::string& url) override;
++  void UndoRemoveMostVisited(const std::string& url) override;
++  void SetSearchEngine(const std::string& engine_id,
++                       SetSearchEngineCallback callback) override;
++  void FocusOmnibox(const std::string& text) override;
++  void FreeMemoryNow(FreeMemoryNowCallback callback) override;
++  void OpenProfilePicker() override;
++  void OpenProfile(const std::string& eg_profile_id) override;
++
++  // content::WebContentsObserver:
++  void OnVisibilityChanged(content::Visibility visibility) override;
++
++  // history::TopSitesObserver:
++  void TopSitesLoaded(history::TopSites* top_sites) override;
++  void TopSitesChanged(history::TopSites* top_sites,
++                       ChangeReason change_reason) override;
++
++  // ProfileAttributesStorage::Observer:
++  void OnProfileAdded(const base::FilePath& profile_path) override;
++  void OnProfileWasRemoved(const base::FilePath& profile_path,
++                           const std::u16string& profile_name) override;
++  void OnProfileNameChanged(const base::FilePath& profile_path,
++                            const std::u16string& old_profile_name) override;
++  void OnProfileAvatarChanged(const base::FilePath& profile_path) override;
++  void OnProfileHighResAvatarLoaded(
++      const base::FilePath& profile_path) override;
++
++  // TemplateURLServiceObserver:
++  void OnTemplateURLServiceChanged() override;
++  void OnTemplateURLServiceShuttingDown() override;
++
++  // BrowserCollectionObserver:
++  void OnBrowserCreated(BrowserWindowInterface* browser) override;
++  void OnBrowserClosed(BrowserWindowInterface* browser) override;
++
++  // eg::memory::EgMemoryPolicy::Observer:
++  void OnMemorySnapshotUpdated(
++      const eg::memory::EgMemorySnapshot& snapshot) override;
++
++ private:
++  eg::mojom::NewTabPageDataPtr BuildPageData();
++  eg::mojom::NtpProfilePtr BuildProfile(Profile* profile);
++  void FillMemory(eg::mojom::NewTabPageData& data);
++  void FillEngines(eg::mojom::NewTabPageData& data) const;
++  std::vector<eg::mojom::NtpTilePtr> BuildMostVisited(
++      const base::ListValue& shortcuts) const;
++  // The cached PNG data URL of a profile's avatar (64 px); encoding is
++  // skipped on every push where the avatar did not change.
++  const std::string& AvatarDataUrl(const base::FilePath& profile_path);
++
++  // True when eg.ntp.shortcuts is registered for this profile.
++  bool HasShortcutsPref() const;
++  // A copy of this profile's shortcuts pref (empty when not registered).
++  base::ListValue ReadShortcutsPref() const;
++  // Writes `list` to eg.ntp.shortcuts; the pref observer then pushes.
++  void WriteShortcuts(base::ListValue list);
++
++  // Asks TopSites for fresh most visited URLs; pushes when they arrive.
++  void FetchMostVisited();
++  void OnMostVisited(const history::MostVisitedURLList& urls);
++
++  // Observes the live memory policy (it may start after the page opened,
++  // or be replaced); the old one is never touched.
++  void ObserveMemoryPolicy();
++
++  // Coalescing: at most one push per kPushInterval, none while hidden.
++  void RequestPush();
++  void PushNow();
++
++  LocationBar* GetLocationBar();
++  void OnAppTerminating();
++
++  const raw_ptr<Profile> profile_;
++  const raw_ptr<ProfileManager> profile_manager_;
++  const raw_ptr<PrefService> local_state_;
++  mojo::Remote<eg::mojom::NewTabPage> page_;
++  mojo::Receiver<eg::mojom::NewTabPageHandler> receiver_;
++
++  scoped_refptr<history::TopSites> top_sites_;
++  history::MostVisitedURLList most_visited_;
++  bool most_visited_ready_ = false;
++  // GetPageData() calls that arrived before TopSites answered once.
++  std::vector<GetPageDataCallback> pending_page_data_;
++
++  std::map<base::FilePath, std::string> avatar_cache_;
++
++  bool visible_ = true;
++  bool push_pending_ = false;
++  base::TimeTicks last_push_;
++  base::TimeTicks last_memory_push_;
++  base::OneShotTimer push_timer_;
++  base::OneShotTimer after_free_timer_;
++  base::TimeTicks last_free_;
++
++  PrefChangeRegistrar profile_pref_registrar_;
++  PrefChangeRegistrar local_state_registrar_;
++  base::ScopedObservation<history::TopSites, history::TopSitesObserver>
++      top_sites_observation_{this};
++  base::ScopedObservation<ProfileAttributesStorage,
++                          ProfileAttributesStorage::Observer>
++      storage_observation_{this};
++  base::ScopedObservation<TemplateURLService, TemplateURLServiceObserver>
++      template_url_observation_{this};
++  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
++      browser_observation_{this};
++  base::CallbackListSubscription terminating_subscription_;
++  // The policy observed; only compared with EgMemoryPolicy::Get() before
++  // use, because it lives in the Performance Manager graph and may go away.
++  raw_ptr<eg::memory::EgMemoryPolicy, DisableDanglingPtrDetection>
++      observed_policy_ = nullptr;
++
++  base::WeakPtrFactory<EgNewTabPageHandler> weak_factory_{this};
++};
++
++}  // namespace eg::webui
++
++#endif  // CHROME_BROWSER_EG_WEBUI_NEWTAB_EG_NEWTAB_PAGE_HANDLER_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab/eg_newtab_ui.cc
+@@ -0,0 +1,85 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/newtab/eg_newtab_ui.h"
++
++#include <memory>
++#include <utility>
++
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/webui/eg_webui_hosts.h"
++#include "chrome/browser/eg/webui/newtab/eg_newtab_page_handler.h"
++#include "chrome/browser/eg/webui/shared/eg_webui_shared.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/ui/webui/favicon_source.h"
++#include "chrome/grit/eg_newtab_resources.h"
++#include "chrome/grit/eg_newtab_resources_map.h"
++#include "components/favicon_base/favicon_url_parser.h"
++#include "content/public/browser/url_data_source.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/web_ui_data_source.h"
++#include "content/public/common/url_constants.h"
++#include "services/network/public/mojom/content_security_policy.mojom.h"
++#include "ui/webui/webui_util.h"
++
++namespace eg::webui {
++
++EgNewTabUIConfig::EgNewTabUIConfig()
++    : DefaultWebUIConfig(content::kChromeUIScheme, kNewTabHost) {}
++
++bool EgNewTabUIConfig::IsWebUIEnabled(
++    content::BrowserContext* browser_context) {
++  // Why not guest or incognito: they keep Chromium's own incognito and
++  // guest new tab pages (B6-D6); nothing of a real profile shows there.
++  const Profile* profile = Profile::FromBrowserContext(browser_context);
++  return profile && !profile->IsOffTheRecord() && !profile->IsGuestSession();
++}
++
++EgNewTabUI::EgNewTabUI(content::WebUI* web_ui)
++    : ui::MojoWebUIController(web_ui) {
++  Profile* profile = Profile::FromWebUI(web_ui);
++  content::WebUIDataSource* source =
++      content::WebUIDataSource::CreateAndAdd(profile, kNewTabHost);
++  // Why SetupWebUIDataSource: the Chromium default CSP with Trusted Types,
++  // which Lit needs, and every generated file of resources/.
++  // Why "::webui": inside eg::webui a bare "webui::" names this namespace.
++  ::webui::SetupWebUIDataSource(source, kEgNewtabResources,
++                                IDR_EG_NEWTAB_EG_NEWTAB_HTML);
++  AddSharedResources(source);
++  // Why narrower than Chromium's default img-src: tiles show favicons from
++  // the local favicon database and avatars as data: URLs, nothing else.
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::ImgSrc,
++      "img-src chrome://favicon2 chrome://resources data: 'self';");
++  // Tile icons: chrome://favicon2/?size=24&scaleFactor=1x&pageUrl=<url>
++  // &allowGoogleServerFallback=0, from the local favicon database only
++  // (B6-D7: no network).
++  content::URLDataSource::Add(
++      profile,
++      std::make_unique<FaviconSource>(profile,
++                                      chrome::FaviconUrlFormat::kFavicon2));
++}
++
++EgNewTabUI::~EgNewTabUI() = default;
++
++void EgNewTabUI::BindInterface(
++    mojo::PendingReceiver<eg::mojom::NewTabPageHandlerFactory> receiver) {
++  factory_receiver_.reset();
++  factory_receiver_.Bind(std::move(receiver));
++}
++
++void EgNewTabUI::CreateNewTabPageHandler(
++    mojo::PendingRemote<eg::mojom::NewTabPage> page,
++    mojo::PendingReceiver<eg::mojom::NewTabPageHandler> handler) {
++  Profile* profile = Profile::FromWebUI(web_ui())->GetOriginalProfile();
++  handler_ = std::make_unique<EgNewTabPageHandler>(
++      profile, g_browser_process->profile_manager(),
++      g_browser_process->local_state(), web_ui()->GetWebContents(),
++      std::move(page), std::move(handler));
++}
++
++WEB_UI_CONTROLLER_TYPE_IMPL(EgNewTabUI)
++
++}  // namespace eg::webui
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab/eg_newtab_ui.h
+@@ -0,0 +1,66 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-newtab (B6-D6, R1): Xenon's new tab page for regular
++// profiles. The controller serves the page and its favicons and hands the
++// page its NewTabPageHandler (eg_pages.mojom) through the factory.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_NEWTAB_EG_NEWTAB_UI_H_
++#define CHROME_BROWSER_EG_WEBUI_NEWTAB_EG_NEWTAB_UI_H_
++
++#include <memory>
++
++#include "chrome/browser/eg/webui/eg_pages.mojom.h"
++#include "content/public/browser/webui_config.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "ui/webui/mojo_web_ui_controller.h"
++
++namespace content {
++class BrowserContext;
++class WebUI;
++}  // namespace content
++
++namespace eg::webui {
++
++class EgNewTabPageHandler;
++class EgNewTabUI;
++
++class EgNewTabUIConfig : public content::DefaultWebUIConfig<EgNewTabUI> {
++ public:
++  EgNewTabUIConfig();
++
++  // content::WebUIConfig:
++  bool IsWebUIEnabled(content::BrowserContext* browser_context) override;
++};
++
++class EgNewTabUI : public ui::MojoWebUIController,
++                   public eg::mojom::NewTabPageHandlerFactory {
++ public:
++  explicit EgNewTabUI(content::WebUI* web_ui);
++  EgNewTabUI(const EgNewTabUI&) = delete;
++  EgNewTabUI& operator=(const EgNewTabUI&) = delete;
++  ~EgNewTabUI() override;
++
++  // Called by the binder registered in PopulateWebUIFrameBinders().
++  void BindInterface(
++      mojo::PendingReceiver<eg::mojom::NewTabPageHandlerFactory> receiver);
++
++  // eg::mojom::NewTabPageHandlerFactory:
++  void CreateNewTabPageHandler(
++      mojo::PendingRemote<eg::mojom::NewTabPage> page,
++      mojo::PendingReceiver<eg::mojom::NewTabPageHandler> handler) override;
++
++ private:
++  // Why reset on rebind: a reload makes a new page; the old pipe is gone.
++  mojo::Receiver<eg::mojom::NewTabPageHandlerFactory> factory_receiver_{this};
++  std::unique_ptr<EgNewTabPageHandler> handler_;
++
++  WEB_UI_CONTROLLER_TYPE_DECL();
++};
++
++}  // namespace eg::webui
++
++#endif  // CHROME_BROWSER_EG_WEBUI_NEWTAB_EG_NEWTAB_UI_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab/eg_ntp_shortcuts.cc
+@@ -0,0 +1,202 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/newtab/eg_ntp_shortcuts.h"
++
++#include <algorithm>
++#include <iterator>
++#include <utility>
++
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "url/gurl.h"
++
++namespace eg::webui {
++
++namespace {
++
++constexpr size_t kMaxShortcuts =
++    static_cast<size_t>(eg::pref_names::kNtpShortcutsMax);
++
++// Why a limit on the raw input: a URL longer than this is never a shortcut
++// the owner typed, and GURL parsing of huge strings is wasted work.
++constexpr size_t kMaxUrlBytes = 2048;
++
++bool IsLeadSurrogate(char16_t c) {
++  return (c & 0xFC00) == 0xD800;
++}
++
++base::ListValue Write(const std::vector<NtpShortcut>& shortcuts) {
++  base::ListValue list;
++  for (const NtpShortcut& shortcut : shortcuts) {
++    base::DictValue dict;
++    dict.Set(kNtpShortcutTitleKey, shortcut.title);
++    dict.Set(kNtpShortcutUrlKey, shortcut.url);
++    list.Append(std::move(dict));
++  }
++  return list;
++}
++
++std::vector<NtpShortcut>::iterator Find(std::vector<NtpShortcut>& shortcuts,
++                                        const GURL& url) {
++  return std::ranges::find(shortcuts, url.spec(), &NtpShortcut::url);
++}
++
++}  // namespace
++
++NtpShortcut::NtpShortcut() = default;
++NtpShortcut::NtpShortcut(std::string title, std::string url)
++    : title(std::move(title)), url(std::move(url)) {}
++NtpShortcut::NtpShortcut(const NtpShortcut&) = default;
++NtpShortcut& NtpShortcut::operator=(const NtpShortcut&) = default;
++NtpShortcut::NtpShortcut(NtpShortcut&&) = default;
++NtpShortcut& NtpShortcut::operator=(NtpShortcut&&) = default;
++NtpShortcut::~NtpShortcut() = default;
++
++std::optional<GURL> ParseShortcutUrl(std::string_view url) {
++  if (url.empty() || url.size() > kMaxUrlBytes) {
++    return std::nullopt;
++  }
++  GURL gurl(base::TrimWhitespaceASCII(url, base::TRIM_ALL));
++  // Why http/https only: javascript:, data:, file: and chrome:// links on a
++  // page anyone can click are an attack surface (B6 rules, URLs checked in
++  // C++).
++  if (!gurl.is_valid() || !gurl.SchemeIsHTTPOrHTTPS() || gurl.host().empty()) {
++    return std::nullopt;
++  }
++  return gurl;
++}
++
++std::string CleanShortcutTitle(std::string_view title, const GURL& url) {
++  std::u16string text =
++      base::CollapseWhitespace(base::UTF8ToUTF16(title), true);
++  if (text.size() > kNtpShortcutTitleMaxChars) {
++    text.resize(kNtpShortcutTitleMaxChars);
++    // Why: cutting between the two halves of a surrogate pair would leave
++    // an unpaired half, which UTF-8 cannot hold.
++    if (!text.empty() && IsLeadSurrogate(text.back())) {
++      text.pop_back();
++    }
++  }
++  base::TrimWhitespace(text, base::TRIM_ALL, &text);
++  if (text.empty()) {
++    return std::string(url.host());
++  }
++  return base::UTF16ToUTF8(text);
++}
++
++std::vector<NtpShortcut> ReadShortcuts(const base::ListValue& list) {
++  std::vector<NtpShortcut> shortcuts;
++  for (const base::Value& value : list) {
++    if (shortcuts.size() >= kMaxShortcuts) {
++      break;
++    }
++    const base::DictValue* dict = value.GetIfDict();
++    if (!dict) {
++      continue;
++    }
++    const std::string* url = dict->FindString(kNtpShortcutUrlKey);
++    if (!url) {
++      continue;
++    }
++    std::optional<GURL> gurl = ParseShortcutUrl(*url);
++    if (!gurl || std::ranges::contains(shortcuts, gurl->spec(),
++                                       &NtpShortcut::url)) {
++      continue;
++    }
++    const std::string* title = dict->FindString(kNtpShortcutTitleKey);
++    shortcuts.emplace_back(
++        CleanShortcutTitle(title ? std::string_view(*title) : "", *gurl),
++        gurl->spec());
++  }
++  return shortcuts;
++}
++
++bool HasShortcut(const base::ListValue& list, const GURL& url) {
++  if (!url.is_valid()) {
++    return false;
++  }
++  std::vector<NtpShortcut> shortcuts = ReadShortcuts(list);
++  return Find(shortcuts, url) != shortcuts.end();
++}
++
++bool AddShortcut(base::ListValue& list,
++                 std::string_view title,
++                 std::string_view url) {
++  std::optional<GURL> gurl = ParseShortcutUrl(url);
++  if (!gurl) {
++    return false;
++  }
++  std::vector<NtpShortcut> shortcuts = ReadShortcuts(list);
++  if (shortcuts.size() >= kMaxShortcuts ||
++      Find(shortcuts, *gurl) != shortcuts.end()) {
++    return false;
++  }
++  shortcuts.emplace_back(CleanShortcutTitle(title, *gurl), gurl->spec());
++  list = Write(shortcuts);
++  return true;
++}
++
++bool UpdateShortcut(base::ListValue& list,
++                    std::string_view old_url,
++                    std::string_view title,
++                    std::string_view url) {
++  std::optional<GURL> old_gurl = ParseShortcutUrl(old_url);
++  std::optional<GURL> gurl = ParseShortcutUrl(url);
++  if (!old_gurl || !gurl) {
++    return false;
++  }
++  std::vector<NtpShortcut> shortcuts = ReadShortcuts(list);
++  auto it = Find(shortcuts, *old_gurl);
++  if (it == shortcuts.end()) {
++    return false;
++  }
++  if (*gurl != *old_gurl && Find(shortcuts, *gurl) != shortcuts.end()) {
++    return false;
++  }
++  it->title = CleanShortcutTitle(title, *gurl);
++  it->url = gurl->spec();
++  list = Write(shortcuts);
++  return true;
++}
++
++bool RemoveShortcut(base::ListValue& list, std::string_view url) {
++  std::optional<GURL> gurl = ParseShortcutUrl(url);
++  if (!gurl) {
++    return false;
++  }
++  std::vector<NtpShortcut> shortcuts = ReadShortcuts(list);
++  auto it = Find(shortcuts, *gurl);
++  if (it == shortcuts.end()) {
++    return false;
++  }
++  shortcuts.erase(it);
++  list = Write(shortcuts);
++  return true;
++}
++
++bool MoveShortcut(base::ListValue& list,
++                  std::string_view url,
++                  size_t new_index) {
++  std::optional<GURL> gurl = ParseShortcutUrl(url);
++  if (!gurl) {
++    return false;
++  }
++  std::vector<NtpShortcut> shortcuts = ReadShortcuts(list);
++  auto it = Find(shortcuts, *gurl);
++  if (it == shortcuts.end()) {
++    return false;
++  }
++  NtpShortcut moved = std::move(*it);
++  shortcuts.erase(it);
++  const size_t index = std::min(new_index, shortcuts.size());
++  shortcuts.insert(
++      std::next(shortcuts.begin(), static_cast<std::ptrdiff_t>(index)),
++      std::move(moved));
++  list = Write(shortcuts);
++  return true;
++}
++
++}  // namespace eg::webui
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab/eg_ntp_shortcuts.h
+@@ -0,0 +1,85 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The "Shortcuts" row of chrome://eg-newtab (B6-D7): the per-profile list
++// pref eg.ntp.shortcuts, a list of {"title", "url"} dicts. Pure functions
++// over base::ListValue so the rules are unit tested without a browser. The
++// page handler copies the pref, calls one of these and writes the copy back
++// only when it returns true.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_NEWTAB_EG_NTP_SHORTCUTS_H_
++#define CHROME_BROWSER_EG_WEBUI_NEWTAB_EG_NTP_SHORTCUTS_H_
++
++#include <cstddef>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/values.h"
++
++class GURL;
++
++namespace eg::webui {
++
++inline constexpr char kNtpShortcutTitleKey[] = "title";
++inline constexpr char kNtpShortcutUrlKey[] = "url";
++// Longest title kept, in UTF-16 code units (what the page counts).
++inline constexpr size_t kNtpShortcutTitleMaxChars = 100;
++
++struct NtpShortcut {
++  NtpShortcut();
++  NtpShortcut(std::string title, std::string url);
++  NtpShortcut(const NtpShortcut&);
++  NtpShortcut& operator=(const NtpShortcut&);
++  NtpShortcut(NtpShortcut&&);
++  NtpShortcut& operator=(NtpShortcut&&);
++  ~NtpShortcut();
++
++  std::string title;
++  // Canonical spec (GURL::spec()), http or https only.
++  std::string url;
++};
++
++// The URL a shortcut may hold: a valid http or https URL, or nullopt
++// (javascript:, chrome://, file:, data: and anything unparsable).
++std::optional<GURL> ParseShortcutUrl(std::string_view url);
++
++// Whitespace trimmed and collapsed, at most kNtpShortcutTitleMaxChars; an
++// empty result becomes the URL's host.
++std::string CleanShortcutTitle(std::string_view title, const GURL& url);
++
++// Every valid entry of `list` in order: entries that are not dicts, lack a
++// key or hold a URL ParseShortcutUrl() refuses are skipped, as are repeats of
++// a URL; at most kNtpShortcutsMax entries. A hand-edited pref never blanks
++// the row.
++std::vector<NtpShortcut> ReadShortcuts(const base::ListValue& list);
++
++// True if `list` holds a valid shortcut for `url` (canonical comparison).
++bool HasShortcut(const base::ListValue& list, const GURL& url);
++
++// Appends a shortcut. False (and `list` unchanged) when the URL is refused,
++// already in the list, or the list already has kNtpShortcutsMax entries.
++// On success `list` is rewritten in canonical form.
++bool AddShortcut(base::ListValue& list,
++                 std::string_view title,
++                 std::string_view url);
++
++// Replaces the shortcut for `old_url` in place. False when `old_url` is not
++// in the list, `url` is refused, or `url` is another shortcut's URL.
++bool UpdateShortcut(base::ListValue& list,
++                    std::string_view old_url,
++                    std::string_view title,
++                    std::string_view url);
++
++// Removes the shortcut for `url`. False when it is not in the list.
++bool RemoveShortcut(base::ListValue& list, std::string_view url);
++
++// Moves the shortcut for `url` to `new_index`, clamped to the last slot.
++// False when `url` is not in the list.
++bool MoveShortcut(base::ListValue& list, std::string_view url, size_t new_index);
++
++}  // namespace eg::webui
++
++#endif  // CHROME_BROWSER_EG_WEBUI_NEWTAB_EG_NTP_SHORTCUTS_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab/eg_ntp_shortcuts_unittest.cc
+@@ -0,0 +1,204 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Unit tests for the chrome://eg-newtab shortcuts store (pure, no browser).
++
++#include "chrome/browser/eg/webui/newtab/eg_ntp_shortcuts.h"
++
++#include <string>
++#include <vector>
++
++#include "base/strings/string_number_conversions.h"
++#include "base/values.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "url/gurl.h"
++
++namespace eg::webui {
++namespace {
++
++std::vector<std::string> Urls(const base::ListValue& list) {
++  std::vector<std::string> urls;
++  for (const NtpShortcut& shortcut : ReadShortcuts(list)) {
++    urls.push_back(shortcut.url);
++  }
++  return urls;
++}
++
++// Why a helper: most tests start from a list of N distinct shortcuts.
++base::ListValue ListOf(int count) {
++  base::ListValue list;
++  for (int i = 0; i < count; ++i) {
++    EXPECT_TRUE(AddShortcut(list, "Site " + base::NumberToString(i),
++                            "https://site" + base::NumberToString(i) +
++                                ".example/"));
++  }
++  return list;
++}
++
++TEST(EgNtpShortcutsTest, AddStoresCanonicalUrlAndTitle) {
++  base::ListValue list;
++  EXPECT_TRUE(AddShortcut(list, "  Mail  ", "https://MAIL.Example.com"));
++  std::vector<NtpShortcut> shortcuts = ReadShortcuts(list);
++  ASSERT_EQ(shortcuts.size(), 1u);
++  EXPECT_EQ(shortcuts[0].title, "Mail");
++  EXPECT_EQ(shortcuts[0].url, "https://mail.example.com/");
++  ASSERT_EQ(list.size(), 1u);
++  const base::DictValue* dict = list.front().GetIfDict();
++  ASSERT_TRUE(dict);
++  EXPECT_EQ(*dict->FindString(kNtpShortcutTitleKey), "Mail");
++  EXPECT_EQ(*dict->FindString(kNtpShortcutUrlKey), "https://mail.example.com/");
++}
++
++TEST(EgNtpShortcutsTest, AddAcceptsHttp) {
++  base::ListValue list;
++  EXPECT_TRUE(AddShortcut(list, "Router", "http://192.168.1.1/"));
++  EXPECT_EQ(Urls(list), std::vector<std::string>({"http://192.168.1.1/"}));
++}
++
++TEST(EgNtpShortcutsTest, AddRefusesJavascriptUrl) {
++  base::ListValue list;
++  EXPECT_FALSE(AddShortcut(list, "x", "javascript:alert(1)"));
++  EXPECT_TRUE(list.empty());
++}
++
++TEST(EgNtpShortcutsTest, AddRefusesOtherSchemesAndInvalidUrls) {
++  base::ListValue list;
++  EXPECT_FALSE(AddShortcut(list, "x", "chrome://settings"));
++  EXPECT_FALSE(AddShortcut(list, "x", "file:///C:/Windows"));
++  EXPECT_FALSE(AddShortcut(list, "x", "data:text/html,hi"));
++  EXPECT_FALSE(AddShortcut(list, "x", "not a url"));
++  EXPECT_FALSE(AddShortcut(list, "x", ""));
++  EXPECT_FALSE(AddShortcut(list, "x", "https://" + std::string(3000, 'a')));
++  EXPECT_TRUE(list.empty());
++}
++
++TEST(EgNtpShortcutsTest, AddRefusesDuplicateUrl) {
++  base::ListValue list;
++  EXPECT_TRUE(AddShortcut(list, "A", "https://a.example/"));
++  // Same URL once canonicalised.
++  EXPECT_FALSE(AddShortcut(list, "B", "https://A.example"));
++  EXPECT_EQ(list.size(), 1u);
++}
++
++TEST(EgNtpShortcutsTest, ThirteenthAddIsRefused) {
++  base::ListValue list = ListOf(eg::pref_names::kNtpShortcutsMax);
++  ASSERT_EQ(list.size(), 12u);
++  EXPECT_FALSE(AddShortcut(list, "13", "https://thirteen.example/"));
++  EXPECT_EQ(list.size(), 12u);
++}
++
++TEST(EgNtpShortcutsTest, EmptyTitleBecomesHost) {
++  base::ListValue list;
++  EXPECT_TRUE(AddShortcut(list, "   ", "https://news.example.org/path"));
++  EXPECT_EQ(ReadShortcuts(list)[0].title, "news.example.org");
++}
++
++TEST(EgNtpShortcutsTest, LongTitleIsCutTo100Chars) {
++  base::ListValue list;
++  EXPECT_TRUE(AddShortcut(list, std::string(150, 'x'), "https://a.example/"));
++  EXPECT_EQ(ReadShortcuts(list)[0].title, std::string(100, 'x'));
++}
++
++TEST(EgNtpShortcutsTest, TitleCutNeverSplitsSurrogatePair) {
++  // 99 ASCII chars, then U+1F600 (two UTF-16 units at positions 99 and 100).
++  std::string title = std::string(99, 'x') + "\xF0\x9F\x98\x80" + "tail";
++  EXPECT_EQ(CleanShortcutTitle(title, GURL("https://a.example/")),
++            std::string(99, 'x'));
++}
++
++TEST(EgNtpShortcutsTest, TitleWhitespaceCollapsed) {
++  EXPECT_EQ(CleanShortcutTitle("My\n\n  Bank", GURL("https://b.example/")),
++            "My Bank");
++}
++
++TEST(EgNtpShortcutsTest, UpdateChangesTitleAndUrl) {
++  base::ListValue list = ListOf(3);
++  EXPECT_TRUE(UpdateShortcut(list, "https://site1.example/", "New",
++                             "https://new.example/"));
++  std::vector<NtpShortcut> shortcuts = ReadShortcuts(list);
++  ASSERT_EQ(shortcuts.size(), 3u);
++  EXPECT_EQ(shortcuts[1].title, "New");
++  EXPECT_EQ(shortcuts[1].url, "https://new.example/");
++}
++
++TEST(EgNtpShortcutsTest, UpdateKeepsSameUrl) {
++  base::ListValue list = ListOf(2);
++  EXPECT_TRUE(UpdateShortcut(list, "https://site0.example/", "Renamed",
++                             "https://site0.example/"));
++  EXPECT_EQ(ReadShortcuts(list)[0].title, "Renamed");
++}
++
++TEST(EgNtpShortcutsTest, UpdateRefusesMissingBadOrDuplicate) {
++  base::ListValue list = ListOf(2);
++  EXPECT_FALSE(UpdateShortcut(list, "https://missing.example/", "x",
++                              "https://x.example/"));
++  EXPECT_FALSE(UpdateShortcut(list, "https://site0.example/", "x",
++                              "javascript:void(0)"));
++  EXPECT_FALSE(UpdateShortcut(list, "https://site0.example/", "x",
++                              "https://site1.example/"));
++  EXPECT_EQ(Urls(list), std::vector<std::string>({"https://site0.example/",
++                                                  "https://site1.example/"}));
++}
++
++TEST(EgNtpShortcutsTest, RemoveDeletesOnlyThatUrl) {
++  base::ListValue list = ListOf(3);
++  EXPECT_TRUE(RemoveShortcut(list, "https://site1.example/"));
++  EXPECT_EQ(Urls(list), std::vector<std::string>({"https://site0.example/",
++                                                  "https://site2.example/"}));
++  EXPECT_FALSE(RemoveShortcut(list, "https://site1.example/"));
++}
++
++TEST(EgNtpShortcutsTest, MoveToEnd) {
++  base::ListValue list = ListOf(3);
++  EXPECT_TRUE(MoveShortcut(list, "https://site0.example/", 2));
++  EXPECT_EQ(Urls(list), std::vector<std::string>({"https://site1.example/",
++                                                  "https://site2.example/",
++                                                  "https://site0.example/"}));
++}
++
++TEST(EgNtpShortcutsTest, MoveIndexIsClamped) {
++  base::ListValue list = ListOf(3);
++  EXPECT_TRUE(MoveShortcut(list, "https://site0.example/", 99));
++  EXPECT_EQ(Urls(list).back(), "https://site0.example/");
++  EXPECT_TRUE(MoveShortcut(list, "https://site2.example/", 0));
++  EXPECT_EQ(Urls(list).front(), "https://site2.example/");
++}
++
++TEST(EgNtpShortcutsTest, MoveOfMissingUrlIsFalse) {
++  base::ListValue list = ListOf(2);
++  EXPECT_FALSE(MoveShortcut(list, "https://missing.example/", 0));
++  EXPECT_EQ(Urls(list), std::vector<std::string>({"https://site0.example/",
++                                                  "https://site1.example/"}));
++}
++
++TEST(EgNtpShortcutsTest, ReadSkipsBadEntries) {
++  base::ListValue list;
++  list.Append("not a dict");
++  base::DictValue no_url;
++  no_url.Set(kNtpShortcutTitleKey, "x");
++  list.Append(std::move(no_url));
++  base::DictValue js;
++  js.Set(kNtpShortcutUrlKey, "javascript:alert(1)");
++  list.Append(std::move(js));
++  base::DictValue good;
++  good.Set(kNtpShortcutUrlKey, "https://good.example/");
++  list.Append(std::move(good));
++  base::DictValue repeat;
++  repeat.Set(kNtpShortcutUrlKey, "https://GOOD.example/");
++  list.Append(std::move(repeat));
++  std::vector<NtpShortcut> shortcuts = ReadShortcuts(list);
++  ASSERT_EQ(shortcuts.size(), 1u);
++  EXPECT_EQ(shortcuts[0].url, "https://good.example/");
++  EXPECT_EQ(shortcuts[0].title, "good.example");
++}
++
++TEST(EgNtpShortcutsTest, HasShortcutComparesCanonically) {
++  base::ListValue list = ListOf(1);
++  EXPECT_TRUE(HasShortcut(list, GURL("https://SITE0.example")));
++  EXPECT_FALSE(HasShortcut(list, GURL("https://other.example/")));
++}
++
++}  // namespace
++}  // namespace eg::webui
