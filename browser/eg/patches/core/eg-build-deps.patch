@@ -1,0 +1,107 @@
+--- a/chrome/browser/profiles/BUILD.gn
++++ b/chrome/browser/profiles/BUILD.gn
+@@ -934,6 +934,10 @@
+     "//services/network/public/cpp",
+     "//third_party/blink/public:buildflags",
+     "//ui/webui:buildflags",
++
++    # Xenon build 6 (core/eg-build-deps.patch), L7 google_account: service
++    # factory registration in chrome_browser_main_extra_parts_profiles.cc.
++    "//chrome/browser/eg/google_account",
+   ]
+ 
+   public_deps = [ "//chrome/browser/search/background" ]
+--- a/chrome/browser/search/BUILD.gn
++++ b/chrome/browser/search/BUILD.gn
+@@ -32,6 +32,10 @@
+     "//content/public/browser",
+     "//ui/webui:buildflags",
+     "//url",
++
++    # Xenon build 6 (core/eg-build-deps.patch), L3 ntp-url: the new tab URL
++    # in search.cc.
++    "//chrome/browser/eg/webui/newtab_url",
+   ]
+   if (is_android) {
+     sources += [
+--- a/chrome/browser/search_engines/BUILD.gn
++++ b/chrome/browser/search_engines/BUILD.gn
+@@ -52,6 +52,10 @@
+     "//rlz/buildflags",
+     "//ui/base",
+     "//url",
++
++    # Xenon build 6 (core/eg-build-deps.patch), L9 search: Google default
++    # search engine hook in template_url_service_factory.cc.
++    "//chrome/browser/eg/search",
+   ]
+ 
+   if (is_chromeos) {
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -777,6 +777,10 @@
+       "//ui/actions",
+       "//ui/base",
+       "//ui/events",
++
++      # Xenon build 6 (core/eg-build-deps.patch), L21 palette: Ctrl+K command
++      # palette in browser_command_controller.cc.
++      "//chrome/browser/eg/palette",
+     ]
+     if (is_chromeos) {
+       deps += [
+--- a/chrome/browser/ui/startup/BUILD.gn
++++ b/chrome/browser/ui/startup/BUILD.gn
+@@ -198,6 +198,10 @@
+     "//ui/base",
+     "//ui/gfx:native_ui_types",
+     "//url",
++
++    # Xenon build 6 (core/eg-build-deps.patch), L7 google_account: sign-in
++    # prompt on first open in startup_browser_creator_impl.cc.
++    "//chrome/browser/eg/google_account:signin_prompt",
+   ]
+   public_deps = [ "//ui/base/unowned_user_data" ]
+ 
+--- a/chrome/browser/ui/views/profiles/BUILD.gn
++++ b/chrome/browser/ui/views/profiles/BUILD.gn
+@@ -469,6 +469,10 @@
+       "//ui/color:color_headers",
+       "//ui/gfx",
+       "//ui/strings:ui_strings",
++
++      # Xenon build 6 (core/eg-build-deps.patch), L19 picker: Google email in
++      # profile_menu_view.cc.
++      "//chrome/browser/eg/profiles:email",
+     ]
+     if (is_mac) {
+       deps += [
+--- a/chrome/browser/ui/views/toolbar/BUILD.gn
++++ b/chrome/browser/ui/views/toolbar/BUILD.gn
+@@ -388,6 +388,13 @@
+     "//ui/lottie",
+     "//ui/native_theme",
+     "//ui/views/controls/webview",
++
++    # Xenon build 6 (core/eg-build-deps.patch), L20 toolbar: Xenon menu
++    # button in toolbar_view.cc.
++    "//chrome/browser/eg/toolbar:menu",
++
++    # L14 shields-wire: Shields button in toolbar_view.cc.
++    "//chrome/browser/eg/shields_ui:button",
+   ]
+ 
+   if (use_aura) {
+--- a/chrome/browser/ui/webui/signin/BUILD.gn
++++ b/chrome/browser/ui/webui/signin/BUILD.gn
+@@ -415,6 +415,10 @@
+       "//ui/webui",
+       "//ui/webui/tracked_element",
+       "//url",
++
++      # Xenon build 6 (core/eg-build-deps.patch), L19 picker: Google email in
++      # profile_picker_handler.cc.
++      "//chrome/browser/eg/profiles:email",
+     ]
+ 
+     if (is_win || is_mac || is_linux) {

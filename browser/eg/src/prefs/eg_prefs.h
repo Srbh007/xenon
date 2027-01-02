@@ -66,6 +66,18 @@ inline constexpr char kSyncServerUrl[] = "eg.sync.server_url";
 inline constexpr char kSyncState[] = "eg.sync.state";
 // "stable" or "beta".
 inline constexpr char kUpdateChannel[] = "eg.update.channel";
+// Build 6 (docs/waves/build-6.md "Prefs").
+// L10 memory: most tabs kept awake at once, 2 to 30 (read by EgMemoryPolicy,
+// the memory page and lazy restore).
+inline constexpr char kMemoryAwakeCap[] = "eg.memory.awake_cap";
+// L10 memory: minutes before a tab in an unfocused window sleeps, 1 to 60
+// (read by EgMemoryPolicy).
+inline constexpr char kMemoryUnfocusedSleepMin[] =
+    "eg.memory.unfocused_sleep_min";
+// L8 import: true once imported profiles got their Chrome email backfilled
+// (read by the profile import code at startup).
+inline constexpr char kImportEmailBackfillDone[] =
+    "eg.import.email_backfill_done";
 
 // Profile prefs.
 // Accent colour as "#RRGGBB".
@@ -81,6 +93,20 @@ inline constexpr char kShieldsSites[] = "eg.shields.sites";
 inline constexpr char kShieldsCleanLinks[] = "eg.shields.clean_links";
 // Data types this profile syncs through eg-sync, as strings (kSyncType*).
 inline constexpr char kSyncEnabledTypes[] = "eg.sync.enabled_types";
+// Build 6 (docs/waves/build-6.md "Prefs").
+// L2 newtab: list of {title (at most 100 chars), url} shortcut tiles, at most
+// kNtpShortcutsMax (read by the chrome://eg-newtab handler).
+inline constexpr char kNtpShortcuts[] = "eg.ntp.shortcuts";
+// L7 google_account: Google identity and photo lookups on for this profile
+// (read by EgGoogleAccountService and the account page).
+inline constexpr char kGoogleAccountEnabled[] = "eg.google_account.enabled";
+// L14 shields: dict "YYYY-MM-DD" -> blocked request count, 8 days kept (read
+// by the blocked counter, the Shields page and the new tab page).
+inline constexpr char kShieldsDailyBlocked[] = "eg.shields.daily_blocked";
+// L9 search: true once Google was made the default search engine one time
+// (read by the search default hook; the user may change it afterwards).
+inline constexpr char kSearchGoogleDefaultDone[] =
+    "eg.search.google_default_done";
 
 // Enum values, stored as strings so the EG pages and Local State stay
 // readable and a future value never shifts an old one.
@@ -142,12 +168,21 @@ inline constexpr int kFilterUpdateHoursDefault = 24;
 inline constexpr int kFilterUpdateHoursMin = 1;
 inline constexpr int kFilterUpdateHoursMax = 168;
 
-inline constexpr int kMemoryBudgetMbDefault = 1024;
-inline constexpr int kMemoryIdleSleepMinDefault = 15;
-inline constexpr int kMemoryBatterySleepMinDefault = 5;
+// Build 6: 750 MB, 5 min and 2 min (were 1024, 15 and 5) for the 5 profiles,
+// 60 tabs under 800 MB target.
+inline constexpr int kMemoryBudgetMbDefault = 750;
+inline constexpr int kMemoryIdleSleepMinDefault = 5;
+inline constexpr int kMemoryBatterySleepMinDefault = 2;
 inline constexpr int kMemoryHoverWakeMsDefault = 300;
 inline constexpr int kMemoryProfileCacheMbDefault = 40;
 inline constexpr int kMemoryTotalCacheMbDefault = 2048;
+// Build 6 (L10): awake tab cap and unfocused-window sleep.
+inline constexpr int kMemoryAwakeCapDefault = 6;
+inline constexpr int kMemoryAwakeCapMin = 2;
+inline constexpr int kMemoryAwakeCapMax = 30;
+inline constexpr int kMemoryUnfocusedSleepMinDefault = 2;
+// Build 6 (L2): most shortcut tiles on the new tab page.
+inline constexpr int kNtpShortcutsMax = 12;
 
 // Empty until the eg-sync domain is chosen (Q3). An empty URL means "Sync
 // server not set up": the account page says so and nothing is sent.

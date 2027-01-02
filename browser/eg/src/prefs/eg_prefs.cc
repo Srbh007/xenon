@@ -65,6 +65,12 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kSyncServerUrl, kSyncServerUrlDefault);
   registry->RegisterDictionaryPref(kSyncState);
   registry->RegisterStringPref(kUpdateChannel, kUpdateChannelStable);
+  // Build 6. L10 memory: awake cap and unfocused-window sleep.
+  registry->RegisterIntegerPref(kMemoryAwakeCap, kMemoryAwakeCapDefault);
+  registry->RegisterIntegerPref(kMemoryUnfocusedSleepMin,
+                                kMemoryUnfocusedSleepMinDefault);
+  // L8 import: one-time email backfill for imported profiles.
+  registry->RegisterBooleanPref(kImportEmailBackfillDone, false);
 }
 
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
@@ -86,6 +92,14 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   sync_types.Append(kSyncTypeSettings);
   sync_types.Append(kSyncTypeLinkRules);
   registry->RegisterListPref(kSyncEnabledTypes, std::move(sync_types));
+  // Build 6. L2 newtab: shortcut tiles, empty by default.
+  registry->RegisterListPref(kNtpShortcuts);
+  // L7 google_account: on by default.
+  registry->RegisterBooleanPref(kGoogleAccountEnabled, true);
+  // L14 shields: per-day blocked counts, empty by default.
+  registry->RegisterDictionaryPref(kShieldsDailyBlocked);
+  // L9 search: Google default not applied yet.
+  registry->RegisterBooleanPref(kSearchGoogleDefaultDone, false);
 }
 
 }  // namespace eg::pref_names

@@ -48,16 +48,26 @@
  }
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1151,6 +1151,12 @@
+@@ -1151,6 +1151,22 @@
      "//chrome/browser/data_sharing",
      "//chrome/browser/devtools",
      "//chrome/browser/digital_credentials",
 +
 +    # Xenon: the one place for EG deps of :core (profile lock P5-05, Shields
 +    # request proxy P3-06 in chrome_content_browser_client.cc, WebUI host B5-D5).
++    # Build 6 adds one block per lane below (the join drops a lane's block).
 +    "//chrome/browser/eg/profile_lock:unlock",
 +    "//chrome/browser/eg/shields/net",
 +    "//chrome/browser/eg/webui:host",
++
++    # L7 google_account: factory registration.
++    "//chrome/browser/eg/google_account",
++
++    # L11 memory_startup: GPU switches.
++    "//chrome/browser/eg/memory_startup",
++
++    # L9 search: Google default search engine.
++    "//chrome/browser/eg/search",
      "//chrome/browser/enterprise/connectors/device_trust:features",
      "//chrome/browser/enterprise/network_header_injection",
      "//chrome/browser/enterprise/platform_auth:features",
@@ -84,7 +94,7 @@
  
 --- a/tools/gritsettings/resource_ids.spec
 +++ b/tools/gritsettings/resource_ids.spec
-@@ -1425,6 +1425,31 @@
+@@ -1425,6 +1425,41 @@
     "META": {"sizes": {"includes": [48],}},
      "includes": [7510],
    },
@@ -113,12 +123,22 @@
 +    "META": {"sizes": {"includes": [20]}},
 +    "includes": [7645],
 +  },
++  # Xenon build 6 (L2, L4): chrome://eg-newtab.
++  "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/eg/webui/newtab/resources/resources.grd": {
++    "META": {"sizes": {"includes": [40]}},
++    "includes": [7665],
++  },
++  # Xenon build 6 (L6): the shared page shell, rail and toast.
++  "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/eg/webui/shared/rail/resources.grd": {
++    "META": {"sizes": {"includes": [10]}},
++    "includes": [7705],
++  },
    # END components/ section.
  
    # START ios/ section.
 --- /dev/null
 +++ b/chrome/browser/eg/webui/eg_webui_configs.cc
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,55 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -136,6 +156,8 @@
 +#include "chrome/browser/eg/webui/profiles/eg_profiles_ui.h"
 +#include "chrome/browser/eg/webui/shields/eg_shields_ui.h"
 +#include "chrome/browser/eg/webui/welcome/eg_welcome_ui.h"
++// L2 newtab (build 6).
++#include "chrome/browser/eg/webui/newtab/eg_newtab_ui.h"
 +
 +namespace eg::webui {
 +
@@ -147,6 +169,8 @@
 +  map.AddWebUIConfig(std::make_unique<eg::EgMemoryUIConfig>());
 +  map.AddWebUIConfig(std::make_unique<eg::EgShieldsUIConfig>());
 +  map.AddWebUIConfig(std::make_unique<EgAccountUIConfig>());
++  // L2 newtab (build 6).
++  map.AddWebUIConfig(std::make_unique<EgNewTabUIConfig>());
 +}
 +
 +void PopulateWebUIFrameBinders(
@@ -164,6 +188,9 @@
 +      eg::mojom::ShieldsPageHandlerFactory, eg::EgShieldsUI>(map);
 +  content::RegisterWebUIControllerInterfaceBinder<
 +      eg::mojom::AccountPageHandlerFactory, EgAccountUI>(map);
++  // L2 newtab (build 6).
++  content::RegisterWebUIControllerInterfaceBinder<
++      eg::mojom::NewTabPageHandlerFactory, EgNewTabUI>(map);
 +}
 +
 +}  // namespace eg::webui
@@ -204,7 +231,7 @@
 +#endif  // CHROME_BROWSER_EG_WEBUI_EG_WEBUI_CONFIGS_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/eg_webui_hosts.h
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,24 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -223,13 +250,15 @@
 +inline constexpr char kShieldsHost[] = "eg-shields";
 +inline constexpr char kWelcomeHost[] = "eg-welcome";
 +inline constexpr char kAccountHost[] = "eg-account";
++// Build 6 (L2): the Xenon new tab page, chrome://eg-newtab/.
++inline constexpr char kNewTabHost[] = "eg-newtab";
 +
 +}  // namespace eg::webui
 +
 +#endif  // CHROME_BROWSER_EG_WEBUI_EG_WEBUI_HOSTS_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/eg_webui_paks.gni
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,41 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -247,6 +276,12 @@
 +  "$root_gen_dir/chrome/eg_account_resources.pak",
 +  "$root_gen_dir/chrome/eg_shields_resources.pak",
 +  "$root_gen_dir/chrome/eg_welcome_resources.pak",
++
++  # L6 shared rail (build 6).
++  "$root_gen_dir/chrome/eg_shared_rail_resources.pak",
++
++  # L2 newtab (build 6).
++  "$root_gen_dir/chrome/eg_newtab_resources.pak",
 +]
 +
 +eg_webui_pak_deps = [
@@ -258,6 +293,12 @@
 +  "//chrome/browser/eg/webui/account/resources:resources",
 +  "//chrome/browser/eg/webui/shields/resources:resources",
 +  "//chrome/browser/eg/webui/welcome/resources:resources",
++
++  # L6 shared rail (build 6).
++  "//chrome/browser/eg/webui/shared/rail:resources",
++
++  # L2 newtab (build 6).
++  "//chrome/browser/eg/webui/newtab/resources:resources",
 +]
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shared/BUILD.gn

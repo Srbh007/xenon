@@ -15,6 +15,8 @@
 #include "chrome/browser/eg/webui/profiles/eg_profiles_ui.h"
 #include "chrome/browser/eg/webui/shields/eg_shields_ui.h"
 #include "chrome/browser/eg/webui/welcome/eg_welcome_ui.h"
+// L2 newtab (build 6).
+#include "chrome/browser/eg/webui/newtab/eg_newtab_ui.h"
 
 namespace eg::webui {
 
@@ -26,6 +28,8 @@ void RegisterWebUIConfigs() {
   map.AddWebUIConfig(std::make_unique<eg::EgMemoryUIConfig>());
   map.AddWebUIConfig(std::make_unique<eg::EgShieldsUIConfig>());
   map.AddWebUIConfig(std::make_unique<EgAccountUIConfig>());
+  // L2 newtab (build 6).
+  map.AddWebUIConfig(std::make_unique<EgNewTabUIConfig>());
 }
 
 void PopulateWebUIFrameBinders(
@@ -43,6 +47,9 @@ void PopulateWebUIFrameBinders(
       eg::mojom::ShieldsPageHandlerFactory, eg::EgShieldsUI>(map);
   content::RegisterWebUIControllerInterfaceBinder<
       eg::mojom::AccountPageHandlerFactory, EgAccountUI>(map);
+  // L2 newtab (build 6).
+  content::RegisterWebUIControllerInterfaceBinder<
+      eg::mojom::NewTabPageHandlerFactory, EgNewTabUI>(map);
 }
 
 }  // namespace eg::webui

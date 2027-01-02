@@ -27,5 +27,21 @@ group("unit_tests") {
     "//chrome/browser/eg/webui/account:unit_tests",
     "//chrome/browser/eg/webui/shields:unit_tests",
     "//components/password_manager/core/browser/leak_detection/eg:unit_tests",
+
+    # Build 6: one block per lane (the join drops a lane's block).
+    # L2 ntp-core.
+    "//chrome/browser/eg/webui/newtab:unit_tests",
+
+    # L7 google_account.
+    "//chrome/browser/eg/google_account:unit_tests",
+
+    # L9 search.
+    "//chrome/browser/eg/search:unit_tests",
+
+    # L11 memory_startup.
+    "//chrome/browser/eg/memory_startup:unit_tests",
+
+    # L21 palette.
+    "//chrome/browser/eg/palette:unit_tests",
   ]
 }
