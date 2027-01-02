@@ -1,0 +1,110 @@
+/* Copyright 2026 Electro Global. All rights reserved.
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file. */
+
+/* #css_wrapper_metadata_start
+ * #type=style-lit
+ * #css_wrapper_metadata_end */
+
+/* <eg-page-shell>: the prototype's body (ambient light, rail, main glass
+   panel with radius 24 and 40 px padding). Tokens only. */
+
+:host {
+  /* Why here: the ambient strengths differ by theme (prototype: dark 40, 28,
+     30, 12 %; light 20, 18, 15, 8 %). */
+  --eg-shell-glow-1: 20%;
+  --eg-shell-glow-2: 18%;
+  --eg-shell-glow-3: 15%;
+  --eg-shell-glow-4: 8%;
+  display: block;
+  position: relative;
+  min-height: 100vh;
+  isolation: isolate;
+  color: var(--eg-text);
+  font-family: var(--eg-font-ui);
+  font-size: var(--eg-size-2);
+  line-height: var(--eg-line-height-2);
+}
+
+.ambient {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  background:
+      radial-gradient(760px 520px at 8% -8%,
+          color-mix(in srgb, var(--eg-profile-color, var(--eg-accent))
+              var(--eg-shell-glow-1), transparent),
+          transparent 70%),
+      radial-gradient(680px 560px at 96% 4%,
+          color-mix(in srgb, var(--eg-accent-2) var(--eg-shell-glow-2),
+              transparent),
+          transparent 70%),
+      radial-gradient(960px 640px at 62% 118%,
+          color-mix(in srgb, var(--eg-profile-2) var(--eg-shell-glow-3),
+              transparent),
+          transparent 70%),
+      radial-gradient(560px 420px at 38% 48%,
+          color-mix(in srgb, var(--eg-accent) var(--eg-shell-glow-4),
+              transparent),
+          transparent 72%),
+      var(--eg-bg);
+  pointer-events: none;
+}
+
+.frame {
+  display: flex;
+  gap: var(--eg-space-2);
+  min-height: 100vh;
+  padding: var(--eg-space-2);
+  box-sizing: border-box;
+}
+
+.side {
+  position: sticky;
+  top: var(--eg-space-2);
+  flex: none;
+  align-self: flex-start;
+  height: calc(100vh - 2 * var(--eg-space-2));
+}
+
+.g1 {
+  background: var(--eg-glass-1);
+  border: 1px solid var(--eg-border);
+  /* Why one custom property (B6-D14): design/global.css can set
+     --eg-backdrop: none to drop every page blur in one place. */
+  backdrop-filter: var(--eg-backdrop, blur(var(--eg-blur-1)) saturate(140%));
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  padding: calc(var(--eg-space-5) + var(--eg-space-4));
+  border-radius: var(--eg-radius-xl);
+  box-sizing: border-box;
+}
+
+@media (prefers-color-scheme: dark) {
+  :host {
+    --eg-shell-glow-1: 40%;
+    --eg-shell-glow-2: 28%;
+    --eg-shell-glow-3: 30%;
+    --eg-shell-glow-4: 12%;
+  }
+}
+
+/* Narrow windows: the rail becomes a row above the page. */
+@media (max-width: 640px) {
+  .frame {
+    flex-direction: column;
+  }
+
+  .side {
+    position: static;
+    align-self: stretch;
+    height: auto;
+  }
+
+  .main {
+    padding: var(--eg-space-5);
+  }
+}

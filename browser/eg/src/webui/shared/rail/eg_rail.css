@@ -1,0 +1,103 @@
+/* Copyright 2026 Electro Global. All rights reserved.
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file. */
+
+/* #css_wrapper_metadata_start
+ * #type=style-lit
+ * #css_wrapper_metadata_end */
+
+/* <eg-rail>: the prototype's .rail and .rail.on. Tokens only: every value is
+   a var(--eg-*) from eg-shared/tokens.css, which the page's document loads;
+   custom properties inherit into this shadow root. */
+
+:host {
+  display: block;
+}
+
+.g1 {
+  background: var(--eg-glass-1);
+  border: 1px solid var(--eg-border);
+  /* Why one custom property (B6-D14): design/global.css can set
+     --eg-backdrop: none to drop every page blur in one place. */
+  backdrop-filter: var(--eg-backdrop, blur(var(--eg-blur-1)) saturate(140%));
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--eg-space-2);
+  height: 100%;
+  margin: 0;
+  padding: var(--eg-space-2);
+  border-radius: var(--eg-radius-xl);
+  box-sizing: border-box;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.item {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--eg-space-half);
+  width: 72px;
+  min-height: 64px;
+  border-radius: var(--eg-radius-lg);
+  color: var(--eg-text-subtle);
+  font-family: var(--eg-font-ui);
+  font-size: var(--eg-size-1);
+  font-weight: var(--eg-weight-medium);
+  line-height: var(--eg-line-height-3);
+  text-align: center;
+  text-decoration: none;
+}
+
+.item:hover {
+  background: var(--eg-fill-1);
+  color: var(--eg-text);
+}
+
+.item:focus-visible {
+  outline: var(--eg-focus-ring) solid var(--eg-focus);
+  outline-offset: var(--eg-focus-ring);
+}
+
+.item.on {
+  background: var(--eg-fill-3);
+  color: var(--eg-text);
+  box-shadow: var(--eg-shadow-inset);
+}
+
+.icon {
+  flex: none;
+}
+
+.item.on .icon {
+  color: var(--eg-accent-text);
+}
+
+.label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Narrow windows: the rail becomes a row above the page. */
+@media (max-width: 640px) {
+  .rail {
+    flex-direction: row;
+    height: auto;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+}
+
+@media (forced-colors: active) {
+  .item.on {
+    outline: 2px solid CanvasText;
+  }
+}

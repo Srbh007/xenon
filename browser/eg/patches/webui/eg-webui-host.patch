@@ -261,7 +261,7 @@
 +]
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shared/BUILD.gn
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,32 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -270,7 +270,8 @@
 +
 +# Xenon shared page styles (rule B7): tokens.css and global.css, copies of
 +# design/ (tests/scripts/webui-shared-css.Tests.ps1 keeps them equal). Every
-+# chrome://eg-* page serves them at eg-shared/ through AddSharedResources().
++# chrome://eg-* page serves them at eg-shared/ through AddSharedResources(),
++# together with the shared rail elements of rail/ at eg-shared/rail/.
 +grit("resources") {
 +  source = "eg_shared_resources.grd"
 +  outputs = [
@@ -288,7 +289,10 @@
 +    "eg_webui_shared.h",
 +  ]
 +  public_deps = [ "//content/public/browser" ]
-+  deps = [ ":resources" ]
++  deps = [
++    ":resources",
++    "rail:resources",
++  ]
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shared/eg_shared_resources.grd
@@ -311,13 +315,14 @@
 +</grit>
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shared/eg_webui_shared.cc
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,21 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +#include "chrome/browser/eg/webui/shared/eg_webui_shared.h"
 +
++#include "chrome/grit/eg_shared_rail_resources_map.h"
 +#include "chrome/grit/eg_shared_resources.h"
 +#include "content/public/browser/web_ui_data_source.h"
 +
@@ -326,18 +331,22 @@
 +void AddSharedResources(content::WebUIDataSource* source) {
 +  source->AddResourcePath("eg-shared/tokens.css", IDR_EG_SHARED_TOKENS_CSS);
 +  source->AddResourcePath("eg-shared/global.css", IDR_EG_SHARED_GLOBAL_CSS);
++  // Why one call: rail/BUILD.gn sets grd_resource_path_prefix =
++  // "eg-shared/rail", so every map path is already the served path.
++  source->AddResourcePaths(kEgSharedRailResources);
 +}
 +
 +}  // namespace eg::webui
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shared/eg_webui_shared.h
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,27 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +// What every chrome://eg-* page shares (rule B7): design/tokens.css and
-+// design/global.css, served from each page's own origin so the default
++// design/global.css, and the shared Lit elements of rail/ (page shell, side
++// rail, toast; B6-D15), served from each page's own origin so the default
 +// WebUI CSP needs no change.
 +
 +#ifndef CHROME_BROWSER_EG_WEBUI_SHARED_EG_WEBUI_SHARED_H_
@@ -349,8 +358,10 @@
 +
 +namespace eg::webui {
 +
-+// Adds eg-shared/tokens.css and eg-shared/global.css to `source`. A page
-+// links both from its .html before its own script.
++// Adds eg-shared/tokens.css and eg-shared/global.css to `source`, and every
++// file of rail/ at eg-shared/rail/<file>.js (eg_shell.js, eg_rail.js,
++// eg_toast.js and their modules). A page links both CSS files from its .html
++// before its own script and imports '/eg-shared/rail/eg_shell.js'.
 +void AddSharedResources(content::WebUIDataSource* source);
 +
 +}  // namespace eg::webui
