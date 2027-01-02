@@ -93,7 +93,7 @@
        "//chrome/browser/signin",
 --- /dev/null
 +++ b/chrome/browser/eg/profiles/BUILD.gn
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,49 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -120,6 +120,27 @@
 +    "//chrome/browser/profiles:profile_util",
 +    "//components/prefs",
 +    "//ui/gfx",
++  ]
++}
++
++# The Xenon Google email of a profile (EgProfileMeta google_email) for the
++# Chromium profile picker cards and the profile menu. No views or WebUI deps,
++# so //chrome/browser/ui/webui/signin and //chrome/browser/ui/views/profiles
++# can both depend on it without a cycle.
++source_set("email") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_profile_email.cc",
++    "eg_profile_email.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [
++    "//chrome/browser:browser_process",
++    "//chrome/browser/eg/google_account:meta",
++    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/profiles:profile_util",
++    "//components/prefs",
 +  ]
 +}
 --- /dev/null

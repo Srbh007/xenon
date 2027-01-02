@@ -26,3 +26,24 @@ source_set("profiles") {
     "//ui/gfx",
   ]
 }
+
+# The Xenon Google email of a profile (EgProfileMeta google_email) for the
+# Chromium profile picker cards and the profile menu. No views or WebUI deps,
+# so //chrome/browser/ui/webui/signin and //chrome/browser/ui/views/profiles
+# can both depend on it without a cycle.
+source_set("email") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_profile_email.cc",
+    "eg_profile_email.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/google_account:meta",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_util",
+    "//components/prefs",
+  ]
+}

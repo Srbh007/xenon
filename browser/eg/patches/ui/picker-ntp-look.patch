@@ -10,7 +10,7 @@
      <title>$i18n{mainViewTitle}</title>
    </head>
    <body>
-@@ -22,6 +25,30 @@
+@@ -22,6 +25,55 @@
            background: var(--md-background-color);
          }
        }
@@ -26,17 +26,42 @@
 +        -webkit-font-smoothing: antialiased;
 +      }
 +
++      /* EG (build 6): the prototype's four lights (profile and accent
++       * colours, no animation); stronger on the dark background. */
 +      body {
++        --eg-ambient-1: 20%;
++        --eg-ambient-2: 18%;
++        --eg-ambient-3: 15%;
++        --eg-ambient-4: 8%;
 +        background:
 +          radial-gradient(760px 520px at 8% -8%,
-+              color-mix(in srgb, var(--eg-accent) 28%, transparent),
++              color-mix(in srgb, var(--eg-accent) var(--eg-ambient-1),
++                  transparent),
 +              transparent 70%),
 +          radial-gradient(680px 560px at 96% 4%,
-+              color-mix(in srgb, var(--eg-accent-2) 20%, transparent),
++              color-mix(in srgb, var(--eg-accent-2) var(--eg-ambient-2),
++                  transparent),
 +              transparent 70%),
++          radial-gradient(960px 640px at 62% 118%,
++              color-mix(in srgb, var(--eg-profile-2) var(--eg-ambient-3),
++                  transparent),
++              transparent 70%),
++          radial-gradient(560px 420px at 38% 48%,
++              color-mix(in srgb, var(--eg-accent) var(--eg-ambient-4),
++                  transparent),
++              transparent 72%),
 +          var(--eg-bg);
 +        font-family: var(--eg-font-ui);
 +        overflow-x: clip;
++      }
++
++      @media (prefers-color-scheme: dark) {
++        body {
++          --eg-ambient-1: 40%;
++          --eg-ambient-2: 28%;
++          --eg-ambient-3: 30%;
++          --eg-ambient-4: 12%;
++        }
 +      }
      </style>
      <profile-picker-app></profile-picker-app>
