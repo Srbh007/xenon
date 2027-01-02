@@ -72,7 +72,8 @@ class ChromeProfilesImporter : public WelcomeImporter {
     std::vector<ChromeSource> sources;
     sources.reserve(found.size());
     for (eg::importer::ChromeProfileSource& source : found) {
-      sources.push_back({std::move(source.source_id), std::move(source.name)});
+      sources.push_back({std::move(source.source_id), std::move(source.name),
+                         std::move(source.email)});
     }
     std::move(callback).Run(std::move(sources));
   }

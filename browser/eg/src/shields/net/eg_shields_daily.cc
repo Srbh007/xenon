@@ -16,6 +16,7 @@
 #include "base/location.h"
 #include "base/memory/raw_ptr.h"
 #include "base/numerics/clamped_math.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/strings/stringprintf.h"
 #include "base/supports_user_data.h"
 #include "base/time/time.h"
@@ -162,7 +163,7 @@ std::vector<std::string> DateKeys(base::Time today, int days) {
 void AddBlocked(base::DictValue& dict, const std::string& date, uint32_t n) {
   const std::optional<int> old = dict.FindInt(date);
   base::ClampedNumeric<int> sum = old.has_value() && *old > 0 ? *old : 0;
-  sum += n;
+  sum += base::saturated_cast<int>(n);
   dict.Set(date, static_cast<int>(sum));
 }
 

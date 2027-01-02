@@ -104,7 +104,7 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/welcome/eg_welcome_importer.cc
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,108 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -179,7 +179,8 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +    std::vector<ChromeSource> sources;
 +    sources.reserve(found.size());
 +    for (eg::importer::ChromeProfileSource& source : found) {
-+      sources.push_back({std::move(source.source_id), std::move(source.name)});
++      sources.push_back({std::move(source.source_id), std::move(source.name),
++                         std::move(source.email)});
 +    }
 +    std::move(callback).Run(std::move(sources));
 +  }
@@ -214,7 +215,7 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +}  // namespace eg::welcome
 --- /dev/null
 +++ b/chrome/browser/eg/webui/welcome/eg_welcome_importer.h
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,75 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -245,6 +246,8 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +  std::string source_id;
 +  // What the page shows, for example "Work".
 +  std::string name;
++  // Build 6 (D11): the Google e-mail of that Chrome profile, or "".
++  std::string email;
 +};
 +
 +// One Chrome profile the user chose to import.

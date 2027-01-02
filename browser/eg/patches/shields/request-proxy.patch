@@ -405,7 +405,7 @@
 +#endif  // CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_BLOCKED_COUNTER_H_
 --- /dev/null
 +++ b/chrome/browser/eg/shields/net/eg_shields_daily.cc
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,230 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -424,6 +424,7 @@
 +#include "base/location.h"
 +#include "base/memory/raw_ptr.h"
 +#include "base/numerics/clamped_math.h"
++#include "base/numerics/safe_conversions.h"
 +#include "base/strings/stringprintf.h"
 +#include "base/supports_user_data.h"
 +#include "base/time/time.h"
@@ -570,7 +571,7 @@
 +void AddBlocked(base::DictValue& dict, const std::string& date, uint32_t n) {
 +  const std::optional<int> old = dict.FindInt(date);
 +  base::ClampedNumeric<int> sum = old.has_value() && *old > 0 ? *old : 0;
-+  sum += n;
++  sum += base::saturated_cast<int>(n);
 +  dict.Set(date, static_cast<int>(sum));
 +}
 +

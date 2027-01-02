@@ -28,6 +28,8 @@ struct ChromeSource {
   std::string source_id;
   // What the page shows, for example "Work".
   std::string name;
+  // Build 6 (D11): the Google e-mail of that Chrome profile, or "".
+  std::string email;
 };
 
 // One Chrome profile the user chose to import.
