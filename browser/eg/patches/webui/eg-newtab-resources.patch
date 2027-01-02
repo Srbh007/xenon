@@ -452,7 +452,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/newtab/resources/app.html.ts
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,160 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -493,6 +493,7 @@
 +          placeholder="${this.searchPlaceholder_()}" autocomplete="off"
 +          spellcheck="false" @pointerdown="${this.onSearchPointerdown_}"
 +          @keydown="${this.onSearchKeydown_}"
++          @compositionstart="${this.onSearchCompositionstart_}"
 +          @paste="${this.onSearchPaste_}">
 +      <kbd class="kbd" aria-hidden="true">Enter</kbd>
 +    </div>
@@ -614,7 +615,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/newtab/resources/app.ts
-@@ -0,0 +1,439 @@
+@@ -0,0 +1,445 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -843,6 +844,12 @@
 +    }
 +    e.preventDefault();
 +    this.handToOmnibox_(this.$.search.value + (printable ? e.key : ''));
++  }
++
++  // IME typing (Hindi, CJK) starts a composition instead of a printable
++  // keydown: hand off so the omnibox composes the text.
++  protected onSearchCompositionstart_() {
++    this.handToOmnibox_(this.$.search.value);
 +  }
 +
 +  // A paste sends its text (B6-D8).

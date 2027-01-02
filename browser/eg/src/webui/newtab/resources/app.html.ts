@@ -38,6 +38,7 @@ export function getHtml(this: EgNewtabAppElement) {
           placeholder="${this.searchPlaceholder_()}" autocomplete="off"
           spellcheck="false" @pointerdown="${this.onSearchPointerdown_}"
           @keydown="${this.onSearchKeydown_}"
+          @compositionstart="${this.onSearchCompositionstart_}"
           @paste="${this.onSearchPaste_}">
       <kbd class="kbd" aria-hidden="true">Enter</kbd>
     </div>

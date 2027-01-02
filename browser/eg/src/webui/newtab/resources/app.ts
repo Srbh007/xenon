@@ -228,6 +228,12 @@ export class EgNewtabAppElement extends CrLitElement {
     this.handToOmnibox_(this.$.search.value + (printable ? e.key : ''));
   }
 
+  // IME typing (Hindi, CJK) starts a composition instead of a printable
+  // keydown: hand off so the omnibox composes the text.
+  protected onSearchCompositionstart_() {
+    this.handToOmnibox_(this.$.search.value);
+  }
+
   // A paste sends its text (B6-D8).
   protected onSearchPaste_(e: ClipboardEvent) {
     const text = e.clipboardData?.getData('text/plain') ?? '';
