@@ -1,5 +1,5 @@
 # Xenon · Architecture (architecture.md)
-Version 1.2 · 30 Dec 2026 (v1.2: product name Xenon; builds on GitHub Actions in a public repo; no AWS). Product name **Xenon** (owner, 30 Dec 2026); the internal code prefix stays `eg` (Electro Global) for prefs, pages and files. If a name is not in this file, it doesn't exist yet (eg-system-design §3). Change order: this doc first, then the plan, then the code.
+Version 1.3 · 2 Jan 2027 (v1.3: build 6 contract: eg-newtab, Google account per profile, Google default search, awake cap and new memory defaults; v1.2: product name Xenon; builds on GitHub Actions in a public repo; no AWS). Product name **Xenon** (owner, 30 Dec 2026); the internal code prefix stays `eg` (Electro Global) for prefs, pages and files. If a name is not in this file, it doesn't exist yet (eg-system-design §3). Change order: this doc first, then the plan, then the code.
 
 ## 1. The big picture
 ```
@@ -71,7 +71,7 @@ eg chrome/
 | Patch | Feature | Touches (exact lines are found in the card) |
 |---|---|---|
 | core/branding.patch | Name, icons, about page with "days behind Chrome" (F66) | chrome/app/theme/chromium/BRANDING, crash reporter client |
-| core/elevation-service-rebrand.patch | Our own elevation service name and CLSID, so app-bound encryption works for our build (system-level install) | the elevation service + installer |
+| core/elevation-service-rebrand.patch | Our own elevation service name and CLSID, so app-bound encryption works for a system-level install ("Install for all users"). The default install is per-user (B6-D21): it has no elevation service, so app-bound encryption does not apply to it | the elevation service + installer |
 | core/services-endpoints.patch | Helium service URLs → eg-services; updater feed → our CDN (F64) | the prefs from helium/core/services-prefs.patch, updater feed |
 | core/secure-dns-default.patch | Secure DNS on by default, Quad9 (F40, D9) | DNS-over-HTTPS default pref |
 | passwords/autofill-defaults.patch | Addresses on, cards off (F31) | components/autofill/core/common/autofill_prefs.cc |
@@ -99,6 +99,25 @@ eg chrome/
 | ui/theme-mode.patch | eg.theme.mode (light, dark, system) sets every profile's ThemeService colour scheme (at load and on change); the profile's eg.theme.accent travels in `ColorProviderKey::eg_accent` to the Xenon mixer | chrome/browser/themes, ui/color/color_provider_key |
 | ui/picker-ntp-look.patch | Build 5 look for the profile picker and the new tab page (CSS only) | chrome/browser/resources/signin/profile_picker, new_tab_page |
 
+**Build 6 patches** (series block "Build 6", in this order; docs/waves/build-6.md):
+| Patch | Feature | Touches |
+|---|---|---|
+| search/google-default.patch | F10, B6-D12: Google is the fallback default and first in the ZZ list (Google, Bing, DuckDuckGo, then Helium's rest); a profile that never chose an engine switches from DuckDuckGo to Google once (`eg.search.google_default_done`) | template_url_prepopulate_data.cc, regional_settings.json, new chrome/browser/eg/search (`eg::search::SetDefaultEngine`) |
+| profiles/google-account.patch | B6-D10, D11: per-profile `EgGoogleAccountService` (ListAccounts with the profile's cookies, photo from lh3, custom avatar), `:meta`, `:avatar`, `:avatar_setter`, `:signin_prompt` | new chrome/browser/eg/google_account; chrome_browser_main_extra_parts_profiles.cc; one UI-side hook for the sign-in tab |
+| webui/eg-rail.patch | B6-D15: shared `<eg-page-shell>`, `<eg-rail>`, `<eg-toast>` served at `eg-shared/rail/*` | new chrome/browser/eg/webui/shared/rail |
+| webui/eg-newtab-page.patch | F7, B6-D6 to D8: `chrome://eg-newtab` UI, `eg.mojom.NewTabPageHandler`, shortcuts list (`eg.ntp.shortcuts`), most visited (TopSites) | new chrome/browser/eg/webui/newtab |
+| webui/eg-newtab-resources.patch | F7: the new tab page (greeting, fakebox, engine switch, shortcut and most visited rows, Profiles / Memory / Shields cards) | new chrome/browser/eg/webui/newtab/resources |
+| webui/eg-newtab-bar.patch | B6-D9: Xenon-built bar (Gmail, Images, apps grid, profile photo and menu) | new files in chrome/browser/eg/webui/newtab/resources |
+| ui/eg-newtab-url.patch | B6-D6: `chrome://newtab` → `chrome://eg-newtab` for regular profiles; omnibox NTP checks | chrome/browser/search/search.cc and the NTP callers, new chrome/browser/eg/webui/newtab_url |
+| memory/gpu-limits.patch | B6-D13: `--force-gpu-mem-discardable-limit-mb=64` before the GPU process starts | new chrome/browser/eg/memory_startup |
+| memory/lazy-restore.patch | B6-D13: session restore and bulk background tabs load at most `eg.memory.awake_cap` tabs | background tab loading policy, chrome/browser/eg/memory_startup |
+| ui/picker-layout.patch | B6 R8: "Who's using Xenon?" picker layout with photo and email per card; email and "Passwords" in the toolbar profile menu | profile_picker_main_view.*, profile_card.*, profile_picker_handler.cc, profile_menu_view.cc |
+| ui/chromium-pages-look.patch | B6-D16: Password Manager, Extensions and the Settings menu restyled (CSS only, every control kept) | chrome/browser/resources password_manager, extensions, settings |
+| ui/command-palette.patch | B6-D17: Ctrl+K command palette (`IDC_EG_COMMAND_PALETTE` 40901) | chrome_command_ids.h, accelerator_table.cc, browser_command_controller.cc, browser_shortcut_metadata.cc, new chrome/browser/eg/palette |
+| ui/xenon-toolbar.patch | B6-D18: Xenon menu button and menu bar, Shields pill, commands button | toolbar_view.{h,cc}, new chrome/browser/eg/toolbar files |
+| ui/tabstrip-look.patch | B6 R8: tab shape and spacing of the prototype | layout constants / tab style |
+| core/eg-build-deps.patch | Every Chromium BUILD.gn dep line on the build 6 EG targets (last in the block) | chrome/browser/ui/BUILD.gn, ui/views/toolbar/BUILD.gn, search_engines/BUILD.gn, search/BUILD.gn |
+
 **Helium patches we remove (series-remove.txt):**
 | Helium patch | Why |
 |---|---|
@@ -114,9 +133,9 @@ Helium features we keep and have confirmed in its series: MRU tab cycling (`heli
 ### 4.1 In the browser
 | Object | Fields (type) | Stored in | Rules |
 |---|---|---|---|
-| **EgProfileMeta** (added to Chromium's profile entry) | `eg_profile_id` (uuid, never changes), `color` (hex), `group` (string ≤ 32), `icon` (enum of 40), `lock_with_hello` (bool), `open_at_startup` (bool), `default_search` (engine id), `imported_from` (string, optional: the Chrome `source_id` this profile was imported from, so a re-import merges instead of duplicating), `bookmarks_imported` (bool) and `history_imported` (bool) (set once Chrome bookmarks / history reached the profile, so a re-import merge skips them) | Local State → `eg.profiles.<eg_profile_id>` | ≤ 50 profiles (soft cap, warning above); the colour must reach 3:1 against the frame text. On restore, a profile is matched by `eg_profile_id`, never by its folder name |
+| **EgProfileMeta** (added to Chromium's profile entry) | `eg_profile_id` (uuid, never changes), `color` (hex), `group` (string ≤ 32), `icon` (enum of 40), `lock_with_hello` (bool), `open_at_startup` (bool), `default_search` (engine id), `imported_from` (string, optional: the Chrome `source_id` this profile was imported from, so a re-import merges instead of duplicating), `bookmarks_imported` (bool) and `history_imported` (bool) (set once Chrome bookmarks / history reached the profile, so a re-import merge skips them); build 6 (B6-D10, D11): `google_email`, `google_name`, `google_given_name`, `google_photo_url` (strings, empty or absent when unknown), `google_checked_at` (double, ms since epoch, last ListAccounts answer), `avatar_source` ("google", "user" or absent), `signin_prompted` (bool) | Local State → `eg.profiles.<eg_profile_id>` | ≤ 50 profiles (soft cap, warning above); the colour must reach 3:1 against the frame text. On restore, a profile is matched by `eg_profile_id`, never by its folder name. The Google keys are read and written only through `//chrome/browser/eg/google_account:meta` (`ReadGoogleAccountMeta`, `WriteGoogleIdentity`, which writes email and name only when the email is not empty). A photo the user picked (`avatar_source == "user"`) is never replaced; any avatar change Xenon did not make sets "user". The sign-in tab (D11) opens at most once per profile (`signin_prompted`) |
 | **LinkRule** | `id` (uuid), `pattern` (string, e.g. `*.electroglobal.in`), `eg_profile_id` (uuid), `enabled` (bool), `created_at` (time) | Local State → `eg.link_rules` | The most specific pattern wins; at most 200 rules |
-| **TabSleepState** (memory only) | `tab_id`, `eg_profile_id`, `last_active`, `pinned`, `audible`, `in_call`, `has_form_input`, `keep_awake`, `est_mb` | RAM only | Never sleeps if any of the flags is true |
+| **TabSleepState** (memory only) | `tab_id`, `eg_profile_id`, `last_active`, `pinned`, `audible`, `in_call`, `has_form_input`, `keep_awake`, `est_mb` | RAM only | Never sleeps if any of the flags is true. The active tab of every window (also a minimised or occluded one) never sleeps and counts toward the awake cap. Awake cap (`eg.memory.awake_cap`, default 6, across all profiles): "awake" = a live main frame and process (restored-but-never-loaded tabs are not awake); over the cap, the least recently used inactive hidden tab that may sleep is slept; a background tab opened while the cap is reached sleeps as soon as its first load finishes (B6-D13) |
 | **ShieldsSiteSetting** | `origin`, `mode` (standard, strict, off), `updated_at` | Profile prefs → `eg.shields.sites` | Default: standard |
 | **FilterList** | `id`, `url` (a path such as `/filters/easylist.txt`, joined with the eg-services origin at run time), `enabled`, `sha256`, `last_updated`, `size_kb` | Local State → `eg.filters.lists` | A wrong sha256 keeps the old list |
 | **SyncState** (local) | `account_id`, `device_id`, `email` (shown on the account page), `wrapped_kek` (OSCrypt/DPAPI-encrypted), `refresh_token` (OSCrypt) | Local State → `eg.sync.state` | Never stored in plain text. Rollback/fork detection uses Helium's per-profile checkpoint pref (`helium.private_sync.checkpoint`) |
@@ -156,7 +175,7 @@ One route table, from the owner-approved prototype's `ROUTES` object (31 Dec 202
 | Id | Shown as | Served from | Title | Menu label | Icon | In menu | Mojo handler | Main action |
 |---|---|---|---|---|---|---|---|---|
 | `picker` | `xenon://picker` | `chrome://profile-picker` (Chromium) | Choose a profile | Profiles | users | no | Chromium's | Open a profile |
-| `newtab` | `xenon://newtab` | `chrome://newtab` (Chromium) | New tab | Home | home | yes | Chromium's | Search or open a shortcut |
+| `newtab` | `xenon://newtab` | `chrome://eg-newtab` (EG; `chrome://newtab` resolves to it for regular profiles, B6-D6) | New tab | Home | home | yes | `eg.mojom.NewTabPageHandler` | Search or open a shortcut |
 | `profiles` | `xenon://profiles` | `chrome://eg-profiles` | Profiles | Profiles | users | yes | `eg.mojom.ProfilesPageHandler` | Open a profile |
 | `memory` | `xenon://memory` | `chrome://eg-memory` | Memory | Memory | chip | yes | `eg.mojom.MemoryPageHandler` | Free memory now |
 | `shields` | `xenon://shields` | `chrome://eg-shields` | Shields | Shields | shield | yes | `eg.mojom.ShieldsPageHandler` | Turn Shields on or off for a site |
@@ -167,6 +186,12 @@ One route table, from the owner-approved prototype's `ROUTES` object (31 Dec 202
 | `account` | `xenon://account` | `chrome://eg-account` | Xenon account | Account | users | no | `eg.mojom.AccountPageHandler` | Log in / back up now |
 
 "Shown as" is the address the owner sees in the prototype. Today the browser shows Helium's display scheme (`helium://` in place of `chrome://`, from `helium/core/override-chrome-protocol.patch`) and the WebUI host. Showing and accepting `xenon://<id>` needs two things in files other lanes own: the display-scheme rename (omnibox and url_formatter, lane 13's area) and an `xenon://<id>` → "Served from" rewrite (BrowserURLHandler in `chrome_content_browser_client.cc`, lane 8's area). That is card **B5-UI-ROUTES** (not in build 5); until then every link uses the "Served from" URL. The WebUI hosts (`eg-profiles` and so on) do not change, so the page lanes are not affected.
+
+**New tab (build 6, B6-D6 to D9).** `NewTabURLDetails::ForProfile()` returns `chrome://eg-newtab/` (host `eg-newtab`, `eg::webui::kNewTabHost`) for regular profiles; incognito and guest keep Chromium's NTP. The omnibox treats `eg-newtab` as the NTP (empty address, caret in the omnibox on open). The search box is a fakebox: on focus the page calls `FocusOmnibox("")` and the omnibox of that tab takes invisible focus, so typed keys go to the omnibox; only a paste sends text. Row 1 "Shortcuts" is the per-profile `eg.ntp.shortcuts` list (max 12), row 2 "Most visited" is `history::TopSites` (max 8). Favicons come from the local favicon database only (`allowGoogleServerFallback=0`).
+
+**Rail and page shell (B6-D15).** `<eg-page-shell current="<route id>">` (`/eg-shared/rail/eg_shell.js`) gives eg-newtab, eg-profiles, eg-memory, eg-shields and eg-account the ambient light layer, the rail `<eg-rail>` (the routes above with "In menu" = yes, in this order, from `eg_rail_routes.ts`, kept equal to `eg_routes.cc` by `tests/scripts/eg-routes-sync.Tests.ps1`) and the main glass panel. eg-welcome has no rail. Websites never show it. Chromium's Settings, Password Manager and Extensions keep their own menus, restyled by CSS.
+
+**Xenon menu bar and command palette (B6-D17, D18).** The Xenon menu button next to Extensions (`EgXenonMenuButton`, `//chrome/browser/eg/toolbar:menu`) opens the menu bar, a views bubble with one row of pills: the routes with "In menu" = yes, then "Free memory" and the theme toggle. Ctrl+K (`IDC_EG_COMMAND_PALETTE` 40901, `eg::palette::ShowCommandPalette`) opens the command palette, a views dialog (no renderer) listing the routes, profiles, open tabs of every window and actions (Free memory now, Shields on/off for this site, New profile, Light/Dark theme, Settings); Ctrl+E still focuses the omnibox search. A commands button left of Extensions opens the same palette.
 
 Each card lists its handler's methods. Each page makes one handler call on load (rule W2). The interfaces live in `browser/eg/src/webui/eg_pages.mojom` (module `eg.mojom`, one Factory, Handler and Page interface per page; added in P2 W2); P2 W3 cards extend them. Every page links `chrome://resources/css/eg_fonts.css` and `chrome://resources/css/eg_tokens.css` (from `ui/webui-look.patch`, design.md §1) before its own styles.
 
@@ -208,16 +233,18 @@ Env (in `services/eg-config/.env`, mapped from ours): `SERVICES_HOSTNAME` = `EG_
 Phase 4: eg-sync gets its server block through our own copy of `nginx.conf.j2` in `services/eg-config/`, mounted over the vendored one by the override; `upstream-watch` diffs it against upstream on every sync.
 
 ### 5.4 Update feed (GitHub Pages + GitHub Releases)
-`windows/release.json` (written by the release workflow: `{version, chromium_version, released_at, channel}`; audit 3 uses it to know a release exists) · Appcasts on GitHub Pages: `https://<gh-owner>.github.io/xenon/stable/appcast.xml` and `/beta/appcast.xml` (`EG_FEED_BASE`). Installers as GitHub Release assets: `xenon_<version>_x64-installer.exe` (tag `v<version>`). Until a code-signing certificate is bought (Q6 later), installers are unsigned: Windows shows SmartScreen once, and updates are still checked by the Ed25519 `edSignature`. Each appcast item carries an EdDSA `edSignature` and a length (WinSparkle's format; P0-2 confirms helium-windows uses WinSparkle, as its `patches/helium/windows/updater/winsparkle-*.patch` suggest). Updates need admin rights because the install is system-level (for app-bound encryption); the updater asks through UAC.
+`windows/release.json` (written by the release workflow: `{version, chromium_version, released_at, channel}`; audit 3 uses it to know a release exists) · Appcasts on GitHub Pages: `https://<gh-owner>.github.io/xenon/stable/appcast.xml` and `/beta/appcast.xml` (`EG_FEED_BASE`). Installers as GitHub Release assets: `xenon_<version>_x64-installer.exe` (tag `v<version>`). Until a code-signing certificate is bought (Q6 later), installers are unsigned: Windows shows SmartScreen once, and updates are still checked by the Ed25519 `edSignature`. Each appcast item carries an EdDSA `edSignature` and a length (WinSparkle's format; P0-2 confirms helium-windows uses WinSparkle, as its `patches/helium/windows/updater/winsparkle-*.patch` suggest). **Install prompts (B6-D21).** The installer is per-user by default (RequestExecutionLevel user; %LOCALAPPDATA%\ElectroGlobal\Xenon). The usual prompt is SmartScreen (unsigned, Q6). A UAC prompt appears only for 'Install for all users', an existing Program Files copy, or /SYSTEM. A per-user install has no elevation service, so Chromium's app-bound encryption applies only to system-level installs, and per-user updates need no admin rights; a system-level install's updates ask through UAC.
 
 ## 6. Variables
 ### 6.1 Browser prefs (all start with `eg.`)
 | Key | Type | Default | Scope |
 |---|---|---|---|
-| `eg.memory.budget_mb` | int | 1024 | Local State |
+| `eg.memory.budget_mb` | int | 750 (1024 until build 5) | Local State |
 | `eg.memory.budget_enabled` | bool | true | Local State |
-| `eg.memory.idle_sleep_min` | int | 15 | Local State |
-| `eg.memory.battery_sleep_min` | int | 5 | Local State |
+| `eg.memory.idle_sleep_min` | int | 5 (15 until build 5) | Local State |
+| `eg.memory.battery_sleep_min` | int | 2 (5 until build 5) | Local State |
+| `eg.memory.awake_cap` | int 2–30 | 6 | Local State |
+| `eg.memory.unfocused_sleep_min` | int 1–60 | 2 | Local State |
 | `eg.memory.hover_wake_ms` | int | 300 | Local State |
 | `eg.memory.never_sleep_pinned` | bool | true | Local State |
 | `eg.memory.profile_cache_mb` | int | 40 | Local State |
@@ -225,6 +252,11 @@ Phase 4: eg-sync gets its server block through our own copy of `nginx.conf.j2` i
 | `eg.shields.enabled` | bool | true | Profile |
 | `eg.shields.sites` | dict | {} | Profile |
 | `eg.shields.clean_links` | bool | true | Profile |
+| `eg.shields.daily_blocked` | dict "YYYY-MM-DD" → int | {} (last 8 days kept; written at most once a minute and at shutdown) | Profile |
+| `eg.ntp.shortcuts` | list of {`title` string ≤ 100, `url` string (http/https)} | [] (max 12) | Profile |
+| `eg.google_account.enabled` | bool | true ("Use my Google account name and photo", Settings → Xenon) | Profile |
+| `eg.search.google_default_done` | bool | false (set after the one-time switch of an unchosen DuckDuckGo default to Google) | Profile |
+| `eg.import.email_backfill_done` | bool | false (set after the one-time email and photo backfill of already imported profiles) | Local State |
 | `eg.filters.lists` | list | from browser/eg/resources/filters (paths only; the eg-services origin is empty until Q3, and with none the updater sends no request and the bundled lists keep blocking) | Local State |
 | `eg.filters.update_hours` | int | 24 | Local State |
 | `eg.profiles.<eg_profile_id>` | dict | {} | Local State |
@@ -240,8 +272,10 @@ Phase 4: eg-sync gets its server block through our own copy of `nginx.conf.j2` i
 | `eg.sync.state` | dict | {} | Local State (§4.1 SyncState) |
 | `eg.update.channel` | enum stable, beta | stable | Local State |
 
+Build 6 changed the three memory defaults above (budget 750, idle 5, battery 2). Installs keep the new defaults automatically unless a value was set on the Memory page. C++ names are in `eg::pref_names` (`kMemoryAwakeCap`, `kMemoryUnfocusedSleepMin`, `kImportEmailBackfillDone`, `kNtpShortcuts`, `kGoogleAccountEnabled`, `kShieldsDailyBlocked`, `kSearchGoogleDefaultDone`).
+
 ### 6.2 Build flags (browser/flags.eg.gn)
-`enable_eg_adblock=true`, `enable_eg_sync=true`, `eg_channel="stable"`. These are added to the build only with the `eg-flags` input, after the patches that declare them exist (helium-windows runs `gn gen --fail-on-unused-args`). Helium's `safe_browsing_mode=0` stays (D9). `enable_widevine=true` stays; DRM quality depends on D14.
+Empty since build 6 (B6-D20): the file keeps only a comment. Its three former args (`enable_eg_adblock`, `enable_eg_sync`, `eg_channel`) were never declared by any patch, and the ad blocker and sync are always built, so with `gn gen --fail-on-unused-args` (helium-windows) they could only break the build. `scripts/prepare-build-tree.ps1` appends nothing for a comment-only file; the `eg-flags` workflow input stays false. A future arg goes here only together with the patch that declares it. Helium's `safe_browsing_mode=0` stays (D9). `enable_widevine=true` stays; DRM quality depends on D14.
 
 ### 6.3 Env vars (each also goes in `.env.example` of its folder)
 | Var | Used by | Example |
@@ -286,6 +320,9 @@ Besides the sites the user opens, the browser may contact only these:
 | (none) | translate (F9) runs on the PC; its models come from our `/com` component server | — |
 | `edgedl.me.gvt1.com`, `dl.google.com`, `www.google.com/dl/release2/chrome_component/` (this path only) | Widevine download URLs that our component server hands out (D14) | only after the user agrees to DRM |
 | our crash host (`EG_CRASH_HOST`) | crash reports (F63) | only if the user turns them on |
+| `accounts.google.com` | Google account name, email and photo URL of a profile (`/ListAccounts?json=standard&source=ChromiumBrowser`, with the profile's own cookies, annotation `eg_google_account_list`; B6-D10); `/ServiceLogin?Email=<email>` and `/AddSession` opened as ordinary tabs (D9, D11) | ListAccounts: only for a profile with a Google session cookie and `eg.google_account.enabled` on, at most once a day plus after a sign-in; ServiceLogin: once per imported profile; AddSession: when the user clicks "Add Google account" |
+| `lh3.googleusercontent.com` | the Google profile photo (`=s256-c`), no cookies sent, annotation `eg_google_account_photo` | after a ListAccounts answer with a new photo URL, same conditions |
+| `www.google.com` | Google search and omnibox suggestions (Google is the default engine from build 6, B6-D12, D26) | only when the user searches or types in the omnibox |
 Must never appear: `update.googleapis.com`, `*.helium.computer`, `services.helium.imput.net`, Mozilla hosts. Anything else seen in a 10-minute idle netlog fails audit 3. (Source: docs/research/p0-drm-hosts.md.)
 
 chrome://eg-welcome Done writes helium.completed_onboarding=true and helium.services.user_consented=<"Use Xenon's online services" switch, default on> to this profile and each imported profile; helium.services.enabled is untouched.
@@ -302,5 +339,5 @@ chrome://eg-welcome Done writes helium.completed_onboarding=true and helium.serv
 
 ## 10. Request flows
 **Log in on a new PC (DM6):** prelogin → derive the keys → login (gets `wrapped_data_key`) → unwrap the `kek` → `GET /v1/vaults` → for each vault create the profile by `eg_profile_id` and unwrap its vault key → Helium's sync engine reads the head and commits → bookmarks, passwords and settings fill in → done in ≤ 5 minutes for 50 profiles.
-**RAM budget (every 10 s, and on each tab switch):** measure the private memory of **all** browser processes (the same metric as the harness and the meter) → over budget? → pick the least recently used tab that may sleep → discard it → repeat until under budget. The fixed part (browser, GPU, network and about 20–40 MB per open profile) can't be freed. If the fixed part alone passes the budget, the meter says "close a profile to save X MB" instead of sleeping tabs that would never help.
+**RAM budget (every 10 s, and on each tab switch or window focus change, debounced 1 s; B6-D13):** measure the private memory of **all** browser processes (the same metric as the harness and the meter) → over budget (`eg.memory.budget_mb`, default 750)? → pick the least recently used tab that may sleep (hidden at least 30 s, not the active tab of any window) → discard it → repeat until under budget. Independently of the budget: more awake tabs than `eg.memory.awake_cap` (default 6, all profiles together) → the least recently used inactive hidden tab sleeps; tabs in a window that is not the focused one sleep after 2 min (`eg.memory.unfocused_sleep_min`), other hidden tabs after 5 min (`eg.memory.idle_sleep_min`; 2 min on battery, `eg.memory.battery_sleep_min`). Session restore loads at most `awake_cap` tabs; the rest stay unloaded until clicked. The fixed part (browser, GPU, network and about 20–40 MB per open profile) can't be freed. If the fixed part alone passes the budget, the meter says "close a profile to save X MB" instead of sleeping tabs that would never help.
 **Weekly update:** Helium release → PR → build on GitHub Actions → smoke tests (start, Gmail login, password fill, a short RAM run) → audit quick → sign → beta → 24 h → stable.

@@ -1,5 +1,5 @@
 # Xenon · Design (design.md)
-Version 2 · 1 Jan 2027 (build 5: the owner-approved prototype of 31 Dec 2026 turned into tokens)
+Version 3 · 2 Jan 2027 (build 6: the prototype's layouts built: page shell and rail, new tab page with the Xenon-built bar, picker, Xenon menu bar, command palette; build 5: the owner-approved prototype of 31 Dec 2026 turned into tokens)
 
 ## 0. The look in one paragraph
 Dark violet by default, with a light theme and "Match Windows". One accent, violet `#7C3AED` (white text on it is 5.70:1), with a fuchsia partner `#A21CAF` used only in the primary button gradient and the active menu item. Faint ambient light in the accent colours behind the profile picker and the new tab page. Plus Jakarta Sans for the interface and Geist Mono for codes and numbers in tables, both shipped inside the browser. Four type sizes, an 8px grid, pill-shaped buttons and fields, one surface level per nesting level. The memorable element is the ambient light; everything else stays quiet.
@@ -91,13 +91,17 @@ Also: 44px minimum click target for primary controls, 4.5:1 text contrast, every
 ## 5. Page layouts (main action first)
 | Page | Top of page | Below |
 |---|---|---|
-| Profile picker (`xenon://picker`) | "Choose a profile" (40px) + cards of every profile | Add profile card → guest button and "Show at startup" switch in the footer |
-| New tab (`xenon://newtab`) | Search box (48px pill) in the chosen engine | Shortcuts → the user's background or the ambient light |
-| eg-profiles | Search box + "New profile" button | Groups → rows (dot, name, Gmail, RAM, open or close) → link rules |
-| eg-memory | Meter "0.9 of 1.0 GB" + "Free memory now" | Per-profile rows → tabs (sleeping faded) → budget slider and never-sleep list |
+| Profile picker (`xenon://picker`) | "Who's using Xenon?" (40px) + one line on what a profile keeps + "Find a profile" search with a count | Cards of every profile (photo or initials, name, Google email, open or closed status) → Add profile card → footer pill: Guest window and "Show this when Xenon starts" switch; ambient light behind |
+| New tab (`chrome://eg-newtab`, `xenon://newtab`) | Page shell (rail + glass panel). Top right: the Xenon-built bar (Gmail, Images, apps grid, profile photo in a 2px ring of the profile colour). Greeting (40px, "Good evening, <Google first name>", no name when unknown), the date and time (hh:mm), "You are in <profile>"; search box (pill) with the Google/Bing segment and an Enter hint | Row 1 Shortcuts (letter or favicon tiles, add, edit, drag to reorder, remove; max 12) → row 2 Most visited (max 8, remove with undo toast) → three cards: Shields this week (week total + 7 day bars), Memory (total, shared line, budget, "Free memory now"), Profiles (open now, of 50 made, open avatars, "Switch profile") → footer "No ads, sponsored tiles or news feed" |
+| eg-profiles | Search box + "New profile" button | Groups ("Open all" per group) → rows (photo or dot, name, Google email, RAM, open or close) → link rules |
+| eg-memory | Meter "0.6 of 0.75 GB" + "Free memory now" | "Shared (browser, GPU, network)" line → per-profile rows → tabs (sleeping faded) → budget slider, awake cap, sleep-after and never-sleep rows |
 | eg-shields | Current site switch | Blocked counts → filter lists (toggle, last updated) → per-site list |
 | eg-welcome | "Import from Chrome" (all profiles) | Theme pick (accent, mode) → EG account → done |
 | eg-account | Log in or "Back up now" | What syncs → devices (sign out remotely) → backup file → delete account |
+
+**Page shell (build 6, B6-D15).** eg-newtab, eg-profiles, eg-memory, eg-shields and eg-account sit in `<eg-page-shell>`: the ambient light layer (4 radial gradients of the profile colour and the accent) behind the page, the rail on the left (Home, Profiles, Memory, Shields, Passwords, Extensions, Settings; current page highlighted) and one glass panel (`.g1`, radius 24, 40px padding) for the page. eg-welcome has no shell. The Xenon-built bar's menu (click the photo) lists name, email, Switch profile, Passwords, Settings and Add Google account. The apps grid is 3 columns of 12 Google app links with local favicons or letter tiles in our tokens (no Google icons, no network fetch). "Data saved" and "load time saved" from the prototype are not shown (rule 6).
+
+**Redesign record (rule 15) for build 6** (from the plan; the join replaces this with what each lane recorded). New tab: Chromium's NTP is replaced for regular profiles by `chrome://eg-newtab`; incognito and guest keep Chromium's. Kept from the old NTP: the search box (now a fakebox handing keys to the omnibox), shortcuts (now our own list, not Chromium's custom links) and most visited. Dropped: the Google logo, the Customize Chrome side panel and background image and the OneGoogleBar (not part of the prototype). Picker: every control of the build 5 picker stays (open, profile menu, rename, drag, Add profile, guest, show at startup); the title, search field, email and status line are new. Password Manager, Extensions, Settings: CSS only, no control removed (B6-D16). eg-profiles, eg-memory, eg-shields, eg-account: every control and handler of build 5 stays; the shell, rail and new rows are added.
 
 **Redesign record (rule 15) for the build 5 restyle.** The profile picker and new tab page were restyled with CSS only (`ui/picker-ntp-look.patch`: appended rules and two `<link>` lines). No element, handler, label or heading was added or removed: picker title, subtitle, profile cards (open, menu, rename, drag), Add profile, Browse as guest, Ask on startup; new tab logo, search box, shortcuts, customize buttons, background image and attribution all keep their markup. A background image or an installed theme keeps its own NTP colours.
 
@@ -109,4 +113,8 @@ Also: 44px minimum click target for primary controls, 4.5:1 text contrast, every
 - Also steps the Xenon frame aside: Windows' "follow system theme colours" (Chromium fills the user colour from the Windows accent) and, with "accent colour on title bars" on, Windows tints the frame itself.
 - A sleeping tab's icon fades to 60% opacity; its title keeps full contrast (DM12).
 - The RAM meter button shows a number ("0.9 GB"). It turns `warning` above 90% of the budget and `danger` above 100%.
-- The Xenon menu button (next to Extensions) opens a horizontal, scrollable bar of every route with `in_menu` in `eg_routes.h` (architecture §5.1); padding 4px around the bar, 16px inside each 40px pill item. The toolbar side of it belongs to the toolbar card (lane 12, `toolbar_view.cc`).
+- The Xenon menu button (next to Extensions) opens the Xenon menu bar: a views bubble under the toolbar with one horizontal, scrollable row of pills, every route with `in_menu` in `eg_routes.h` (architecture §5.1) and then "Free memory" and the theme toggle; padding 4px around the bar, 16px inside each 40px pill item (`EgXenonMenuButton`, `ui/xenon-toolbar.patch`).
+- A Shields pill right of the address bar shows this tab's blocked count and opens the page info bubble on its Shields row (`eg.toolbar.buttons` id `shields`).
+- A commands button left of Extensions and Ctrl+K open the command palette: a views dialog (no renderer) with one search field and results for pages, profiles, open tabs of every window and actions.
+- Toolbar and tab strip spacing follow the prototype: 40px controls, 8px grid, pill address bar (`ui/xenon-toolbar.patch`, `ui/tabstrip-look.patch`).
+- No backdrop blur in native views (frame, toolbar, menus, palette): the same colours, solid (B6-D14). WebUI pages keep blur only on the rail and popovers (`.g1`, `.g3`). Measured GPU cost of one eg page with blur: not measured yet (L12); if it is over 10 MB the blur is dropped in `design/global.css`.
