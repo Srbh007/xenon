@@ -275,7 +275,14 @@ export class SettingsEgPageElement extends SettingsEgPageElementBase implements
   }
 
   protected isEngineLocked_(): boolean {
-    return !this.searchEngine_ || this.searchEngine_.managed;
+    return !this.searchEngine_ || !this.searchEngine_.loaded ||
+        this.searchEngine_.managed;
+  }
+
+  // The "another engine is the default" note: only once the list loaded.
+  protected isOtherEngine_(): boolean {
+    return !!this.searchEngine_ && this.searchEngine_.loaded &&
+        !this.searchEngine_.managed && this.searchEngine_.id === 'other';
   }
 
   protected onEngineClick_(e: Event) {

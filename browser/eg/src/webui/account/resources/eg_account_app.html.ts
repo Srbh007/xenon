@@ -29,7 +29,7 @@ export function getHtml(this: EgAccountAppElement) {
   </header>
 
   ${this.recoveryWords_.length !== 0 ? html`
-<section class="eg-panel eg-stack eg-account-section eg-account-wide"
+<section class="eg-panel eg-stack eg-account-section"
     aria-labelledby="words-title">
   <h2 id="words-title">Your recovery key</h2>
   <p class="eg-account-warning">Write these 24 words down and keep them

@@ -231,8 +231,13 @@ void SettingsEgHandler::OnLeakCheckPrefChanged() {
 }
 
 base::DictValue SettingsEgHandler::GoogleAccountState() {
-  return base::DictValue().Set(
-      "enabled", profile_->GetPrefs()->GetBoolean(pn::kGoogleAccountEnabled));
+  const PrefService* prefs = profile_->GetPrefs();
+  // Why "managed": a policy-set value shows as a locked toggle, not as one
+  // that silently snaps back.
+  return base::DictValue()
+      .Set("enabled", prefs->GetBoolean(pn::kGoogleAccountEnabled))
+      .Set("managed",
+           !prefs->IsUserModifiablePreference(pn::kGoogleAccountEnabled));
 }
 
 void SettingsEgHandler::HandleGetGoogleAccountSetting(
@@ -268,7 +273,8 @@ base::DictValue SettingsEgHandler::SearchEngineState() {
       TemplateURLServiceFactory::GetForProfile(profile_);
   std::string_view id = kEngineOther;
   bool managed = false;
-  if (template_urls && template_urls->loaded()) {
+  const bool loaded = template_urls && template_urls->loaded();
+  if (loaded) {
     // Why not only is_default_search_managed(): an extension can control
     // the default too; both lock the segment.
     managed = !template_urls->CanDefaultSearchProviderBeModifiedByUser();
@@ -286,7 +292,10 @@ base::DictValue SettingsEgHandler::SearchEngineState() {
       }
     }
   }
-  return base::DictValue().Set("id", id).Set("managed", managed);
+  return base::DictValue()
+      .Set("id", id)
+      .Set("managed", managed)
+      .Set("loaded", loaded);
 }
 
 void SettingsEgHandler::HandleGetSearchEngine(const base::ListValue& args) {
@@ -417,7 +426,8 @@ void AddSettingsEgStrings(content::WebUIDataSource* html_source) {
       {"egSearchOther", u"Another engine is the default. Pick one here to "
                         u"switch, or manage engines in Search engine "
                         u"settings."},
-      {"egSearchManaged", u"Your organisation sets the search engine."},
+      {"egSearchManaged",
+       u"Your organisation or an extension sets the search engine."},
       {"egSearchManage", u"Manage search engines"},
       {"egGoogleTitle", u"Google account"},
       {"egGoogleToggle", u"Use my Google account name and photo"},

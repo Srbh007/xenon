@@ -39,6 +39,8 @@ export const LEAK_CHECK_CHANGED_EVENT = 'eg-leak-check-changed';
 // "Use my Google account name and photo" (eg.google_account.enabled).
 export interface GoogleAccountSetting {
   enabled: boolean;
+  // Set by policy: shown locked.
+  managed: boolean;
 }
 
 // Fired with a GoogleAccountSetting whenever the pref changes.
@@ -51,8 +53,10 @@ export type SearchEngineId = 'google'|'bing'|'other';
 
 export interface SearchEngineState {
   id: SearchEngineId;
-  // Set by policy: shown locked.
+  // Set by policy or an extension: shown locked.
   managed: boolean;
+  // False until the engine list has loaded (id is 'other' then).
+  loaded: boolean;
 }
 
 // Fired with a SearchEngineState whenever the engine list changes.

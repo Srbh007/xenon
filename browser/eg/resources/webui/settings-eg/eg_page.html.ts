@@ -182,7 +182,7 @@ export function getHtml(this: SettingsEgPageElement) {
       <div class="secondary">$i18n{egSearchSub}</div>
     </div>
     <div class="eg-seg" role="group" aria-labelledby="engineLabel"
-        id="engine" aria-busy="${!this.searchEngine_}">
+        id="engine" aria-busy="${!this.searchEngine_?.loaded}">
       ${this.engineSegments_().map((item: EgSegment) => html`
         <button type="button" data-value="${item.value}"
             aria-pressed="${item.pressed}" ?disabled="${this.isEngineLocked_()}"
@@ -197,8 +197,7 @@ export function getHtml(this: SettingsEgPageElement) {
       $i18n{egSearchManaged}
     </div>
   ` : ''}
-  ${this.searchEngine_ && !this.searchEngine_.managed &&
-      this.searchEngine_.id === 'other' ? html`
+  ${this.isOtherEngine_() ? html`
     <div class="cr-row continuation secondary" id="engineOther">
       $i18n{egSearchOther}
     </div>
@@ -218,7 +217,7 @@ export function getHtml(this: SettingsEgPageElement) {
     <cr-toggle id="googleAccount" aria-label="$i18n{egGoogleToggle}"
         aria-description="$i18n{egGoogleToggleSub}"
         .checked="${!!this.googleAccount_?.enabled}"
-        ?disabled="${!this.googleAccount_}"
+        ?disabled="${!this.googleAccount_ || this.googleAccount_.managed}"
         @change="${this.onGoogleAccountChange_}">
     </cr-toggle>
   </div>

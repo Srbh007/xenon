@@ -491,7 +491,7 @@
 +}  // namespace eg
 --- /dev/null
 +++ b/chrome/browser/eg/settings/settings_eg_handler.cc
-@@ -0,0 +1,448 @@
+@@ -0,0 +1,458 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -725,8 +725,13 @@
 +}
 +
 +base::DictValue SettingsEgHandler::GoogleAccountState() {
-+  return base::DictValue().Set(
-+      "enabled", profile_->GetPrefs()->GetBoolean(pn::kGoogleAccountEnabled));
++  const PrefService* prefs = profile_->GetPrefs();
++  // Why "managed": a policy-set value shows as a locked toggle, not as one
++  // that silently snaps back.
++  return base::DictValue()
++      .Set("enabled", prefs->GetBoolean(pn::kGoogleAccountEnabled))
++      .Set("managed",
++           !prefs->IsUserModifiablePreference(pn::kGoogleAccountEnabled));
 +}
 +
 +void SettingsEgHandler::HandleGetGoogleAccountSetting(
@@ -762,7 +767,8 @@
 +      TemplateURLServiceFactory::GetForProfile(profile_);
 +  std::string_view id = kEngineOther;
 +  bool managed = false;
-+  if (template_urls && template_urls->loaded()) {
++  const bool loaded = template_urls && template_urls->loaded();
++  if (loaded) {
 +    // Why not only is_default_search_managed(): an extension can control
 +    // the default too; both lock the segment.
 +    managed = !template_urls->CanDefaultSearchProviderBeModifiedByUser();
@@ -780,7 +786,10 @@
 +      }
 +    }
 +  }
-+  return base::DictValue().Set("id", id).Set("managed", managed);
++  return base::DictValue()
++      .Set("id", id)
++      .Set("managed", managed)
++      .Set("loaded", loaded);
 +}
 +
 +void SettingsEgHandler::HandleGetSearchEngine(const base::ListValue& args) {
@@ -911,7 +920,8 @@
 +      {"egSearchOther", u"Another engine is the default. Pick one here to "
 +                        u"switch, or manage engines in Search engine "
 +                        u"settings."},
-+      {"egSearchManaged", u"Your organisation sets the search engine."},
++      {"egSearchManaged",
++       u"Your organisation or an extension sets the search engine."},
 +      {"egSearchManage", u"Manage search engines"},
 +      {"egGoogleTitle", u"Google account"},
 +      {"egGoogleToggle", u"Use my Google account name and photo"},
@@ -942,7 +952,7 @@
 +}  // namespace eg
 --- /dev/null
 +++ b/chrome/browser/eg/settings/settings_eg_handler.h
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,111 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -988,9 +998,10 @@
 +// Build 6 (L17) adds the "Use my Google account name and photo" switch
 +// (eg::pref_names::kGoogleAccountEnabled, read by the Google account
 +// service) and the default search engine segment:
-+//   "getGoogleAccountSetting" -> {enabled}
++//   "getGoogleAccountSetting" -> {enabled, managed}
 +//   "setGoogleAccountSetting"(bool), then "googleAccountSettingChanged"
-+//   "egGetSearchEngine" -> {id: "google" | "bing" | "other", managed}
++//   "egGetSearchEngine" -> {id: "google" | "bing" | "other", managed,
++//                           loaded}
 +//   "egSetSearchEngine"("google" | "bing"), then "eg-search-engine-changed"
 +class SettingsEgHandler : public content::WebUIMessageHandler,
 +                          public TemplateURLServiceObserver {
@@ -1022,7 +1033,7 @@
 +  void OnGoogleAccountPrefChanged();
 +  void HandleGetSearchEngine(const base::ListValue& args);
 +  void HandleSetSearchEngine(const base::ListValue& args);
-+  // {id, managed} of the profile's default search engine; id is "other"
++  // {id, managed, loaded} of the profile's default search engine; id is "other"
 +  // while the engine list is still loading or for any engine but Google
 +  // and Bing.
 +  base::DictValue SearchEngineState();
@@ -1055,7 +1066,7 @@
 +#endif  // CHROME_BROWSER_EG_SETTINGS_SETTINGS_EG_HANDLER_H_
 --- /dev/null
 +++ b/chrome/browser/resources/settings/eg_page/eg_browser_proxy.ts
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,121 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1097,6 +1108,8 @@
 +// "Use my Google account name and photo" (eg.google_account.enabled).
 +export interface GoogleAccountSetting {
 +  enabled: boolean;
++  // Set by policy: shown locked.
++  managed: boolean;
 +}
 +
 +// Fired with a GoogleAccountSetting whenever the pref changes.
@@ -1109,8 +1122,10 @@
 +
 +export interface SearchEngineState {
 +  id: SearchEngineId;
-+  // Set by policy: shown locked.
++  // Set by policy or an extension: shown locked.
 +  managed: boolean;
++  // False until the engine list has loaded (id is 'other' then).
++  loaded: boolean;
 +}
 +
 +// Fired with a SearchEngineState whenever the engine list changes.
@@ -1175,7 +1190,7 @@
 +let instance: EgBrowserProxy|null = null;
 --- /dev/null
 +++ b/chrome/browser/resources/settings/eg_page/eg_page.html.ts
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,269 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1360,7 +1375,7 @@
 +      <div class="secondary">$i18n{egSearchSub}</div>
 +    </div>
 +    <div class="eg-seg" role="group" aria-labelledby="engineLabel"
-+        id="engine" aria-busy="${!this.searchEngine_}">
++        id="engine" aria-busy="${!this.searchEngine_?.loaded}">
 +      ${this.engineSegments_().map((item: EgSegment) => html`
 +        <button type="button" data-value="${item.value}"
 +            aria-pressed="${item.pressed}" ?disabled="${this.isEngineLocked_()}"
@@ -1375,8 +1390,7 @@
 +      $i18n{egSearchManaged}
 +    </div>
 +  ` : ''}
-+  ${this.searchEngine_ && !this.searchEngine_.managed &&
-+      this.searchEngine_.id === 'other' ? html`
++  ${this.isOtherEngine_() ? html`
 +    <div class="cr-row continuation secondary" id="engineOther">
 +      $i18n{egSearchOther}
 +    </div>
@@ -1396,7 +1410,7 @@
 +    <cr-toggle id="googleAccount" aria-label="$i18n{egGoogleToggle}"
 +        aria-description="$i18n{egGoogleToggleSub}"
 +        .checked="${!!this.googleAccount_?.enabled}"
-+        ?disabled="${!this.googleAccount_}"
++        ?disabled="${!this.googleAccount_ || this.googleAccount_.managed}"
 +        @change="${this.onGoogleAccountChange_}">
 +    </cr-toggle>
 +  </div>
@@ -1448,7 +1462,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/resources/settings/eg_page/eg_page.ts
-@@ -0,0 +1,461 @@
+@@ -0,0 +1,468 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1726,7 +1740,14 @@
 +  }
 +
 +  protected isEngineLocked_(): boolean {
-+    return !this.searchEngine_ || this.searchEngine_.managed;
++    return !this.searchEngine_ || !this.searchEngine_.loaded ||
++        this.searchEngine_.managed;
++  }
++
++  // The "another engine is the default" note: only once the list loaded.
++  protected isOtherEngine_(): boolean {
++    return !!this.searchEngine_ && this.searchEngine_.loaded &&
++        !this.searchEngine_.managed && this.searchEngine_.id === 'other';
 +  }
 +
 +  protected onEngineClick_(e: Event) {

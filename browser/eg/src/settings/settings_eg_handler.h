@@ -43,9 +43,10 @@ struct ThemeSettings;
 // Build 6 (L17) adds the "Use my Google account name and photo" switch
 // (eg::pref_names::kGoogleAccountEnabled, read by the Google account
 // service) and the default search engine segment:
-//   "getGoogleAccountSetting" -> {enabled}
+//   "getGoogleAccountSetting" -> {enabled, managed}
 //   "setGoogleAccountSetting"(bool), then "googleAccountSettingChanged"
-//   "egGetSearchEngine" -> {id: "google" | "bing" | "other", managed}
+//   "egGetSearchEngine" -> {id: "google" | "bing" | "other", managed,
+//                           loaded}
 //   "egSetSearchEngine"("google" | "bing"), then "eg-search-engine-changed"
 class SettingsEgHandler : public content::WebUIMessageHandler,
                           public TemplateURLServiceObserver {
@@ -77,7 +78,7 @@ class SettingsEgHandler : public content::WebUIMessageHandler,
   void OnGoogleAccountPrefChanged();
   void HandleGetSearchEngine(const base::ListValue& args);
   void HandleSetSearchEngine(const base::ListValue& args);
-  // {id, managed} of the profile's default search engine; id is "other"
+  // {id, managed, loaded} of the profile's default search engine; id is "other"
   // while the engine list is still loading or for any engine but Google
   // and Bing.
   base::DictValue SearchEngineState();
