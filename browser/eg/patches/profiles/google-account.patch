@@ -1,0 +1,2399 @@
+Purpose: B6-D10/D11 (R2, R3): each profile shows its Google account's name, email and photo
+without Chrome sign-in or API keys. Ships browser/eg/src/google_account as
+chrome/browser/eg/google_account: a per-profile EgGoogleAccountService (cookie change listener on
+accounts.google.com, ListAccounts with the profile's own cookies, the photo from
+lh3.googleusercontent.com decoded in the sandboxed decoder and set through Helium's custom avatar
+API), the EgProfileMeta fields, the avatar data URL for the pages, and the one-time ServiceLogin tab
+of an imported profile with no Google session. Hooks: the factory is built with the other keyed
+service factories (chrome_browser_main_extra_parts_profiles.cc), and StartupBrowserCreatorImpl::
+Launch starts the sign-in tab watcher (UI side, so the service never depends on
+//chrome/browser/ui). BUILD.gn dep lines are in core/eg-build-deps.patch (L1).
+
+--- a/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
++++ b/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
+@@ -85,6 +85,7 @@
+ #include "chrome/browser/domain_reliability/service_factory.h"
+ #include "chrome/browser/download/background_download_service_factory.h"
+ #include "chrome/browser/download/download_core_service_factory.h"
++#include "chrome/browser/eg/google_account/eg_google_account_service_factory.h"
+ #include "chrome/browser/engagement/site_engagement_service_factory.h"
+ #include "chrome/browser/enterprise/browser_management/management_service_factory.h"
+ #include "chrome/browser/enterprise/client_certificates/certificate_provisioning_service_factory.h"
+@@ -964,6 +965,7 @@
+   DownloadBubbleUpdateServiceFactory::GetInstance();
+ #endif
+   DownloadCoreServiceFactory::GetInstance();
++  eg::google_account::EgGoogleAccountServiceFactory::GetInstance();
+ #if !BUILDFLAG(IS_ANDROID)
+   EnclaveManagerFactory::GetInstance();
+ #endif
+--- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+@@ -27,6 +27,7 @@
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/custom_handlers/protocol_handler_registry_factory.h"
+ #include "chrome/browser/defaults.h"
++#include "chrome/browser/eg/google_account/eg_signin_prompt.h"
+ #include "chrome/browser/eg/webui/eg_webui_hosts.h"
+ #include "chrome/browser/headless/headless_command_processor.h"
+ #include "chrome/browser/lifetime/application_lifetime_desktop.h"
+@@ -267,6 +268,9 @@
+     bool restore_tabbed_browser) {
+   CHECK(profile, base::NotFatalUntil::M162);
+   profile_ = profile;
++  // Xenon (B6-D11): the one-time Google sign-in tab of imported profiles,
++  // checked for each window opened from now on.
++  eg::google_account::StartSignInPromptWatcher();
+ 
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+   // Check for DSE integrity if flag is enabled.
+--- /dev/null
++++ b/chrome/browser/eg/google_account/BUILD.gn
+@@ -0,0 +1,152 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# Xenon Google account of a profile without Chrome sign-in (B6-D10, D11).
++# "meta" and "parser" are pure (prefs and JSON only) so the unit test runs
++# without a browser. "avatar" and "avatar_setter" read and write the profile
++# avatar. The default target is the per-profile service, in
++# //chrome/browser:core deps; it must never depend on //chrome/browser/ui
++# (ui depends on core). "signin_prompt" is the UI side of D11, linked from
++# //chrome/browser/ui/startup.
++
++source_set("meta") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_google_account_meta.cc",
++    "eg_google_account_meta.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [
++    "//chrome/browser/eg/prefs",
++    "//components/prefs",
++  ]
++}
++
++source_set("parser") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_list_accounts_parser.cc",
++    "eg_list_accounts_parser.h",
++  ]
++  deps = [
++    "//base",
++    "//url",
++  ]
++}
++
++source_set("avatar") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_google_account_avatar.cc",
++    "eg_google_account_avatar.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [
++    "//chrome/browser:browser_process",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/profiles:profile_util",
++    "//skia",
++    "//ui/base",
++    "//ui/gfx",
++  ]
++}
++
++source_set("avatar_setter") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_google_avatar_setter.cc",
++    "eg_google_avatar_setter.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [
++    ":meta",
++    "//chrome/browser:browser_process",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/profiles:profile_util",
++    "//chrome/common:constants",
++    "//components/prefs",
++    "//content/public/browser",
++    "//crypto",
++    "//ui/gfx",
++  ]
++}
++
++source_set("google_account") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_google_account_service.cc",
++    "eg_google_account_service.h",
++    "eg_google_account_service_factory.cc",
++    "eg_google_account_service_factory.h",
++  ]
++  public_deps = [
++    "//base",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles:profile_util",
++    "//components/keyed_service/core",
++    "//components/prefs",
++    "//mojo/public/cpp/bindings",
++    "//net",
++    "//services/network/public/mojom",
++  ]
++  deps = [
++    ":avatar_setter",
++    ":meta",
++    ":parser",
++    "//chrome/browser:browser_process",
++    "//chrome/browser/eg/prefs",
++    "//chrome/browser/profiles:profile_manager",
++    "//components/keyed_service/content",
++    "//content/public/browser",
++    "//services/data_decoder/public/cpp",
++    "//services/network/public/cpp",
++    "//skia",
++    "//ui/gfx",
++    "//ui/gfx/geometry",
++    "//url",
++  ]
++}
++
++source_set("signin_prompt") {
++  # Why: //chrome/browser/ui/startup calls it at each launch.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_signin_prompt.cc",
++    "eg_signin_prompt.h",
++  ]
++  deps = [
++    ":google_account",
++    "//base",
++    "//chrome/browser/lifetime:termination_notification",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/ui/browser_window",
++    "//chrome/browser/ui/navigator",
++    "//content/public/browser",
++    "//ui/base",
++    "//ui/base/mojom",
++    "//url",
++  ]
++}
++
++# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
++source_set("unit_tests") {
++  testonly = true
++  sources = [ "eg_google_account_unittest.cc" ]
++  deps = [
++    ":meta",
++    ":parser",
++    "//base",
++    "//chrome/browser/eg/prefs",
++    "//components/prefs",
++    "//components/prefs:test_support",
++    "//testing/gtest",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/google_account/eg_google_account_avatar.cc
+@@ -0,0 +1,51 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/google_account/eg_google_account_avatar.h"
++
++#include <algorithm>
++
++#include "base/files/file_path.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "third_party/skia/include/core/SkBitmap.h"
++#include "ui/base/webui/web_ui_util.h"
++#include "ui/gfx/image/image.h"
++
++namespace eg::google_account {
++
++namespace {
++
++// Keeps a bad caller from asking for a huge placeholder bitmap.
++constexpr int kMinSizePx = 16;
++constexpr int kMaxSizePx = 512;
++
++}  // namespace
++
++std::string GetAvatarDataUrl(const base::FilePath& profile_path, int size_px) {
++  if (!g_browser_process || !g_browser_process->profile_manager()) {
++    return std::string();
++  }
++  const ProfileAttributesEntry* const entry =
++      g_browser_process->profile_manager()
++          ->GetProfileAttributesStorage()
++          .GetProfileAttributesWithPath(profile_path);
++  if (!entry) {
++    return std::string();
++  }
++  const gfx::Image image =
++      entry->GetAvatarIcon(std::clamp(size_px, kMinSizePx, kMaxSizePx));
++  if (image.IsEmpty()) {
++    return std::string();
++  }
++  const SkBitmap* const bitmap = image.ToSkBitmap();
++  if (!bitmap || bitmap->drawsNothing()) {
++    return std::string();
++  }
++  return ::webui::GetBitmapDataUrl(*bitmap);
++}
++
++}  // namespace eg::google_account
+--- /dev/null
++++ b/chrome/browser/eg/google_account/eg_google_account_avatar.h
+@@ -0,0 +1,27 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The current avatar of a profile as a PNG data URL, for the Xenon pages
++// (NTP bar, eg-profiles): the Google photo when Xenon set one (B6-D10),
++// otherwise whatever Chromium shows for the profile.
++
++#ifndef CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_GOOGLE_ACCOUNT_AVATAR_H_
++#define CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_GOOGLE_ACCOUNT_AVATAR_H_
++
++#include <string>
++
++namespace base {
++class FilePath;
++}  // namespace base
++
++namespace eg::google_account {
++
++// "data:image/png;base64,..." of the avatar of the profile at
++// `profile_path`, `size_px` square for a placeholder avatar; "" when the
++// profile has no attributes entry or no image yet. UI thread.
++std::string GetAvatarDataUrl(const base::FilePath& profile_path, int size_px);
++
++}  // namespace eg::google_account
++
++#endif  // CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_GOOGLE_ACCOUNT_AVATAR_H_
+--- /dev/null
++++ b/chrome/browser/eg/google_account/eg_google_account_meta.cc
+@@ -0,0 +1,126 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/google_account/eg_google_account_meta.h"
++
++#include <optional>
++
++#include "base/values.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++
++namespace eg::google_account {
++
++namespace {
++
++const base::DictValue* FindMeta(const PrefService& local_state,
++                                std::string_view eg_profile_id) {
++  if (eg_profile_id.empty()) {
++    return nullptr;
++  }
++  return local_state.GetDict(pref_names::kProfiles).FindDict(eg_profile_id);
++}
++
++std::string StringOrEmpty(const base::DictValue& meta, std::string_view key) {
++  const std::string* value = meta.FindString(key);
++  return value ? *value : std::string();
++}
++
++void SetOrRemove(base::DictValue& meta,
++                 std::string_view key,
++                 std::string_view value) {
++  if (value.empty()) {
++    meta.Remove(key);
++  } else {
++    meta.Set(key, value);
++  }
++}
++
++}  // namespace
++
++GoogleAccountMeta::GoogleAccountMeta() = default;
++GoogleAccountMeta::GoogleAccountMeta(const GoogleAccountMeta&) = default;
++GoogleAccountMeta& GoogleAccountMeta::operator=(const GoogleAccountMeta&) =
++    default;
++GoogleAccountMeta::~GoogleAccountMeta() = default;
++
++GoogleAccountMeta ReadGoogleAccountMeta(const PrefService& local_state,
++                                        std::string_view eg_profile_id) {
++  GoogleAccountMeta result;
++  const base::DictValue* meta = FindMeta(local_state, eg_profile_id);
++  if (!meta) {
++    return result;
++  }
++  result.email = StringOrEmpty(*meta, kGoogleEmailKey);
++  result.name = StringOrEmpty(*meta, kGoogleNameKey);
++  result.given_name = StringOrEmpty(*meta, kGoogleGivenNameKey);
++  result.photo_url = StringOrEmpty(*meta, kGooglePhotoUrlKey);
++  result.avatar_source = StringOrEmpty(*meta, kAvatarSourceKey);
++  const std::optional<double> checked_at =
++      meta->FindDouble(kGoogleCheckedAtKey);
++  if (checked_at && *checked_at > 0) {
++    result.checked_at = base::Time::FromMillisecondsSinceUnixEpoch(*checked_at);
++  }
++  result.signin_prompted = meta->FindBool(kSigninPromptedKey).value_or(false);
++  return result;
++}
++
++void WriteGoogleIdentity(PrefService& local_state,
++                         std::string_view eg_profile_id,
++                         std::string_view email,
++                         std::string_view name,
++                         std::string_view given_name) {
++  if (eg_profile_id.empty() || email.empty()) {
++    return;
++  }
++  ScopedDictPrefUpdate update(&local_state, pref_names::kProfiles);
++  base::DictValue* meta = update->EnsureDict(eg_profile_id);
++  meta->Set(kGoogleEmailKey, email);
++  SetOrRemove(*meta, kGoogleNameKey, name);
++  SetOrRemove(*meta, kGoogleGivenNameKey, given_name);
++}
++
++std::string GetMetaString(const PrefService& local_state,
++                          std::string_view eg_profile_id,
++                          std::string_view key) {
++  const base::DictValue* meta = FindMeta(local_state, eg_profile_id);
++  return meta ? StringOrEmpty(*meta, key) : std::string();
++}
++
++void SetMetaString(PrefService& local_state,
++                   std::string_view eg_profile_id,
++                   std::string_view key,
++                   std::string_view value) {
++  if (eg_profile_id.empty()) {
++    return;
++  }
++  ScopedDictPrefUpdate update(&local_state, pref_names::kProfiles);
++  SetOrRemove(*update->EnsureDict(eg_profile_id), key, value);
++}
++
++void SetMetaBool(PrefService& local_state,
++                 std::string_view eg_profile_id,
++                 std::string_view key,
++                 bool value) {
++  if (eg_profile_id.empty()) {
++    return;
++  }
++  ScopedDictPrefUpdate update(&local_state, pref_names::kProfiles);
++  update->EnsureDict(eg_profile_id)->Set(key, value);
++}
++
++void SetCheckedAt(PrefService& local_state,
++                  std::string_view eg_profile_id,
++                  base::Time time) {
++  if (eg_profile_id.empty()) {
++    return;
++  }
++  ScopedDictPrefUpdate update(&local_state, pref_names::kProfiles);
++  update->EnsureDict(eg_profile_id)
++      ->Set(kGoogleCheckedAtKey,
++            time.InMillisecondsFSinceUnixEpochIgnoringNull());
++}
++
++}  // namespace eg::google_account
+--- /dev/null
++++ b/chrome/browser/eg/google_account/eg_google_account_meta.h
+@@ -0,0 +1,96 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) Google account fields of a profile's EgProfileMeta (Local State
++// eg.profiles.<eg_profile_id>, B6-D10/D11): the email, name and photo URL the
++// profile's Google account shows, where its avatar came from and whether the
++// one-time sign-in tab was opened. Pure prefs code, no browser services, so
++// the importer, the pages and the unit test can use it.
++
++#ifndef CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_GOOGLE_ACCOUNT_META_H_
++#define CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_GOOGLE_ACCOUNT_META_H_
++
++#include <string>
++#include <string_view>
++
++#include "base/time/time.h"
++
++class PrefService;
++
++namespace eg::google_account {
++
++// EgProfileMeta keys (build-6.md "EgProfileMeta keys").
++inline constexpr char kGoogleEmailKey[] = "google_email";
++inline constexpr char kGoogleNameKey[] = "google_name";
++inline constexpr char kGoogleGivenNameKey[] = "google_given_name";
++inline constexpr char kGooglePhotoUrlKey[] = "google_photo_url";
++// Double, milliseconds since the Unix epoch.
++inline constexpr char kGoogleCheckedAtKey[] = "google_checked_at";
++// "google", "user" or absent.
++inline constexpr char kAvatarSourceKey[] = "avatar_source";
++inline constexpr char kSigninPromptedKey[] = "signin_prompted";
++// Lower-case hex SHA-256 of the PNG bytes of the last avatar Xenon set from
++// the Google account. Why: after a restart it tells our own photo from one
++// the user picked (B6-D10 "never replaces an avatar the user picked").
++inline constexpr char kGoogleAvatarSha256Key[] = "google_avatar_sha256";
++
++// Written by the Chrome import (eg::importer::kImportedFromKey in
++// chrome/browser/eg/importer/eg_chrome_import_meta.h); read here as a plain
++// key so this target does not depend on the importer.
++inline constexpr char kImportedFromKey[] = "imported_from";
++
++inline constexpr char kAvatarSourceGoogle[] = "google";
++inline constexpr char kAvatarSourceUser[] = "user";
++
++struct GoogleAccountMeta {
++  GoogleAccountMeta();
++  GoogleAccountMeta(const GoogleAccountMeta&);
++  GoogleAccountMeta& operator=(const GoogleAccountMeta&);
++  ~GoogleAccountMeta();
++
++  std::string email, name, given_name, photo_url, avatar_source;
++  // Null when never checked.
++  base::Time checked_at;
++  bool signin_prompted = false;
++};
++
++// The Google fields of `eg_profile_id`; empty fields when the id or its dict
++// is missing.
++GoogleAccountMeta ReadGoogleAccountMeta(const PrefService& local_state,
++                                        std::string_view eg_profile_id);
++
++// Writes email/name only when `email` is not empty; keeps the other keys.
++// An empty `name` or `given_name` removes that key (the account has none).
++void WriteGoogleIdentity(PrefService& local_state,
++                         std::string_view eg_profile_id,
++                         std::string_view email,
++                         std::string_view name,
++                         std::string_view given_name);
++
++// The string `key` of the EgProfileMeta of `eg_profile_id`, or "".
++std::string GetMetaString(const PrefService& local_state,
++                          std::string_view eg_profile_id,
++                          std::string_view key);
++
++// Sets (or, for an empty `value`, removes) the string `key`. Creates the
++// profile's dict when needed. No-op for an empty `eg_profile_id`.
++void SetMetaString(PrefService& local_state,
++                   std::string_view eg_profile_id,
++                   std::string_view key,
++                   std::string_view value);
++
++// Sets the bool `key`. No-op for an empty `eg_profile_id`.
++void SetMetaBool(PrefService& local_state,
++                 std::string_view eg_profile_id,
++                 std::string_view key,
++                 bool value);
++
++// Stores `time` under kGoogleCheckedAtKey as ms since the Unix epoch.
++void SetCheckedAt(PrefService& local_state,
++                  std::string_view eg_profile_id,
++                  base::Time time);
++
++}  // namespace eg::google_account
++
++#endif  // CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_GOOGLE_ACCOUNT_META_H_
+--- /dev/null
++++ b/chrome/browser/eg/google_account/eg_google_account_service.cc
+@@ -0,0 +1,651 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/google_account/eg_google_account_service.h"
++
++#include <array>
++#include <cstdint>
++#include <string_view>
++#include <utility>
++
++#include "base/check.h"
++#include "base/containers/span.h"
++#include "base/functional/bind.h"
++#include "base/functional/callback.h"
++#include "base/location.h"
++#include "base/logging.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/time/time.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/google_account/eg_google_account_meta.h"
++#include "chrome/browser/eg/google_account/eg_google_account_service_factory.h"
++#include "chrome/browser/eg/google_account/eg_google_avatar_setter.h"
++#include "chrome/browser/eg/google_account/eg_list_accounts_parser.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/browser_thread.h"
++#include "content/public/browser/storage_partition.h"
++#include "net/base/load_flags.h"
++#include "net/cookies/cookie_change_dispatcher.h"
++#include "net/cookies/cookie_options.h"
++#include "net/cookies/cookie_partition_key_collection.h"
++#include "net/cookies/site_for_cookies.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "services/data_decoder/public/cpp/decode_image.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/shared_url_loader_factory.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "services/network/public/mojom/fetch_api.mojom-shared.h"
++#include "third_party/skia/include/core/SkBitmap.h"
++#include "ui/gfx/geometry/size.h"
++#include "ui/gfx/image/image.h"
++#include "url/gurl.h"
++#include "url/origin.h"
++
++namespace eg::google_account {
++
++namespace {
++
++constexpr char kGoogleAccountsUrl[] = "https://accounts.google.com/";
++constexpr char kListAccountsUrl[] =
++    "https://accounts.google.com/ListAccounts?json=standard&source="
++    "ChromiumBrowser";
++
++// Google session cookies (on .google.com): one of them means "signed in".
++constexpr std::array<std::string_view, 3> kSessionCookieNames = {
++    "SID", "__Secure-1PSID", "__Secure-3PSID"};
++
++// B6-D10 timings and limits.
++constexpr base::TimeDelta kSignInDebounce = base::Seconds(5);
++constexpr base::TimeDelta kRecheckAfter = base::Hours(24);
++constexpr base::TimeDelta kRequestTimeout = base::Seconds(15);
++constexpr size_t kMaxListAccountsBytes = 64 * 1024;
++constexpr size_t kMaxPhotoBytes = 1024 * 1024;
++// Decoded bitmap limit: 256 x 256 x 4 bytes needs 256 KiB; Google may send
++// a larger photo, the decoder shrinks it to fit.
++constexpr uint64_t kMaxDecodedPhotoBytes = 4 * 1024 * 1024;
++
++constexpr net::NetworkTrafficAnnotationTag kListAccountsAnnotation =
++    net::DefineNetworkTrafficAnnotation("eg_google_account_list", R"(
++        semantics {
++          sender: "Xenon Google account"
++          description:
++            "Reads which Google account the profile is signed in to on the "
++            "web (name, email, photo URL), so Xenon can show it on the "
++            "profile, without Chrome sign-in or an API key."
++          trigger:
++            "A Google session cookie is added to the profile (a web "
++            "sign-in), at most once a day at start while such a cookie "
++            "exists, and when the user turns the setting on."
++          internal {
++            contacts {
++              owners: "xenon-team"
++            }
++          }
++          user_data {
++            type: CREDENTIALS
++          }
++          data:
++            "The profile's own Google cookies, as when the user opens "
++            "accounts.google.com. Nothing else."
++          destination: GOOGLE_OWNED_SERVICE
++          legacy_api_url: "https://accounts.google.com/ListAccounts"
++          last_reviewed: "2027-01-02"
++        }
++        policy {
++          cookies_allowed: YES
++          cookies_store: "user"
++          setting:
++            "Settings > Xenon > 'Use my Google account name and photo' "
++            "(on by default). No request without a Google session cookie."
++          policy_exception_justification: "Not implemented."
++        })");
++
++constexpr net::NetworkTrafficAnnotationTag kPhotoAnnotation =
++    net::DefineNetworkTrafficAnnotation("eg_google_account_photo", R"(
++        semantics {
++          sender: "Xenon Google account"
++          description:
++            "Downloads the profile photo of the profile's Google account "
++            "(the URL ListAccounts named) to use it as the profile avatar."
++          trigger:
++            "After ListAccounts returns a new photo URL, or the profile has "
++            "no photo yet, unless the user picked their own avatar."
++          internal {
++            contacts {
++              owners: "xenon-team"
++            }
++          }
++          user_data {
++            type: NONE
++          }
++          data: "None: the photo URL only, no cookies."
++          destination: GOOGLE_OWNED_SERVICE
++          legacy_api_url: "https://lh3.googleusercontent.com"
++          last_reviewed: "2027-01-02"
++        }
++        policy {
++          cookies_allowed: NO
++          setting:
++            "Settings > Xenon > 'Use my Google account name and photo' "
++            "(on by default)."
++          policy_exception_justification: "Not implemented."
++        })");
++
++bool IsSessionCookieName(std::string_view name) {
++  for (std::string_view session_name : kSessionCookieNames) {
++    if (name == session_name) {
++      return true;
++    }
++  }
++  return false;
++}
++
++ProfileAttributesEntry* FindEntry(const base::FilePath& profile_path) {
++  if (!g_browser_process || !g_browser_process->profile_manager()) {
++    return nullptr;
++  }
++  return g_browser_process->profile_manager()
++      ->GetProfileAttributesStorage()
++      .GetProfileAttributesWithPath(profile_path);
++}
++
++}  // namespace
++
++EgGoogleAccountService::Observer::~Observer() = default;
++
++EgGoogleAccountService::EgGoogleAccountService(Profile* profile)
++    : profile_(profile), profile_path_(profile->GetPath()) {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  pref_registrar_.Init(profile_->GetPrefs());
++  pref_registrar_.Add(
++      pref_names::kGoogleAccountEnabled,
++      base::BindRepeating(&EgGoogleAccountService::OnEnabledChanged,
++                          base::Unretained(this)));
++  if (g_browser_process && g_browser_process->profile_manager()) {
++    storage_observation_.Observe(
++        &g_browser_process->profile_manager()->GetProfileAttributesStorage());
++  }
++
++  // Why read the avatar now: ProfileManager adds the attributes entry of a
++  // new profile after its services; for such a profile the first avatar
++  // notification sets the baseline instead.
++  last_avatar_state_ = ReadAvatarState();
++  PrefService* const local_state = GetLocalState();
++  const ProfileAttributesEntry* const entry = FindEntry(profile_path_);
++  if (local_state && entry) {
++    const std::string id = entry->GetEgProfileId();
++    // Why: a custom photo from before build 6, or one Xenon did not set, is
++    // the user's own; B6-D10 never replaces it.
++    if (entry->IsUsingCustomAvatar() &&
++        GetMetaString(*local_state, id, kAvatarSourceKey).empty()) {
++      SetMetaString(*local_state, id, kAvatarSourceKey, kAvatarSourceUser);
++    }
++  }
++
++  // The cookie check is local (no network); it also answers the sign-in
++  // prompt (B6-D11) when the setting is off.
++  CheckSessionCookies(AfterCookieCheck::kRefreshIfStale);
++  if (IsEnabled()) {
++    StartListening();
++  }
++}
++
++EgGoogleAccountService::~EgGoogleAccountService() = default;
++
++// static
++EgGoogleAccountService* EgGoogleAccountService::Get(Profile* profile) {
++  return EgGoogleAccountServiceFactory::GetForProfile(profile);
++}
++
++void EgGoogleAccountService::Shutdown() {
++  StopListening();
++  storage_observation_.Reset();
++  pref_registrar_.RemoveAll();
++  session_waiters_.clear();
++  weak_factory_.InvalidateWeakPtrs();
++}
++
++void EgGoogleAccountService::RefreshNow() {
++  if (!IsEnabled()) {
++    return;
++  }
++  if (has_session_.value_or(false)) {
++    StartListAccounts();
++    return;
++  }
++  if (!has_session_.has_value()) {
++    CheckSessionCookies(AfterCookieCheck::kRefreshIfSession);
++  }
++}
++
++bool EgGoogleAccountService::HasGoogleSession() const {
++  return has_session_.value_or(false);
++}
++
++void EgGoogleAccountService::WhenSessionKnown(base::OnceClosure done) {
++  if (has_session_.has_value()) {
++    std::move(done).Run();
++    return;
++  }
++  session_waiters_.push_back(std::move(done));
++  if (!cookie_check_running_) {
++    CheckSessionCookies(AfterCookieCheck::kNothing);
++  }
++}
++
++bool EgGoogleAccountService::ShouldPromptSignIn() const {
++  if (!has_session_.has_value() || *has_session_) {
++    return false;
++  }
++  PrefService* const local_state = GetLocalState();
++  const std::string id = GetEgProfileId();
++  if (!local_state || id.empty()) {
++    return false;
++  }
++  const GoogleAccountMeta meta = ReadGoogleAccountMeta(*local_state, id);
++  return !meta.signin_prompted && !meta.email.empty() &&
++         !GetMetaString(*local_state, id, kImportedFromKey).empty();
++}
++
++void EgGoogleAccountService::MarkSignInPrompted() {
++  PrefService* const local_state = GetLocalState();
++  if (local_state) {
++    SetMetaBool(*local_state, GetEgProfileId(), kSigninPromptedKey, true);
++  }
++}
++
++std::string EgGoogleAccountService::GetSignInUrl() const {
++  PrefService* const local_state = GetLocalState();
++  if (!local_state) {
++    return std::string();
++  }
++  return BuildServiceLoginUrl(
++      GetMetaString(*local_state, GetEgProfileId(), kGoogleEmailKey));
++}
++
++void EgGoogleAccountService::AddObserver(Observer* observer) {
++  observers_.AddObserver(observer);
++}
++
++void EgGoogleAccountService::RemoveObserver(Observer* observer) {
++  observers_.RemoveObserver(observer);
++}
++
++bool EgGoogleAccountService::IsEnabled() const {
++  return profile_->GetPrefs()->GetBoolean(pref_names::kGoogleAccountEnabled);
++}
++
++void EgGoogleAccountService::OnEnabledChanged() {
++  if (!IsEnabled()) {
++    StopListening();
++    return;
++  }
++  StartListening();
++  CheckSessionCookies(AfterCookieCheck::kRefreshIfSession);
++}
++
++void EgGoogleAccountService::StartListening() {
++  if (cookie_receiver_.is_bound()) {
++    return;
++  }
++  network::mojom::CookieManager* const cookie_manager =
++      profile_->GetDefaultStoragePartition()
++          ->GetCookieManagerForBrowserProcess();
++  if (!cookie_manager) {
++    return;
++  }
++  cookie_manager->AddCookieChangeListener(
++      GURL(kGoogleAccountsUrl), /*name=*/std::nullopt,
++      cookie_receiver_.BindNewPipeAndPassRemote());
++  cookie_receiver_.set_disconnect_handler(
++      base::BindOnce(&EgGoogleAccountService::OnCookieListenerDisconnected,
++                     base::Unretained(this)));
++}
++
++void EgGoogleAccountService::StopListening() {
++  cookie_receiver_.reset();
++  refresh_timer_.Stop();
++  list_loader_.reset();
++  photo_loader_.reset();
++}
++
++void EgGoogleAccountService::OnCookieListenerDisconnected() {
++  // Why: the network service restarted; listen on the new one.
++  cookie_receiver_.reset();
++  if (IsEnabled()) {
++    StartListening();
++  }
++}
++
++void EgGoogleAccountService::OnCookieChange(
++    const net::CookieChangeInfo& change) {
++  if (!IsSessionCookieName(change.cookie.Name())) {
++    return;
++  }
++  switch (change.cause) {
++    case net::CookieChangeCause::INSERTED: {
++      const bool had_session = has_session_.value_or(false);
++      has_session_ = true;
++      // Why only without a session before: Google also re-sets its cookies
++      // while signed in; only a sign-in (B6-D10) is worth a ListAccounts.
++      if (!had_session) {
++        // Why a debounce: a sign-in sets the three session cookies and more
++        // in one burst; one ListAccounts after it is enough.
++        refresh_timer_.Start(
++            FROM_HERE, kSignInDebounce,
++            base::BindOnce(&EgGoogleAccountService::RefreshNow,
++                           weak_factory_.GetWeakPtr()));
++      }
++      return;
++    }
++    case net::CookieChangeCause::OVERWRITE:
++    case net::CookieChangeCause::INSERTED_NO_CHANGE_OVERWRITE:
++    case net::CookieChangeCause::INSERTED_NO_VALUE_CHANGE_OVERWRITE:
++      // The cookie is replaced, not gone.
++      return;
++    case net::CookieChangeCause::EXPLICIT:
++    case net::CookieChangeCause::UNKNOWN_DELETION:
++    case net::CookieChangeCause::EXPIRED:
++    case net::CookieChangeCause::EVICTED:
++    case net::CookieChangeCause::EXPIRED_OVERWRITE:
++      // A sign-out or expiry: learn whether any session cookie is left.
++      CheckSessionCookies(AfterCookieCheck::kNothing);
++      return;
++  }
++}
++
++void EgGoogleAccountService::CheckSessionCookies(AfterCookieCheck after) {
++  network::mojom::CookieManager* const cookie_manager =
++      profile_->GetDefaultStoragePartition()
++          ->GetCookieManagerForBrowserProcess();
++  if (!cookie_manager) {
++    return;
++  }
++  cookie_check_running_ = true;
++  cookie_manager->GetCookieList(
++      GURL(kGoogleAccountsUrl), net::CookieOptions::MakeAllInclusive(),
++      net::CookiePartitionKeyCollection(),
++      base::BindOnce(&EgGoogleAccountService::OnSessionCookies,
++                     weak_factory_.GetWeakPtr(), after));
++}
++
++void EgGoogleAccountService::OnSessionCookies(
++    AfterCookieCheck after,
++    const net::CookieAccessResultList& cookies,
++    const net::CookieAccessResultList& excluded) {
++  cookie_check_running_ = false;
++  bool found = false;
++  for (const net::CookieWithAccessResult& cookie : cookies) {
++    if (IsSessionCookieName(cookie.cookie.Name())) {
++      found = true;
++      break;
++    }
++  }
++  has_session_ = found;
++  VLOG(1) << "EG Google account: session cookie " << (found ? "yes" : "no");
++
++  std::vector<base::OnceClosure> waiters;
++  waiters.swap(session_waiters_);
++  for (base::OnceClosure& waiter : waiters) {
++    std::move(waiter).Run();
++  }
++
++  if (!found || !IsEnabled() || after == AfterCookieCheck::kNothing) {
++    return;
++  }
++  if (after == AfterCookieCheck::kRefreshIfStale) {
++    PrefService* const local_state = GetLocalState();
++    if (!local_state) {
++      return;
++    }
++    const base::Time checked_at =
++        ReadGoogleAccountMeta(*local_state, GetEgProfileId()).checked_at;
++    if (!checked_at.is_null() &&
++        base::Time::Now() - checked_at < kRecheckAfter &&
++        checked_at <= base::Time::Now()) {
++      return;
++    }
++  }
++  StartListAccounts();
++}
++
++void EgGoogleAccountService::StartListAccounts() {
++  if (list_loader_ || !IsEnabled()) {
++    return;
++  }
++  // Why: a temporary profile gets no Google account data (its entry may
++  // have been added after the factory looked).
++  const ProfileAttributesEntry* const entry = FindEntry(profile_path_);
++  if (!entry || entry->IsEphemeral()) {
++    return;
++  }
++  refresh_timer_.Stop();
++  const GURL url(kListAccountsUrl);
++  auto request = std::make_unique<network::ResourceRequest>();
++  request->url = url;
++  request->method = "GET";
++  // Why include: ListAccounts answers from the profile's own Google cookies,
++  // sent first-party as when the user opens accounts.google.com.
++  request->credentials_mode = network::mojom::CredentialsMode::kInclude;
++  request->site_for_cookies = net::SiteForCookies::FromUrl(url);
++  request->request_initiator = url::Origin::Create(url);
++  request->load_flags = net::LOAD_DISABLE_CACHE;
++  list_loader_ = network::SimpleURLLoader::Create(std::move(request),
++                                                  kListAccountsAnnotation);
++  list_loader_->SetTimeoutDuration(kRequestTimeout);
++  list_loader_->DownloadToString(
++      profile_->GetDefaultStoragePartition()
++          ->GetURLLoaderFactoryForBrowserProcess()
++          .get(),
++      base::BindOnce(&EgGoogleAccountService::OnListAccountsDone,
++                     weak_factory_.GetWeakPtr()),
++      kMaxListAccountsBytes);
++}
++
++void EgGoogleAccountService::OnListAccountsDone(
++    std::optional<std::string> body) {
++  list_loader_.reset();
++  // Failures keep the old data; the next trigger tries again (B6-D10).
++  if (!body) {
++    VLOG(1) << "EG Google account: ListAccounts failed";
++    return;
++  }
++  PrefService* const local_state = GetLocalState();
++  ProfileAttributesEntry* const entry = FindEntry(profile_path_);
++  if (!local_state || !entry) {
++    return;
++  }
++  const std::string id = entry->GetEgProfileId();
++  if (id.empty()) {
++    return;
++  }
++  SetCheckedAt(*local_state, id, base::Time::Now());
++  const std::optional<ListedGoogleAccount> account =
++      ParseFirstListedAccount(*body);
++  if (!account) {
++    return;
++  }
++
++  const GoogleAccountMeta old_meta = ReadGoogleAccountMeta(*local_state, id);
++  // Why keep the given name only for the same email: it came from the
++  // Chrome import of that account; ListAccounts has none.
++  const std::string given_name =
++      old_meta.email == account->email ? old_meta.given_name : std::string();
++  WriteGoogleIdentity(*local_state, id, account->email, account->name,
++                      given_name);
++  const bool photo_changed = old_meta.photo_url != account->photo_url;
++  SetMetaString(*local_state, id, kGooglePhotoUrlKey, account->photo_url);
++
++  // B6-D10: the name only while the profile still has a default name, so an
++  // imported or renamed profile keeps its own.
++  if (!account->name.empty() && entry->IsUsingDefaultName()) {
++    entry->SetLocalProfileName(base::UTF8ToUTF16(account->name),
++                               /*is_default_name=*/false);
++  }
++
++  if (old_meta.email != account->email || old_meta.name != account->name ||
++      photo_changed) {
++    NotifyChanged();
++  }
++
++  if (account->photo_url.empty() ||
++      GetMetaString(*local_state, id, kAvatarSourceKey) == kAvatarSourceUser) {
++    return;
++  }
++  if (photo_changed || !entry->IsUsingCustomAvatar()) {
++    StartPhotoDownload(account->photo_url);
++  }
++}
++
++void EgGoogleAccountService::StartPhotoDownload(const std::string& photo_url) {
++  if (photo_loader_) {
++    return;
++  }
++  auto request = std::make_unique<network::ResourceRequest>();
++  request->url = GURL(photo_url);
++  request->method = "GET";
++  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
++  photo_loader_ =
++      network::SimpleURLLoader::Create(std::move(request), kPhotoAnnotation);
++  photo_loader_->SetTimeoutDuration(kRequestTimeout);
++  photo_loader_->DownloadToString(
++      profile_->GetDefaultStoragePartition()
++          ->GetURLLoaderFactoryForBrowserProcess()
++          .get(),
++      base::BindOnce(&EgGoogleAccountService::OnPhotoDownloaded,
++                     weak_factory_.GetWeakPtr(), photo_url),
++      kMaxPhotoBytes);
++}
++
++void EgGoogleAccountService::OnPhotoDownloaded(
++    const std::string& photo_url,
++    std::optional<std::string> body) {
++  photo_loader_.reset();
++  if (!body || body->empty()) {
++    VLOG(1) << "EG Google account: photo download failed";
++    return;
++  }
++  // Why the isolated decoder: the bytes come from the network; they are
++  // decoded in the sandboxed data decoder, never in the browser process.
++  data_decoder::DecodeImageIsolated(
++      base::as_byte_span(*body), data_decoder::mojom::ImageCodec::kDefault,
++      /*shrink_to_fit=*/true, kMaxDecodedPhotoBytes,
++      /*desired_image_frame_size=*/gfx::Size(),
++      base::BindOnce(&EgGoogleAccountService::OnPhotoDecoded,
++                     weak_factory_.GetWeakPtr(), photo_url));
++}
++
++void EgGoogleAccountService::OnPhotoDecoded(const std::string& photo_url,
++                                            const SkBitmap& bitmap) {
++  if (bitmap.isNull() || bitmap.drawsNothing()) {
++    VLOG(1) << "EG Google account: photo did not decode";
++    return;
++  }
++  PrefService* const local_state = GetLocalState();
++  const std::string id = GetEgProfileId();
++  if (!local_state || id.empty() || !IsEnabled()) {
++    return;
++  }
++  // Why check again: the account or the user's choice may have changed while
++  // the photo was on its way.
++  if (GetMetaString(*local_state, id, kGooglePhotoUrlKey) != photo_url ||
++      GetMetaString(*local_state, id, kAvatarSourceKey) == kAvatarSourceUser) {
++    return;
++  }
++  SetGoogleAvatar(profile_, gfx::Image::CreateFrom1xBitmap(bitmap));
++}
++
++void EgGoogleAccountService::OnProfileAvatarChanged(
++    const base::FilePath& profile_path) {
++  CheckAvatarChange(profile_path);
++}
++
++void EgGoogleAccountService::OnProfileHighResAvatarLoaded(
++    const base::FilePath& profile_path) {
++  CheckAvatarChange(profile_path);
++}
++
++std::optional<EgGoogleAccountService::AvatarState>
++EgGoogleAccountService::ReadAvatarState() const {
++  const ProfileAttributesEntry* const entry = FindEntry(profile_path_);
++  if (!entry) {
++    return std::nullopt;
++  }
++  AvatarState state;
++  state.icon_index = entry->GetAvatarIconIndex();
++  state.using_default = entry->IsUsingDefaultAvatar();
++  state.using_custom = entry->IsUsingCustomAvatar();
++  return state;
++}
++
++void EgGoogleAccountService::CheckAvatarChange(
++    const base::FilePath& profile_path) {
++  if (profile_path != profile_path_) {
++    return;
++  }
++  const ProfileAttributesEntry* const entry = FindEntry(profile_path_);
++  PrefService* const local_state = GetLocalState();
++  const std::optional<AvatarState> now = ReadAvatarState();
++  if (!entry || !local_state || !now) {
++    return;
++  }
++  const std::optional<AvatarState> before = last_avatar_state_;
++  last_avatar_state_ = now;
++  const std::string id = entry->GetEgProfileId();
++
++  // The custom picture, when loaded. Asking for it starts the load, whose
++  // end notifies OnProfileHighResAvatarLoaded.
++  const gfx::Image* const custom =
++      now->using_custom ? entry->GetCustomAvatarPicture() : nullptr;
++
++  // Our own write (SetGoogleAvatar): its notifications are ours until the
++  // picture with the token's hash shows, which ends the write.
++  if (const PendingAvatarWrite* token = FindPendingAvatarWrite(profile_path_)) {
++    if (custom && HashAvatarPng(*custom) == token->png_sha256) {
++      ClearPendingAvatarWrite(profile_path_);
++    }
++    return;
++  }
++
++  const std::string source = GetMetaString(*local_state, id, kAvatarSourceKey);
++  if (source == kAvatarSourceUser) {
++    return;
++  }
++  // No baseline yet (a new profile's entry came after the service).
++  if (!before) {
++    return;
++  }
++  bool user_change = *before != *now;
++  if (!user_change && source == kAvatarSourceGoogle && custom) {
++    const std::string ours =
++        GetMetaString(*local_state, id, kGoogleAvatarSha256Key);
++    user_change = !ours.empty() && HashAvatarPng(*custom) != ours;
++  }
++  if (user_change) {
++    VLOG(1) << "EG Google account: avatar changed by the user";
++    SetMetaString(*local_state, id, kAvatarSourceKey, kAvatarSourceUser);
++  }
++}
++
++std::string EgGoogleAccountService::GetEgProfileId() const {
++  const ProfileAttributesEntry* const entry = FindEntry(profile_path_);
++  return entry ? entry->GetEgProfileId() : std::string();
++}
++
++PrefService* EgGoogleAccountService::GetLocalState() const {
++  return g_browser_process ? g_browser_process->local_state() : nullptr;
++}
++
++void EgGoogleAccountService::NotifyChanged() {
++  for (Observer& observer : observers_) {
++    observer.OnGoogleAccountChanged();
++  }
++}
++
++}  // namespace eg::google_account
+--- /dev/null
++++ b/chrome/browser/eg/google_account/eg_google_account_service.h
+@@ -0,0 +1,169 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) Google account of a profile (B6-D10, R2): without Chrome sign-in
++// or API keys, reads the profile's Google account name, email and photo from
++// https://accounts.google.com/ListAccounts with the profile's own cookies and
++// keeps them in EgProfileMeta; sets the photo as the profile avatar unless
++// the user picked one. One service per regular profile; none for incognito,
++// guest, system or temporary profiles.
++//
++// Requests: only while eg.google_account.enabled is on and the profile has a
++// Google session cookie; after a sign-in (a session cookie is added, 5 s
++// debounce), at start when the last check is over a day old, and when the
++// setting is turned on. No polling.
++
++#ifndef CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_GOOGLE_ACCOUNT_SERVICE_H_
++#define CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_GOOGLE_ACCOUNT_SERVICE_H_
++
++#include <stddef.h>
++
++#include <memory>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/functional/callback_forward.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/observer_list.h"
++#include "base/observer_list_types.h"
++#include "base/scoped_observation.h"
++#include "base/timer/timer.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "components/keyed_service/core/keyed_service.h"
++#include "components/prefs/pref_change_registrar.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "net/cookies/canonical_cookie.h"
++#include "services/network/public/mojom/cookie_manager.mojom.h"
++
++class PrefService;
++class Profile;
++class SkBitmap;
++
++namespace network {
++class SimpleURLLoader;
++}  // namespace network
++
++namespace eg::google_account {
++
++class EgGoogleAccountService : public KeyedService,
++                               public network::mojom::CookieChangeListener,
++                               public ProfileAttributesStorage::Observer {
++ public:
++  class Observer : public base::CheckedObserver {
++   public:
++    // The email, name or photo URL in EgProfileMeta changed.
++    virtual void OnGoogleAccountChanged() {}
++
++   protected:
++    ~Observer() override;
++  };
++
++  explicit EgGoogleAccountService(Profile* profile);
++  EgGoogleAccountService(const EgGoogleAccountService&) = delete;
++  EgGoogleAccountService& operator=(const EgGoogleAccountService&) = delete;
++  ~EgGoogleAccountService() override;
++
++  // The service of `profile`, or nullptr (incognito, guest, system,
++  // temporary profiles).
++  static EgGoogleAccountService* Get(Profile* profile);
++
++  // Reads ListAccounts now if the setting is on and a session cookie exists
++  // (checks the cookies first when not known yet).
++  void RefreshNow();
++
++  // True once the cookie check found a Google session cookie. False while
++  // unknown; see WhenSessionKnown().
++  bool HasGoogleSession() const;
++  // Runs `done` once the first cookie check finished (at once when it has).
++  void WhenSessionKnown(base::OnceClosure done);
++
++  // B6-D11: an imported profile with an email, no Google session cookie and
++  // no sign-in tab opened yet. False while the cookie check is pending.
++  bool ShouldPromptSignIn() const;
++  // Stores signin_prompted = true: the tab never opens again.
++  void MarkSignInPrompted();
++  // The sign-in tab URL for this profile's email (BuildServiceLoginUrl), or
++  // "".
++  std::string GetSignInUrl() const;
++
++  void AddObserver(Observer* observer);
++  void RemoveObserver(Observer* observer);
++
++  // KeyedService:
++  void Shutdown() override;
++
++ private:
++  // The avatar fields Chromium shows from; a change we did not make marks
++  // the avatar as the user's (B6-D10).
++  struct AvatarState {
++    bool operator==(const AvatarState&) const = default;
++    size_t icon_index = 0;
++    bool using_default = true;
++    bool using_custom = false;
++    // No GAIA flag: IsUsingGAIAPicture() is partly computed (it can flip
++    // when a GAIA file loads), which would look like a user change.
++  };
++
++  enum class AfterCookieCheck {
++    kNothing,
++    // Refresh if there is a session and the last check is over a day old.
++    kRefreshIfStale,
++    // Refresh if there is a session.
++    kRefreshIfSession,
++  };
++
++  // network::mojom::CookieChangeListener:
++  void OnCookieChange(const net::CookieChangeInfo& change) override;
++
++  // ProfileAttributesStorage::Observer:
++  void OnProfileAvatarChanged(const base::FilePath& profile_path) override;
++  void OnProfileHighResAvatarLoaded(
++      const base::FilePath& profile_path) override;
++
++  bool IsEnabled() const;
++  void OnEnabledChanged();
++  void StartListening();
++  void StopListening();
++  void OnCookieListenerDisconnected();
++  void CheckSessionCookies(AfterCookieCheck after);
++  void OnSessionCookies(AfterCookieCheck after,
++                        const net::CookieAccessResultList& cookies,
++                        const net::CookieAccessResultList& excluded);
++  void StartListAccounts();
++  void OnListAccountsDone(std::optional<std::string> body);
++  void StartPhotoDownload(const std::string& photo_url);
++  void OnPhotoDownloaded(const std::string& photo_url,
++                         std::optional<std::string> body);
++  void OnPhotoDecoded(const std::string& photo_url, const SkBitmap& bitmap);
++  void CheckAvatarChange(const base::FilePath& profile_path);
++  std::optional<AvatarState> ReadAvatarState() const;
++  std::string GetEgProfileId() const;
++  PrefService* GetLocalState() const;
++  void NotifyChanged();
++
++  const raw_ptr<Profile> profile_;
++  const base::FilePath profile_path_;
++  PrefChangeRegistrar pref_registrar_;
++  mojo::Receiver<network::mojom::CookieChangeListener> cookie_receiver_{this};
++  base::ScopedObservation<ProfileAttributesStorage,
++                          ProfileAttributesStorage::Observer>
++      storage_observation_{this};
++  // The 5 s debounce after a sign-in.
++  base::OneShotTimer refresh_timer_;
++  std::unique_ptr<network::SimpleURLLoader> list_loader_;
++  std::unique_ptr<network::SimpleURLLoader> photo_loader_;
++  std::optional<bool> has_session_;
++  bool cookie_check_running_ = false;
++  std::vector<base::OnceClosure> session_waiters_;
++  std::optional<AvatarState> last_avatar_state_;
++  base::ObserverList<Observer> observers_;
++  base::WeakPtrFactory<EgGoogleAccountService> weak_factory_{this};
++};
++
++}  // namespace eg::google_account
++
++#endif  // CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_GOOGLE_ACCOUNT_SERVICE_H_
+--- /dev/null
++++ b/chrome/browser/eg/google_account/eg_google_account_service_factory.cc
+@@ -0,0 +1,84 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/google_account/eg_google_account_service_factory.h"
++
++#include "base/files/file_path.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/google_account/eg_google_account_service.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/profiles/profile_selections.h"
++#include "components/keyed_service/core/keyed_service.h"
++#include "content/public/browser/browser_context.h"
++
++namespace eg::google_account {
++
++namespace {
++
++// True for a temporary (ephemeral) profile whose attributes entry exists.
++// A brand-new profile's entry may come after its services; the service then
++// checks IsEphemeral() again before any request.
++bool IsTemporaryProfile(const Profile* profile) {
++  if (!g_browser_process || !g_browser_process->profile_manager()) {
++    return false;
++  }
++  const ProfileAttributesEntry* const entry =
++      g_browser_process->profile_manager()
++          ->GetProfileAttributesStorage()
++          .GetProfileAttributesWithPath(profile->GetPath());
++  return entry && entry->IsEphemeral();
++}
++
++}  // namespace
++
++// static
++EgGoogleAccountServiceFactory* EgGoogleAccountServiceFactory::GetInstance() {
++  static base::NoDestructor<EgGoogleAccountServiceFactory> instance;
++  return instance.get();
++}
++
++// static
++EgGoogleAccountService* EgGoogleAccountServiceFactory::GetForProfile(
++    Profile* profile) {
++  if (!profile) {
++    return nullptr;
++  }
++  return static_cast<EgGoogleAccountService*>(
++      GetInstance()->GetServiceForBrowserContext(profile, /*create=*/true));
++}
++
++EgGoogleAccountServiceFactory::EgGoogleAccountServiceFactory()
++    : ProfileKeyedServiceFactory("EgGoogleAccountService",
++                                 ProfileSelections::BuildForRegularProfile()) {}
++
++EgGoogleAccountServiceFactory::~EgGoogleAccountServiceFactory() = default;
++
++bool EgGoogleAccountServiceFactory::ServiceIsCreatedWithBrowserContext()
++    const {
++  // Why at profile start: the cookie listener must see the sign-in, and the
++  // daily check runs at start.
++  return true;
++}
++
++bool EgGoogleAccountServiceFactory::ServiceIsNULLWhileTesting() const {
++  // Why: unit and browser tests have no Google cookies and must not reach
++  // the network.
++  return true;
++}
++
++std::unique_ptr<KeyedService>
++EgGoogleAccountServiceFactory::BuildServiceInstanceForBrowserContext(
++    content::BrowserContext* context) const {
++  Profile* const profile = Profile::FromBrowserContext(context);
++  if (!profile || profile->IsGuestSession() || profile->IsSystemProfile() ||
++      IsTemporaryProfile(profile)) {
++    return nullptr;
++  }
++  return std::make_unique<EgGoogleAccountService>(profile);
++}
++
++}  // namespace eg::google_account
+--- /dev/null
++++ b/chrome/browser/eg/google_account/eg_google_account_service_factory.h
+@@ -0,0 +1,51 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_GOOGLE_ACCOUNT_SERVICE_FACTORY_H_
++#define CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_GOOGLE_ACCOUNT_SERVICE_FACTORY_H_
++
++#include <memory>
++
++#include "base/no_destructor.h"
++#include "chrome/browser/profiles/profile_keyed_service_factory.h"
++
++class KeyedService;
++class Profile;
++
++namespace content {
++class BrowserContext;
++}  // namespace content
++
++namespace eg::google_account {
++
++class EgGoogleAccountService;
++
++// Makes one EgGoogleAccountService per regular profile, with the profile
++// (B6-D10). None for incognito, guest, system and temporary profiles.
++class EgGoogleAccountServiceFactory : public ProfileKeyedServiceFactory {
++ public:
++  static EgGoogleAccountServiceFactory* GetInstance();
++  static EgGoogleAccountService* GetForProfile(Profile* profile);
++
++  EgGoogleAccountServiceFactory(const EgGoogleAccountServiceFactory&) =
++      delete;
++  EgGoogleAccountServiceFactory& operator=(
++      const EgGoogleAccountServiceFactory&) = delete;
++
++ private:
++  friend class base::NoDestructor<EgGoogleAccountServiceFactory>;
++
++  EgGoogleAccountServiceFactory();
++  ~EgGoogleAccountServiceFactory() override;
++
++  // BrowserContextKeyedServiceFactory:
++  bool ServiceIsCreatedWithBrowserContext() const override;
++  bool ServiceIsNULLWhileTesting() const override;
++  std::unique_ptr<KeyedService> BuildServiceInstanceForBrowserContext(
++      content::BrowserContext* context) const override;
++};
++
++}  // namespace eg::google_account
++
++#endif  // CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_GOOGLE_ACCOUNT_SERVICE_FACTORY_H_
+--- /dev/null
++++ b/chrome/browser/eg/google_account/eg_google_account_unittest.cc
+@@ -0,0 +1,247 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Tests for the ListAccounts parser and the Google account fields of
++// EgProfileMeta (B6-D10, D11). Pure: no browser, no network.
++
++#include <optional>
++#include <string>
++
++#include "base/time/time.h"
++#include "base/values.h"
++#include "chrome/browser/eg/google_account/eg_google_account_meta.h"
++#include "chrome/browser/eg/google_account/eg_list_accounts_parser.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/pref_registry_simple.h"
++#include "components/prefs/scoped_user_pref_update.h"
++#include "components/prefs/testing_pref_service.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace eg::google_account {
++
++namespace {
++
++constexpr char kGoodReply[] =
++    R"(["gaia.l.a.r",[["gaia.l.a",1,"Asha Rao","asha@example.com",)"
++    R"("https://lh3.googleusercontent.com/a/ACg8ocK=s48-c",1,1,0,null,1,)"
++    R"("1234567890",null,null,null,0],)"
++    R"(["gaia.l.a",1,"Second","second@example.com",)"
++    R"("https://lh3.googleusercontent.com/a/B=s48-c",1,1,0,null,1,"42"]]])";
++
++// --- ParseFirstListedAccount ---
++
++TEST(EgListAccountsParserTest, GoodReplyGivesTheFirstAccount) {
++  const std::optional<ListedGoogleAccount> account =
++      ParseFirstListedAccount(kGoodReply);
++  ASSERT_TRUE(account);
++  EXPECT_EQ("Asha Rao", account->name);
++  EXPECT_EQ("asha@example.com", account->email);
++  EXPECT_EQ("https://lh3.googleusercontent.com/a/ACg8ocK=s256-c",
++            account->photo_url);
++}
++
++TEST(EgListAccountsParserTest, XssiPrefixIsSkipped) {
++  const std::string reply = std::string(")]}'\n") + kGoodReply;
++  const std::optional<ListedGoogleAccount> account =
++      ParseFirstListedAccount(reply);
++  ASSERT_TRUE(account);
++  EXPECT_EQ("asha@example.com", account->email);
++}
++
++TEST(EgListAccountsParserTest, MissingNameIsEmpty) {
++  const std::optional<ListedGoogleAccount> account = ParseFirstListedAccount(
++      R"(["gaia.l.a.r",[["gaia.l.a",1,null,"a@b.com",)"
++      R"("https://lh3.googleusercontent.com/x=s48-c"]]])");
++  ASSERT_TRUE(account);
++  EXPECT_EQ("", account->name);
++  EXPECT_EQ("a@b.com", account->email);
++  EXPECT_EQ("https://lh3.googleusercontent.com/x=s256-c", account->photo_url);
++}
++
++TEST(EgListAccountsParserTest, MissingPhotoIsEmpty) {
++  // The entry ends right after the email: [4] does not exist.
++  const std::optional<ListedGoogleAccount> account = ParseFirstListedAccount(
++      R"(["gaia.l.a.r",[["gaia.l.a",1,"Name","a@b.com"]]])");
++  ASSERT_TRUE(account);
++  EXPECT_EQ("Name", account->name);
++  EXPECT_EQ("", account->photo_url);
++}
++
++TEST(EgListAccountsParserTest, NonStringFieldsAreEmpty) {
++  const std::optional<ListedGoogleAccount> account = ParseFirstListedAccount(
++      R"(["gaia.l.a.r",[["gaia.l.a",1,7,"a@b.com",{"x":1}]]])");
++  ASSERT_TRUE(account);
++  EXPECT_EQ("", account->name);
++  EXPECT_EQ("a@b.com", account->email);
++  EXPECT_EQ("", account->photo_url);
++}
++
++TEST(EgListAccountsParserTest, NonStringEmailEntryIsSkipped) {
++  const std::optional<ListedGoogleAccount> account = ParseFirstListedAccount(
++      R"(["gaia.l.a.r",[["gaia.l.a",1,"X",5],)"
++      R"(["gaia.l.a",1,"Y","y@b.com"]]])");
++  ASSERT_TRUE(account);
++  EXPECT_EQ("y@b.com", account->email);
++}
++
++TEST(EgListAccountsParserTest, EmailWithoutAtIsSkipped) {
++  EXPECT_FALSE(ParseFirstListedAccount(
++      R"(["gaia.l.a.r",[["gaia.l.a",1,"Name","not-an-email"]]])"));
++}
++
++TEST(EgListAccountsParserTest, SignedOutEntryIsSkipped) {
++  const std::optional<ListedGoogleAccount> account = ParseFirstListedAccount(
++      R"(["gaia.l.a.r",[["gaia.l.a",1,"Old","old@b.com",null,1,1,0,null,)"
++      R"(1,"1",null,null,null,1],["gaia.l.a",1,"New","new@b.com"]]])");
++  ASSERT_TRUE(account);
++  EXPECT_EQ("new@b.com", account->email);
++}
++
++TEST(EgListAccountsParserTest, EmptyListGivesNothing) {
++  EXPECT_FALSE(ParseFirstListedAccount(R"(["gaia.l.a.r",[]])"));
++}
++
++TEST(EgListAccountsParserTest, MalformedRepliesGiveNothing) {
++  EXPECT_FALSE(ParseFirstListedAccount(""));
++  EXPECT_FALSE(ParseFirstListedAccount("not json"));
++  EXPECT_FALSE(ParseFirstListedAccount("{}"));
++  EXPECT_FALSE(ParseFirstListedAccount(R"(["gaia.l.a.r"])"));
++  EXPECT_FALSE(ParseFirstListedAccount(R"(["gaia.l.a.r",{}])"));
++  EXPECT_FALSE(ParseFirstListedAccount(")]}'"));
++}
++
++// --- SanitizePhotoUrl ---
++
++TEST(EgListAccountsParserTest, PhotoSizeIsRewrittenTo256) {
++  EXPECT_EQ("https://lh3.googleusercontent.com/a/X=s256-c",
++            SanitizePhotoUrl("https://lh3.googleusercontent.com/a/X=s96-c"));
++  EXPECT_EQ("https://lh3.googleusercontent.com/a/X=s256-c",
++            SanitizePhotoUrl("https://lh3.googleusercontent.com/a/X=s48"));
++  EXPECT_EQ(
++      "https://lh3.googleusercontent.com/-ab/AAA/s256-c/photo.jpg",
++      SanitizePhotoUrl(
++          "https://lh3.googleusercontent.com/-ab/AAA/s96-c/photo.jpg"));
++  // No size part: kept as it is.
++  EXPECT_EQ("https://lh3.googleusercontent.com/a/X",
++            SanitizePhotoUrl("https://lh3.googleusercontent.com/a/X"));
++}
++
++TEST(EgListAccountsParserTest, NonGoogleusercontentPhotoIsRejected) {
++  EXPECT_EQ("", SanitizePhotoUrl("https://evil.example/a=s48-c"));
++  EXPECT_EQ("", SanitizePhotoUrl("https://googleusercontent.com/a=s48-c"));
++  EXPECT_EQ("",
++            SanitizePhotoUrl("https://lh3.googleusercontent.com.evil.example/"
++                             "a=s48-c"));
++  EXPECT_EQ("", SanitizePhotoUrl("http://lh3.googleusercontent.com/a=s48-c"));
++  EXPECT_EQ("", SanitizePhotoUrl("javascript:alert(1)"));
++  EXPECT_EQ("", SanitizePhotoUrl(""));
++
++  const std::optional<ListedGoogleAccount> account = ParseFirstListedAccount(
++      R"(["gaia.l.a.r",[["gaia.l.a",1,"N","a@b.com","https://x.test/p"]]])");
++  ASSERT_TRUE(account);
++  EXPECT_EQ("", account->photo_url);
++}
++
++// --- BuildServiceLoginUrl ---
++
++TEST(EgListAccountsParserTest, ServiceLoginUrlEscapesTheEmail) {
++  EXPECT_EQ(
++      "https://accounts.google.com/ServiceLogin?Email=a%2Bb%40c.com"
++      "&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F",
++      BuildServiceLoginUrl("a+b@c.com"));
++  EXPECT_EQ("", BuildServiceLoginUrl(""));
++  EXPECT_EQ("", BuildServiceLoginUrl("no-at"));
++}
++
++// --- EgProfileMeta ---
++
++class EgGoogleAccountMetaTest : public testing::Test {
++ protected:
++  void SetUp() override {
++    local_state_.registry()->RegisterDictionaryPref(pref_names::kProfiles);
++  }
++
++  TestingPrefServiceSimple local_state_;
++};
++
++TEST_F(EgGoogleAccountMetaTest, ReadOfMissingProfileIsEmpty) {
++  const GoogleAccountMeta meta = ReadGoogleAccountMeta(local_state_, "p1");
++  EXPECT_EQ("", meta.email);
++  EXPECT_EQ("", meta.name);
++  EXPECT_EQ("", meta.avatar_source);
++  EXPECT_TRUE(meta.checked_at.is_null());
++  EXPECT_FALSE(meta.signin_prompted);
++  EXPECT_EQ("", ReadGoogleAccountMeta(local_state_, "").email);
++}
++
++TEST_F(EgGoogleAccountMetaTest, RoundTripKeepsOtherKeys) {
++  {
++    ScopedDictPrefUpdate update(&local_state_, pref_names::kProfiles);
++    update->EnsureDict("p1")->Set("color", "#112233");
++    update->EnsureDict("p1")->Set(kImportedFromKey, "Default");
++  }
++  WriteGoogleIdentity(local_state_, "p1", "a@b.com", "Asha", "A");
++  SetMetaString(local_state_, "p1", kGooglePhotoUrlKey,
++                "https://lh3.googleusercontent.com/a=s256-c");
++  SetMetaString(local_state_, "p1", kAvatarSourceKey, kAvatarSourceGoogle);
++  SetMetaBool(local_state_, "p1", kSigninPromptedKey, true);
++  const base::Time when = base::Time::FromMillisecondsSinceUnixEpoch(
++      1767225600000.0);  // 2026-01-01
++  SetCheckedAt(local_state_, "p1", when);
++
++  const GoogleAccountMeta meta = ReadGoogleAccountMeta(local_state_, "p1");
++  EXPECT_EQ("a@b.com", meta.email);
++  EXPECT_EQ("Asha", meta.name);
++  EXPECT_EQ("A", meta.given_name);
++  EXPECT_EQ("https://lh3.googleusercontent.com/a=s256-c", meta.photo_url);
++  EXPECT_EQ("google", meta.avatar_source);
++  EXPECT_EQ(when, meta.checked_at);
++  EXPECT_TRUE(meta.signin_prompted);
++
++  const base::DictValue* dict =
++      local_state_.GetDict(pref_names::kProfiles).FindDict("p1");
++  ASSERT_TRUE(dict);
++  EXPECT_EQ("#112233", *dict->FindString("color"));
++  EXPECT_EQ("Default", GetMetaString(local_state_, "p1", kImportedFromKey));
++}
++
++TEST_F(EgGoogleAccountMetaTest, EmptyEmailWritesNothing) {
++  WriteGoogleIdentity(local_state_, "p1", "a@b.com", "Asha", "");
++  WriteGoogleIdentity(local_state_, "p1", "", "Other", "O");
++  const GoogleAccountMeta meta = ReadGoogleAccountMeta(local_state_, "p1");
++  EXPECT_EQ("a@b.com", meta.email);
++  EXPECT_EQ("Asha", meta.name);
++  EXPECT_EQ("", meta.given_name);
++}
++
++TEST_F(EgGoogleAccountMetaTest, EmptyNameRemovesIt) {
++  WriteGoogleIdentity(local_state_, "p1", "a@b.com", "Asha", "A");
++  WriteGoogleIdentity(local_state_, "p1", "c@d.com", "", "");
++  const GoogleAccountMeta meta = ReadGoogleAccountMeta(local_state_, "p1");
++  EXPECT_EQ("c@d.com", meta.email);
++  EXPECT_EQ("", meta.name);
++  EXPECT_EQ("", meta.given_name);
++}
++
++TEST_F(EgGoogleAccountMetaTest, EmptyProfileIdIsIgnored) {
++  WriteGoogleIdentity(local_state_, "", "a@b.com", "Asha", "");
++  SetMetaString(local_state_, "", kAvatarSourceKey, kAvatarSourceUser);
++  SetMetaBool(local_state_, "", kSigninPromptedKey, true);
++  SetCheckedAt(local_state_, "", base::Time::Now());
++  EXPECT_TRUE(local_state_.GetDict(pref_names::kProfiles).empty());
++}
++
++TEST_F(EgGoogleAccountMetaTest, EmptyStringRemovesKey) {
++  SetMetaString(local_state_, "p1", kAvatarSourceKey, kAvatarSourceUser);
++  EXPECT_EQ("user", GetMetaString(local_state_, "p1", kAvatarSourceKey));
++  SetMetaString(local_state_, "p1", kAvatarSourceKey, "");
++  EXPECT_EQ("", GetMetaString(local_state_, "p1", kAvatarSourceKey));
++  EXPECT_FALSE(local_state_.GetDict(pref_names::kProfiles)
++                   .FindDict("p1")
++                   ->contains(kAvatarSourceKey));
++}
++
++}  // namespace
++
++}  // namespace eg::google_account
+--- /dev/null
++++ b/chrome/browser/eg/google_account/eg_google_avatar_setter.cc
+@@ -0,0 +1,156 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/google_account/eg_google_avatar_setter.h"
++
++#include <cstdint>
++#include <map>
++
++#include "base/containers/span.h"
++#include "base/files/file_path.h"
++#include "base/memory/ref_counted_memory.h"
++#include "base/no_destructor.h"
++#include "base/strings/string_number_conversions.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/google_account/eg_google_account_meta.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_avatar_icon_util.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/common/pref_names.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/browser_thread.h"
++#include "crypto/sha2.h"
++#include "ui/gfx/image/image.h"
++
++namespace eg::google_account {
++
++namespace {
++
++std::map<base::FilePath, PendingAvatarWrite>& PendingWrites() {
++  static base::NoDestructor<std::map<base::FilePath, PendingAvatarWrite>>
++      writes;
++  return *writes;
++}
++
++ProfileAttributesEntry* FindEntry(const base::FilePath& profile_path) {
++  if (!g_browser_process || !g_browser_process->profile_manager()) {
++    return nullptr;
++  }
++  return g_browser_process->profile_manager()
++      ->GetProfileAttributesStorage()
++      .GetProfileAttributesWithPath(profile_path);
++}
++
++}  // namespace
++
++PendingAvatarWrite::PendingAvatarWrite() = default;
++PendingAvatarWrite::PendingAvatarWrite(const PendingAvatarWrite&) = default;
++PendingAvatarWrite& PendingAvatarWrite::operator=(const PendingAvatarWrite&) =
++    default;
++PendingAvatarWrite::~PendingAvatarWrite() = default;
++
++std::string HashAvatarPng(const gfx::Image& image) {
++  if (image.IsEmpty()) {
++    return std::string();
++  }
++  const scoped_refptr<base::RefCountedMemory> png = image.As1xPNGBytes();
++  if (!png || png->size() == 0) {
++    return std::string();
++  }
++  return base::HexEncodeLower(
++      crypto::SHA256Hash(base::span<const uint8_t>(*png)));
++}
++
++void SetGoogleAvatar(Profile* profile, const gfx::Image& image) {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  if (!profile || profile->IsOffTheRecord() || profile->IsGuestSession() ||
++      profile->IsSystemProfile() || image.IsEmpty() || !g_browser_process ||
++      !g_browser_process->local_state()) {
++    return;
++  }
++  const base::FilePath profile_path = profile->GetPath();
++  ProfileAttributesEntry* entry = FindEntry(profile_path);
++  if (!entry) {
++    return;
++  }
++  const std::string eg_profile_id = entry->GetEgProfileId();
++  PrefService& local_state = *g_browser_process->local_state();
++  // Why: B6-D10, an avatar the user picked is never replaced.
++  if (GetMetaString(local_state, eg_profile_id, kAvatarSourceKey) ==
++      kAvatarSourceUser) {
++    return;
++  }
++  const std::string hash = HashAvatarPng(image);
++  if (hash.empty()) {
++    return;
++  }
++
++  // The token goes in before the first write, because each write below
++  // notifies OnProfileAvatarChanged.
++  PendingAvatarWrite& token = PendingWrites()[profile_path];
++  token.file_name =
++      base::FilePath(profiles::kCustomAvatarPictureFileName).MaybeAsASCII();
++  token.png_sha256 = hash;
++  token.started = base::TimeTicks::Now();
++  const std::string old_source =
++      GetMetaString(local_state, eg_profile_id, kAvatarSourceKey);
++  const std::string old_hash =
++      GetMetaString(local_state, eg_profile_id, kGoogleAvatarSha256Key);
++  SetMetaString(local_state, eg_profile_id, kGoogleAvatarSha256Key, hash);
++  SetMetaString(local_state, eg_profile_id, kAvatarSourceKey,
++                kAvatarSourceGoogle);
++
++  // Why this order: ProfileImpl::UpdateAvatarInStorage copies these prefs to
++  // the entry, and Helium's ShouldUpdateCustomAvatarPicture only lets a new
++  // picture replace an old one while the custom (or default) flag is set.
++  PrefService* const prefs = profile->GetPrefs();
++  prefs->SetBoolean(prefs::kProfileUsingCustomAvatar, true);
++  prefs->SetBoolean(prefs::kProfileUsingDefaultAvatar, false);
++
++  // Why look the entry up again: the pref observers above ran arbitrary code.
++  entry = FindEntry(profile_path);
++  if (!entry) {
++    ClearPendingAvatarWrite(profile_path);
++    return;
++  }
++  entry->SetCustomAvatarPicture(image);
++
++  // Every notification of the write ran synchronously above; a token still
++  // held means the picture did not go in (Helium refused it). Drop it so a
++  // later user change is seen, and undo the meta when our photo is not the
++  // one the profile shows.
++  if (FindPendingAvatarWrite(profile_path)) {
++    ClearPendingAvatarWrite(profile_path);
++    entry = FindEntry(profile_path);
++    const gfx::Image* const shown =
++        entry ? entry->GetCustomAvatarPicture() : nullptr;
++    if (!shown || HashAvatarPng(*shown) != hash) {
++      SetMetaString(local_state, eg_profile_id, kGoogleAvatarSha256Key,
++                    old_hash);
++      SetMetaString(local_state, eg_profile_id, kAvatarSourceKey, old_source);
++    }
++  }
++}
++
++const PendingAvatarWrite* FindPendingAvatarWrite(
++    const base::FilePath& profile_path) {
++  auto it = PendingWrites().find(profile_path);
++  if (it == PendingWrites().end()) {
++    return nullptr;
++  }
++  if (base::TimeTicks::Now() - it->second.started >
++      kPendingAvatarWriteLifetime) {
++    PendingWrites().erase(it);
++    return nullptr;
++  }
++  return &it->second;
++}
++
++void ClearPendingAvatarWrite(const base::FilePath& profile_path) {
++  PendingWrites().erase(profile_path);
++}
++
++}  // namespace eg::google_account
+--- /dev/null
++++ b/chrome/browser/eg/google_account/eg_google_avatar_setter.h
+@@ -0,0 +1,70 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Sets a profile's avatar to its Google photo through Helium's custom avatar
++// API (B6-D10), for the Google account service (ListAccounts photo) and the
++// Chrome import (Chrome's local "Google Profile Picture.png", B6-D11). Marks
++// the write with a pending-write token so the service can tell its own
++// avatar changes from the user's.
++
++#ifndef CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_GOOGLE_AVATAR_SETTER_H_
++#define CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_GOOGLE_AVATAR_SETTER_H_
++
++#include <string>
++
++#include "base/time/time.h"
++
++class Profile;
++
++namespace base {
++class FilePath;
++}  // namespace base
++
++namespace gfx {
++class Image;
++}  // namespace gfx
++
++namespace eg::google_account {
++
++// The avatar write Xenon is making for one profile.
++struct PendingAvatarWrite {
++  PendingAvatarWrite();
++  PendingAvatarWrite(const PendingAvatarWrite&);
++  PendingAvatarWrite& operator=(const PendingAvatarWrite&);
++  ~PendingAvatarWrite();
++
++  // Helium's custom avatar file name in the profile folder.
++  std::string file_name;
++  // HashAvatarPng() of the image being written.
++  std::string png_sha256;
++  base::TimeTicks started;
++};
++
++// A token older than this is dropped unmatched (the write did not notify).
++inline constexpr base::TimeDelta kPendingAvatarWriteLifetime =
++    base::Seconds(30);
++
++// Sets `image` as the custom avatar of `profile`: profile prefs
++// profile.using_custom_avatar = true and profile.using_default_avatar =
++// false first (Helium's ShouldUpdateCustomAvatarPicture needs the custom
++// flag), then ProfileAttributesEntry::SetCustomAvatarPicture(). Writes
++// avatar_source = "google" and google_avatar_sha256 to EgProfileMeta. Does
++// nothing when avatar_source is "user", for an empty image, or for
++// off-the-record, guest and entry-less profiles. UI thread.
++void SetGoogleAvatar(Profile* profile, const gfx::Image& image);
++
++// Lower-case hex SHA-256 of `image`'s 1x PNG bytes, or "" for an empty
++// image. For an image read from the avatar file these are the file's bytes.
++std::string HashAvatarPng(const gfx::Image& image);
++
++// The pending write of the profile at `profile_path`, or nullptr. UI thread.
++const PendingAvatarWrite* FindPendingAvatarWrite(
++    const base::FilePath& profile_path);
++
++// Drops the pending write of the profile at `profile_path`. UI thread.
++void ClearPendingAvatarWrite(const base::FilePath& profile_path);
++
++}  // namespace eg::google_account
++
++#endif  // CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_GOOGLE_AVATAR_SETTER_H_
+--- /dev/null
++++ b/chrome/browser/eg/google_account/eg_list_accounts_parser.cc
+@@ -0,0 +1,183 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/google_account/eg_list_accounts_parser.h"
++
++#include <stddef.h>
++
++#include "base/json/json_reader.h"
++#include "base/logging.h"
++#include "base/strings/escape.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_util.h"
++#include "base/values.h"
++#include "url/gurl.h"
++#include "url/url_constants.h"
++
++namespace eg::google_account {
++
++namespace {
++
++// Google's ListAccounts reply starts with this line to stop XSSI reads.
++constexpr std::string_view kXssiPrefix = ")]}'";
++constexpr std::string_view kPhotoHostSuffix = ".googleusercontent.com";
++constexpr std::string_view kPhotoSize = "s256-c";
++constexpr std::string_view kServiceLoginPrefix =
++    "https://accounts.google.com/ServiceLogin?Email=";
++constexpr std::string_view kServiceLoginContinue =
++    "&continue=https%3A%2F%2Fmail.google.com%2Fmail%2F";
++
++// Field positions of one account entry of the json=standard reply.
++constexpr size_t kNameIndex = 2;
++constexpr size_t kEmailIndex = 3;
++constexpr size_t kPhotoIndex = 4;
++constexpr size_t kSignedOutIndex = 14;
++
++// Limits so a broken or hostile reply cannot fill Local State.
++constexpr size_t kMaxEmailBytes = 320;
++constexpr size_t kMaxNameBytes = 256;
++constexpr size_t kMaxPhotoUrlBytes = 2048;
++
++bool IsDigits(std::string_view text) {
++  if (text.empty()) {
++    return false;
++  }
++  for (char c : text) {
++    if (!base::IsAsciiDigit(c)) {
++      return false;
++    }
++  }
++  return true;
++}
++
++// True for "s<digits>" or "s<digits>-c".
++bool IsSizeToken(std::string_view token) {
++  if (token.size() < 2 || token.front() != 's') {
++    return false;
++  }
++  token.remove_prefix(1);
++  if (token.ends_with("-c")) {
++    token.remove_suffix(2);
++  }
++  return IsDigits(token);
++}
++
++std::string OptionalString(const base::ListValue& entry,
++                           size_t index,
++                           size_t max_bytes) {
++  if (entry.size() <= index) {
++    return std::string();
++  }
++  const std::string* value = entry[index].GetIfString();
++  if (!value || value->size() > max_bytes) {
++    return std::string();
++  }
++  return *value;
++}
++
++}  // namespace
++
++ListedGoogleAccount::ListedGoogleAccount() = default;
++ListedGoogleAccount::ListedGoogleAccount(const ListedGoogleAccount&) = default;
++ListedGoogleAccount& ListedGoogleAccount::operator=(
++    const ListedGoogleAccount&) = default;
++ListedGoogleAccount::~ListedGoogleAccount() = default;
++
++std::string SanitizePhotoUrl(std::string_view url) {
++  if (url.empty() || url.size() > kMaxPhotoUrlBytes) {
++    return std::string();
++  }
++  const GURL gurl(url);
++  if (!gurl.is_valid() || !gurl.SchemeIs(url::kHttpsScheme)) {
++    return std::string();
++  }
++  const std::string_view host = gurl.host();
++  if (host.size() <= kPhotoHostSuffix.size() ||
++      !host.ends_with(kPhotoHostSuffix)) {
++    return std::string();
++  }
++  std::string spec = gurl.spec();
++
++  // "...=s48-c" / "...=s96" at the end.
++  const size_t equals = spec.rfind('=');
++  if (equals != std::string::npos &&
++      IsSizeToken(std::string_view(spec).substr(equals + 1))) {
++    spec.replace(equals + 1, std::string::npos, kPhotoSize);
++    return spec;
++  }
++
++  // ".../s96-c/photo.jpg" (older photo URLs).
++  size_t start = spec.find("/s");
++  while (start != std::string::npos) {
++    const size_t end = spec.find('/', start + 1);
++    if (end == std::string::npos) {
++      break;
++    }
++    const std::string_view token =
++        std::string_view(spec).substr(start + 1, end - start - 1);
++    if (token.ends_with("-c") && IsSizeToken(token)) {
++      spec.replace(start + 1, token.size(), kPhotoSize);
++      return spec;
++    }
++    start = spec.find("/s", end);
++  }
++  return spec;
++}
++
++std::string BuildServiceLoginUrl(std::string_view email) {
++  if (email.empty() || email.size() > kMaxEmailBytes ||
++      email.find('@') == std::string_view::npos) {
++    return std::string();
++  }
++  return base::StrCat({kServiceLoginPrefix,
++                       base::EscapeQueryParamValue(email, /*use_plus=*/true),
++                       kServiceLoginContinue});
++}
++
++std::optional<ListedGoogleAccount> ParseFirstListedAccount(
++    std::string_view json) {
++  if (json.starts_with(kXssiPrefix)) {
++    const size_t newline = json.find('\n');
++    json = newline == std::string_view::npos ? std::string_view()
++                                             : json.substr(newline + 1);
++  }
++  const std::optional<base::Value> root =
++      base::JSONReader::Read(json, base::JSON_PARSE_RFC);
++  const base::ListValue* top = root ? root->GetIfList() : nullptr;
++  if (!top || top->size() < 2) {
++    VLOG(1) << "EG Google account: ListAccounts reply is not a list";
++    return std::nullopt;
++  }
++  const base::ListValue* accounts = (*top)[1].GetIfList();
++  if (!accounts) {
++    VLOG(1) << "EG Google account: ListAccounts reply has no accounts";
++    return std::nullopt;
++  }
++  for (const base::Value& value : *accounts) {
++    const base::ListValue* entry = value.GetIfList();
++    if (!entry) {
++      continue;
++    }
++    const std::string email =
++        OptionalString(*entry, kEmailIndex, kMaxEmailBytes);
++    if (email.find('@') == std::string::npos) {
++      continue;
++    }
++    if (entry->size() > kSignedOutIndex &&
++        (*entry)[kSignedOutIndex].GetIfInt().value_or(0) == 1) {
++      continue;
++    }
++    ListedGoogleAccount account;
++    account.email = email;
++    account.name = OptionalString(*entry, kNameIndex, kMaxNameBytes);
++    account.photo_url = SanitizePhotoUrl(
++        OptionalString(*entry, kPhotoIndex, kMaxPhotoUrlBytes));
++    return account;
++  }
++  VLOG(1) << "EG Google account: no signed-in account in " << accounts->size()
++          << " entries";
++  return std::nullopt;
++}
++
++}  // namespace eg::google_account
+--- /dev/null
++++ b/chrome/browser/eg/google_account/eg_list_accounts_parser.h
+@@ -0,0 +1,55 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Parses the reply of https://accounts.google.com/ListAccounts?json=standard
++// (B6-D10), and builds the sign-in tab URL (B6-D11). Pure: no browser, no
++// network. Never logs names or emails.
++
++#ifndef CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_LIST_ACCOUNTS_PARSER_H_
++#define CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_LIST_ACCOUNTS_PARSER_H_
++
++#include <optional>
++#include <string>
++#include <string_view>
++
++namespace eg::google_account {
++
++struct ListedGoogleAccount {
++  ListedGoogleAccount();
++  ListedGoogleAccount(const ListedGoogleAccount&);
++  ListedGoogleAccount& operator=(const ListedGoogleAccount&);
++  ~ListedGoogleAccount();
++
++  // Empty when the reply has no name (MISSING-1).
++  std::string name;
++  std::string email;
++  // An https://*.googleusercontent.com URL asking for a 256 px square, or
++  // empty when the reply has none or an unsafe one.
++  std::string photo_url;
++};
++
++// The first signed-in account of `json`:
++//   ["gaia.l.a.r",[["gaia.l.a",1,"Name","a@b.com","https://lh3...=s48-c",
++//                   1,1,0,null,1,"<id>",...], ...]]
++// An XSSI prefix line ")]}'" is skipped. The first entry whose [3] is a
++// string containing '@' (and that is not marked signed out, [14] == 1) wins;
++// [2] and [4] are optional. nullopt when no entry qualifies or the JSON is
++// malformed.
++std::optional<ListedGoogleAccount> ParseFirstListedAccount(
++    std::string_view json);
++
++// `url` when it is https on a *.googleusercontent.com host, with a trailing
++// "=s<digits>" / "=s<digits>-c" or a "/s<digits>-c/" path part rewritten to
++// "s256-c" (a URL without a size part is kept as it is); "" for any other
++// URL. Exposed for the unit test.
++std::string SanitizePhotoUrl(std::string_view url);
++
++// The one-time sign-in tab of an imported profile (B6-D11):
++// https://accounts.google.com/ServiceLogin?Email=<escaped email>&continue=
++// https%3A%2F%2Fmail.google.com%2Fmail%2F. "" for an email without '@'.
++std::string BuildServiceLoginUrl(std::string_view email);
++
++}  // namespace eg::google_account
++
++#endif  // CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_LIST_ACCOUNTS_PARSER_H_
+--- /dev/null
++++ b/chrome/browser/eg/google_account/eg_signin_prompt.cc
+@@ -0,0 +1,154 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/google_account/eg_signin_prompt.h"
++
++#include <string>
++
++#include "base/callback_list.h"
++#include "base/functional/bind.h"
++#include "base/location.h"
++#include "base/memory/weak_ptr.h"
++#include "base/no_destructor.h"
++#include "base/scoped_observation.h"
++#include "base/task/sequenced_task_runner.h"
++#include "chrome/browser/eg/google_account/eg_google_account_service.h"
++#include "chrome/browser/lifetime/termination_notification.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
++#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
++#include "chrome/browser/ui/navigator/browser_navigator.h"
++#include "chrome/browser/ui/navigator/browser_navigator_params.h"
++#include "content/public/browser/browser_thread.h"
++#include "ui/base/mojom/window_open_disposition.mojom.h"
++#include "ui/base/page_transition_types.h"
++#include "url/gurl.h"
++
++namespace eg::google_account {
++
++namespace {
++
++void OpenSignInTabIfNeeded(base::WeakPtr<Profile> weak_profile) {
++  Profile* const profile = weak_profile.get();
++  if (!profile) {
++    return;
++  }
++  EgGoogleAccountService* const service = EgGoogleAccountService::Get(profile);
++  if (!service || !service->ShouldPromptSignIn()) {
++    return;
++  }
++  const GURL url(service->GetSignInUrl());
++  if (!url.is_valid()) {
++    return;
++  }
++  ProfileBrowserCollection* const collection =
++      ProfileBrowserCollection::GetForProfile(profile);
++  BrowserWindowInterface* const browser =
++      collection ? collection->FindTabbedBrowser() : nullptr;
++  if (!browser) {
++    // The window closed meanwhile; the next window of the profile asks again.
++    return;
++  }
++  // Why first: never twice, also if the tab fails (B6-D11).
++  service->MarkSignInPrompted();
++  NavigateParams params(browser, url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
++  params.disposition = ui::mojom::WindowOpenDisposition::kNewForegroundTab;
++  Navigate(&params);
++}
++
++// Sends every new browser window to MaybeShowSignInPrompt().
++class SignInPromptWatcher : public BrowserCollectionObserver {
++ public:
++  static SignInPromptWatcher& Get() {
++    static base::NoDestructor<SignInPromptWatcher> watcher;
++    return *watcher;
++  }
++
++  void Start() {
++    if (app_terminating_ || observation_.IsObserving()) {
++      return;
++    }
++    GlobalBrowserCollection* const collection =
++        GlobalBrowserCollection::GetInstance();
++    if (!collection) {
++      return;
++    }
++    if (!terminating_subscription_) {
++      terminating_subscription_ = browser_shutdown::AddAppTerminatingCallback(
++          base::BindOnce(&SignInPromptWatcher::OnAppTerminating,
++                         base::Unretained(this)));
++    }
++    observation_.Observe(collection);
++  }
++
++  // BrowserCollectionObserver:
++  void OnBrowserCreated(BrowserWindowInterface* browser) override {
++    Profile* const profile = browser ? browser->GetProfile() : nullptr;
++    if (!profile) {
++      return;
++    }
++    // Why post: the window is still being set up while observers run; the
++    // tab goes in once it is in the profile's browser collection.
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(&SignInPromptWatcher::OnBrowserReady,
++                                  weak_factory_.GetWeakPtr(),
++                                  profile->GetWeakPtr()));
++  }
++
++ private:
++  friend class base::NoDestructor<SignInPromptWatcher>;
++  SignInPromptWatcher() = default;
++
++  void OnBrowserReady(base::WeakPtr<Profile> weak_profile) {
++    Profile* const profile = weak_profile.get();
++    if (!profile) {
++      return;
++    }
++    ProfileBrowserCollection* const collection =
++        ProfileBrowserCollection::GetForProfile(profile);
++    MaybeShowSignInPrompt(collection ? collection->FindTabbedBrowser()
++                                     : nullptr);
++  }
++
++  // Why: the browser collection goes away during shutdown, before this
++  // never-destroyed watcher.
++  void OnAppTerminating() {
++    app_terminating_ = true;
++    observation_.Reset();
++  }
++
++  bool app_terminating_ = false;
++  base::CallbackListSubscription terminating_subscription_;
++  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
++      observation_{this};
++  base::WeakPtrFactory<SignInPromptWatcher> weak_factory_{this};
++};
++
++}  // namespace
++
++void MaybeShowSignInPrompt(BrowserWindowInterface* browser) {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
++    return;
++  }
++  Profile* const profile = browser->GetProfile();
++  if (!profile || profile->IsOffTheRecord()) {
++    return;
++  }
++  EgGoogleAccountService* const service = EgGoogleAccountService::Get(profile);
++  if (!service) {
++    return;
++  }
++  service->WhenSessionKnown(
++      base::BindOnce(&OpenSignInTabIfNeeded, profile->GetWeakPtr()));
++}
++
++void StartSignInPromptWatcher() {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  SignInPromptWatcher::Get().Start();
++}
++
++}  // namespace eg::google_account
+--- /dev/null
++++ b/chrome/browser/eg/google_account/eg_signin_prompt.h
+@@ -0,0 +1,30 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The one-time Google sign-in tab of an imported profile (B6-D11, R3). UI
++// side: kept out of the Google account service, which is in
++// //chrome/browser:core deps and must not depend on //chrome/browser/ui.
++
++#ifndef CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_SIGNIN_PROMPT_H_
++#define CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_SIGNIN_PROMPT_H_
++
++class BrowserWindowInterface;
++
++namespace eg::google_account {
++
++// Once the profile's cookie check is done: when the profile of `browser` was
++// imported with a Google email, has no Google session cookie and never had
++// the tab, marks it prompted and opens one foreground tab
++// https://accounts.google.com/ServiceLogin?Email=<email>&continue=<Gmail>
++// in the profile's tabbed window. Normal windows only. UI thread.
++void MaybeShowSignInPrompt(BrowserWindowInterface* browser);
++
++// Calls MaybeShowSignInPrompt() for every browser window created from now
++// on. Called by StartupBrowserCreatorImpl::Launch() (the launch of every
++// profile window, also from the profile picker); safe to call again.
++void StartSignInPromptWatcher();
++
++}  // namespace eg::google_account
++
++#endif  // CHROME_BROWSER_EG_GOOGLE_ACCOUNT_EG_SIGNIN_PROMPT_H_

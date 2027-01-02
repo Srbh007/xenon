@@ -11,8 +11,12 @@
     { "host": "edgedl.me.gvt1.com", "why": "Widevine download URLs that our component server hands out (D14)", "when": "only after the user agrees to DRM" },
     { "host": "dl.google.com", "why": "Widevine download URLs that our component server hands out (D14)", "when": "only after the user agrees to DRM" },
     { "host": "www.google.com/dl/release2/chrome_component/", "why": "Widevine download URLs that our component server hands out (D14), this path only", "when": "only after the user agrees to DRM" },
-    { "host": "${EG_CRASH_HOST}", "why": "our crash host, crash reports (F63)", "when": "only if the user turns them on" }
+    { "host": "${EG_CRASH_HOST}", "why": "our crash host, crash reports (F63)", "when": "only if the user turns them on" },
+    { "host": "accounts.google.com", "why": "the profile's Google account name, email and photo URL (/ListAccounts, B6-D10), and the one-time sign-in tab of an imported profile (/ServiceLogin, B6-D11)", "when": "only for a profile with a Google session cookie and eg.google_account.enabled on; at most once a day plus after a sign-in; the sign-in tab once per imported profile" },
+    { "host": "lh3.googleusercontent.com", "why": "the profile photo of the profile's Google account, no cookies (B6-D10)", "when": "only for a profile with a Google session cookie and eg.google_account.enabled on, after ListAccounts names a new photo" },
+    { "host": "www.google.com/complete/", "why": "omnibox suggestions of the Google default search engine (B6-D26), this path only", "when": "only while the user types in the omnibox" }
   ],
+  "note": "B6-D26: www.google.com search itself (/search) is user-initiated and leaves only when the user searches; the audit session does not search, and check-netlog.Tests.ps1 asserts /search fails, so only the suggest path is listed here.",
   "must_not_appear": [
     "update.googleapis.com",
     "helium.computer",
