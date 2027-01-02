@@ -289,7 +289,10 @@ jobs:
               return gn_files(cmd, files[:half], extra) + gn_files(cmd, files[half:], extra)
 
           # Why .c too: sync/argon2.patch adds C sources (third_party/argon2) outside //chrome/browser/eg.
-          cc = sorted(p for p in edited if re.search(r'\.(cc|cpp|c)$', p))
+          # Why no Chromium test files: their targets pull test data that the trimmed build tree
+          # does not ship (siso then fails in schedule), and the installer build never compiles them.
+          cc = sorted(p for p in edited if re.search(r'\.(cc|cpp|c)$', p)
+                      and not re.search(r'(_unittest|_browsertest|_test)\.(cc|cpp|c)$', p))
           for h in sorted(p for p in edited if p.endswith('.h')):
               sibling = h[:-2] + '.cc'
               if sibling not in cc and os.path.exists(sibling):
