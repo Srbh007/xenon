@@ -2,9 +2,14 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-# Xenon address bar Shields switch (P5-01). "site_mode" is the eg.shields.sites
-# logic (no views) so it is unit tested and the blocker can share it;
-# "shields_ui" is the page info row and the blocked-count hook.
+# Xenon address bar Shields switch (P5-01) and toolbar Shields pill
+# (B6-D18). "site_mode" is the eg.shields.sites logic (no views) so it is
+# unit tested and the blocker can share it; "blocked_count" is the per-tab
+# count hook and its observers (no views), so the network path
+# (//chrome/browser/eg/shields/net) can notify through it; "shields_ui" is
+# the page info row; "button" is the toolbar pill.
+# Why ":button" depends only on the toolbar_button leaf: the toolbar's :impl
+# depends on this target, so depending on :impl or :toolbar would be a cycle.
 source_set("site_mode") {
   visibility = [ "//chrome/browser/*" ]
   sources = [
@@ -19,27 +24,65 @@ source_set("site_mode") {
   ]
 }
 
-source_set("shields_ui") {
+source_set("blocked_count") {
   # Why: only chrome/browser code may depend on these EG internals.
   visibility = [ "//chrome/browser/*" ]
   sources = [
     "eg_shields_blocked_count.cc",
     "eg_shields_blocked_count.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [ "//content/public/browser" ]
+}
+
+source_set("shields_ui") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
     "eg_shields_page_info_row.cc",
     "eg_shields_page_info_row.h",
   ]
   public_deps = [
+    ":blocked_count",
     ":site_mode",
     "//base",
     "//ui/base",
   ]
   deps = [
+    "//chrome/browser/eg/webui:hosts",
     "//chrome/browser/ui/views/controls",
     "//components/prefs",
     "//components/user_prefs",
     "//content/public/browser",
+    "//content/public/common",
     "//ui/base/metadata",
     "//ui/gfx/geometry",
+    "//ui/gfx/range",
+    "//ui/views",
+    "//url",
+  ]
+}
+
+source_set("button") {
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_shields_button.cc",
+    "eg_shields_button.h",
+  ]
+  public_deps = [
+    ":blocked_count",
+    ":site_mode",
+    "//chrome/browser/ui/views/toolbar:toolbar_button",
+    "//components/prefs",
+    "//content/public/browser",
+  ]
+  deps = [
+    "//base",
+    "//chrome/browser/eg/prefs",
+    "//components/user_prefs",
+    "//components/vector_icons",
+    "//ui/base/metadata",
+    "//ui/gfx",
     "//ui/views",
     "//url",
   ]

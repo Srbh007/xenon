@@ -8,9 +8,15 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
+#include "base/functional/bind.h"
+#include "base/numerics/clamped_math.h"
 #include "base/supports_user_data.h"
 #include "chrome/browser/eg/shields/eg_adblock_service.h"
+#include "chrome/browser/eg/shields/net/eg_shields_daily.h"
+#include "chrome/browser/eg/shields_ui/eg_shields_blocked_count.h"
+#include "content/public/browser/browser_thread.h"
 #include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/page.h"
 #include "content/public/browser/render_frame_host.h"
@@ -45,8 +51,12 @@ class EgShieldsBlockedCounter
 
   // content::WebContentsObserver:
   void PrimaryPageChanged(content::Page& page) override {
+    const bool changed = count_ != next_page_count_;
     count_ = next_page_count_;
     next_page_count_ = 0;
+    if (changed) {
+      eg::shields_ui::NotifyBlockedCountChanged(web_contents());
+    }
   }
 
  private:
@@ -94,13 +104,26 @@ void CountForTab(const content::GlobalRenderFrameHostId& frame_id,
   EgShieldsBlockedCounter* counter =
       EgShieldsBlockedCounter::GetOrCreateForWebContents(web_contents);
   if (for_next_page) {
+    // Shown once the next page commits (PrimaryPageChanged notifies then).
     counter->IncrementNextPage();
   } else {
     counter->Increment();
+    eg::shields_ui::NotifyBlockedCountChanged(web_contents);
   }
 }
 
 }  // namespace
+
+void InstallBlockedCountProvider() {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  static bool installed = false;
+  if (installed) {
+    return;
+  }
+  installed = true;
+  eg::shields_ui::SetBlockedCountProvider(
+      base::BindRepeating(&GetBlockedCount));
+}
 
 bool IsBlockedCountAvailable() {
   return EgAdblockService::Get() != nullptr;
@@ -130,6 +153,18 @@ uint32_t GetSiteBlockedCount(const Profile* profile,
   return it == counts->sites.end() ? 0 : it->second;
 }
 
+std::vector<uint32_t> GetDailyBlocked(const Profile* profile, int days) {
+  return daily::GetDays(profile, days);
+}
+
+uint32_t GetWeekBlocked(const Profile* profile) {
+  base::ClampedNumeric<uint32_t> total = 0u;
+  for (uint32_t count : daily::GetDays(profile, 7)) {
+    total += count;
+  }
+  return total;
+}
+
 void RecordBlockedRequest(
     Profile* profile,
     const std::string& site_key,
@@ -152,6 +187,7 @@ void RecordBlockedRequest(
         counts->sites.emplace(site_key, 1u);
       }
     }
+    daily::RecordBlocked(profile);
   }
   if (frame_id) {
     CountForTab(*frame_id, for_next_page);
