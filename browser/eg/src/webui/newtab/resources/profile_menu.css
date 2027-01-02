@@ -1,0 +1,153 @@
+/* Copyright 2026 Electro Global. All rights reserved.
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file. */
+
+/* #css_wrapper_metadata_start
+ * #type=style-lit
+ * #css_wrapper_metadata_end */
+
+/* <eg-profile-menu>: tokens only (rule W1). --eg-profile-color inherits from
+   <eg-google-bar>, which sets it from the profile's data. */
+
+:host {
+  position: absolute;
+  top: calc(100% + var(--eg-space-2));
+  right: 0;
+  z-index: 2;
+  color: var(--eg-text);
+  font-family: var(--eg-font-ui);
+  font-size: var(--eg-size-1);
+  line-height: var(--eg-line-height-1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* Glass level 3 popover, radius 24 (prototype .g3 r24). */
+.g3 {
+  background: var(--eg-glass-3);
+  border: 1px solid var(--eg-border);
+  border-radius: var(--eg-radius-xl);
+  box-shadow: var(--eg-shadow-md), var(--eg-shadow-inset);
+  backdrop-filter: blur(var(--eg-blur-2));
+}
+
+.menu {
+  width: calc(var(--eg-size-grid-min) + var(--eg-space-7));
+  padding: var(--eg-space-5) var(--eg-space-4) var(--eg-space-4);
+  animation: pop-in var(--eg-motion-fast) var(--eg-ease);
+}
+
+.head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--eg-space-1);
+  margin-bottom: var(--eg-space-4);
+  text-align: center;
+}
+
+/* 56 px photo in a 2 px ring of the profile colour. */
+.photo,
+.initial {
+  width: calc(var(--eg-space-7) + var(--eg-space-2));
+  height: calc(var(--eg-space-7) + var(--eg-space-2));
+  border: calc(var(--eg-space-1) / 2) solid
+      var(--eg-profile-color, var(--eg-border-strong));
+  border-radius: var(--eg-radius-full);
+}
+
+.avatar {
+  display: block;
+  margin-bottom: var(--eg-space-2);
+}
+
+.photo {
+  display: block;
+  object-fit: cover;
+}
+
+.initial {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--eg-profile-color, var(--eg-border-strong));
+  color: var(--eg-on-accent);
+  font-size: var(--eg-size-3);
+  font-weight: var(--eg-weight-strong);
+}
+
+.name,
+.email {
+  max-width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.name {
+  font-size: var(--eg-size-3);
+  font-weight: var(--eg-weight-strong);
+  line-height: var(--eg-line-height-3);
+}
+
+.email {
+  color: var(--eg-text-muted);
+  font-size: var(--eg-size-1);
+}
+
+.items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--eg-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Pill menu rows; 44 px click targets. */
+.item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--eg-touch-min);
+  padding: 0 var(--eg-space-4);
+  border: 0;
+  border-radius: var(--eg-radius-full);
+  background: transparent;
+  color: var(--eg-text);
+  font: inherit;
+  font-size: var(--eg-size-1);
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.item:hover {
+  background: var(--eg-fill-2);
+}
+
+.item:focus-visible {
+  outline: var(--eg-focus-ring) solid var(--eg-focus);
+  outline-offset: calc(-1 * var(--eg-focus-ring));
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--eg-space-1)));
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu {
+    animation: none;
+  }
+}

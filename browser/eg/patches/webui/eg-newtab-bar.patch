@@ -1,0 +1,1058 @@
+Purpose: the Xenon bar of chrome://eg-newtab (R1, B6-D9, lane L5): Gmail, Images, the Google
+apps grid (local favicon database icons, letter tile fallback) and the profile photo in a ring of
+the profile colour with its menu. New files only; resources/BUILD.gn (L4) lists them.
+
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab/resources/google_apps.ts
+@@ -0,0 +1,100 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The apps grid of the Xenon bar on chrome://eg-newtab (R1, B6-D9): the same
++// Google apps Chrome's bar offers. Icons come from the local favicon database
++// only (gap check A8): no Google logos are shipped and no network is used.
++
++export interface GoogleApp {
++  id: string;
++  name: string;
++  url: string;
++  letter: string;
++}
++
++export const GOOGLE_APPS: GoogleApp[] = [
++  {
++    id: 'gmail',
++    name: 'Gmail',
++    url: 'https://mail.google.com/mail/',
++    letter: 'G',
++  },
++  {
++    id: 'drive',
++    name: 'Drive',
++    url: 'https://drive.google.com/',
++    letter: 'D',
++  },
++  {
++    id: 'youtube',
++    name: 'YouTube',
++    url: 'https://www.youtube.com/',
++    letter: 'Y',
++  },
++  {
++    id: 'maps',
++    name: 'Maps',
++    url: 'https://maps.google.com/',
++    letter: 'M',
++  },
++  {
++    id: 'calendar',
++    name: 'Calendar',
++    url: 'https://calendar.google.com/',
++    letter: 'C',
++  },
++  {
++    id: 'photos',
++    name: 'Photos',
++    url: 'https://photos.google.com/',
++    letter: 'P',
++  },
++  {
++    id: 'meet',
++    name: 'Meet',
++    url: 'https://meet.google.com/',
++    letter: 'M',
++  },
++  {
++    id: 'docs',
++    name: 'Docs',
++    url: 'https://docs.google.com/document/',
++    letter: 'D',
++  },
++  {
++    id: 'sheets',
++    name: 'Sheets',
++    url: 'https://docs.google.com/spreadsheets/',
++    letter: 'S',
++  },
++  {
++    id: 'slides',
++    name: 'Slides',
++    url: 'https://docs.google.com/presentation/',
++    letter: 'S',
++  },
++  {
++    id: 'translate',
++    name: 'Translate',
++    url: 'https://translate.google.com/',
++    letter: 'T',
++  },
++  {
++    id: 'news',
++    name: 'News',
++    url: 'https://news.google.com/',
++    letter: 'N',
++  },
++];
++
++// chrome://favicon2 (chrome::FaviconUrlFormat::kFavicon2, parsed by
++// components/favicon_base/favicon_url_parser.cc in 159):
++// allowGoogleServerFallback=0 keeps it local (that path already matches any
++// visited page on the app's host); forceEmptyDefaultFavicon=1 returns no bytes
++// (the <img> fails) instead of the globe icon, so the letter tile shows.
++export function getAppIconUrl(app: GoogleApp): string {
++  return 'chrome://favicon2/?size=32&scaleFactor=2x&pageUrl=' +
++      encodeURIComponent(app.url) +
++      '&allowGoogleServerFallback=0&forceEmptyDefaultFavicon=1';
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab/resources/google_bar.css
+@@ -0,0 +1,253 @@
++/* Copyright 2026 Electro Global. All rights reserved.
++ * Use of this source code is governed by a BSD-style license that can be
++ * found in the LICENSE file. */
++
++/* #css_wrapper_metadata_start
++ * #type=style-lit
++ * #css_wrapper_metadata_end */
++
++/* <eg-google-bar>: tokens only (rule W1); every value is a var(--eg-*) from
++   eg-shared/tokens.css, which the document loads. --eg-profile-color is set
++   on the host from the profile's data (google_bar.ts). */
++
++:host {
++  display: block;
++  color: var(--eg-text);
++  font-family: var(--eg-font-ui);
++  font-size: var(--eg-size-1);
++  line-height: var(--eg-line-height-1);
++}
++
++*,
++*::before,
++*::after {
++  box-sizing: border-box;
++}
++
++.bar {
++  display: flex;
++  align-items: center;
++  justify-content: flex-end;
++  gap: var(--eg-space-2);
++}
++
++.link {
++  display: inline-flex;
++  align-items: center;
++  min-height: var(--eg-touch-min);
++  padding: 0 var(--eg-space-2);
++  border-radius: var(--eg-radius-full);
++  color: var(--eg-text);
++  font-size: var(--eg-size-1);
++  text-decoration: none;
++}
++
++.link:hover {
++  text-decoration: underline;
++}
++
++.anchor {
++  position: relative;
++}
++
++.icon-btn,
++.avatar-btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  width: var(--eg-touch-min);
++  height: var(--eg-touch-min);
++  padding: 0;
++  border: 0;
++  border-radius: var(--eg-radius-full);
++  background: transparent;
++  color: var(--eg-text-muted);
++  cursor: pointer;
++}
++
++.icon-btn:hover,
++.icon-btn[aria-expanded='true'] {
++  background: var(--eg-fill-2);
++}
++
++.dots {
++  width: var(--eg-space-5);
++  height: var(--eg-space-5);
++  fill: currentcolor;
++}
++
++/* 40 px photo in a 2 px ring of the profile colour, centred in a 44 px
++   click target. */
++.photo,
++.initial {
++  width: calc(var(--eg-space-6) + var(--eg-space-2));
++  height: calc(var(--eg-space-6) + var(--eg-space-2));
++  border: calc(var(--eg-space-1) / 2) solid
++      var(--eg-profile-color, var(--eg-border-strong));
++  border-radius: var(--eg-radius-full);
++}
++
++.photo {
++  display: block;
++  object-fit: cover;
++}
++
++.initial {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  background: var(--eg-profile-color, var(--eg-border-strong));
++  color: var(--eg-on-accent);
++  font-size: var(--eg-size-2);
++  font-weight: var(--eg-weight-strong);
++}
++
++.link:focus-visible,
++.icon-btn:focus-visible,
++.avatar-btn:focus-visible,
++.tile:focus-visible {
++  outline: var(--eg-focus-ring) solid var(--eg-focus);
++  outline-offset: var(--eg-focus-ring);
++}
++
++/* Glass level 3 popover (prototype .g3 r24). */
++.g3 {
++  background: var(--eg-glass-3);
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-xl);
++  box-shadow: var(--eg-shadow-md), var(--eg-shadow-inset);
++  backdrop-filter: blur(var(--eg-blur-2));
++}
++
++.popover {
++  position: absolute;
++  top: calc(100% + var(--eg-space-2));
++  right: 0;
++  z-index: 2;
++  padding: var(--eg-space-4);
++  animation: pop-in var(--eg-motion-fast) var(--eg-ease);
++}
++
++.grid {
++  display: grid;
++  grid-template-columns: repeat(3, calc(var(--eg-space-7) + var(--eg-space-5)));
++  gap: var(--eg-space-2);
++  margin: 0;
++  padding: 0;
++  list-style: none;
++}
++
++/* 72 px tile: icon above the name. */
++.tile {
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  justify-content: center;
++  gap: var(--eg-space-1);
++  height: calc(var(--eg-space-7) + var(--eg-space-5));
++  border-radius: var(--eg-radius-lg);
++  color: var(--eg-text);
++  text-decoration: none;
++}
++
++.tile:hover {
++  background: var(--eg-fill-2);
++}
++
++.icon {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  width: var(--eg-space-6);
++  height: var(--eg-space-6);
++  border-radius: var(--eg-radius-sm);
++}
++
++.favicon {
++  display: block;
++  width: var(--eg-space-6);
++  height: var(--eg-space-6);
++}
++
++/* Letter tile, shown only when the favicon database has no icon. */
++.letter {
++  font-size: var(--eg-size-2);
++  font-weight: var(--eg-weight-strong);
++  line-height: 1;
++}
++
++.c1:has(.letter) {
++  background: var(--eg-profile-1);
++  color: var(--eg-on-accent);
++}
++
++.c2:has(.letter) {
++  background: var(--eg-profile-2);
++  color: var(--eg-on-accent);
++}
++
++.c3:has(.letter) {
++  background: var(--eg-profile-3);
++  color: var(--eg-on-accent);
++}
++
++.c4:has(.letter) {
++  background: var(--eg-profile-4);
++  color: var(--eg-on-accent);
++}
++
++.c5:has(.letter) {
++  background: var(--eg-profile-5);
++  color: var(--eg-on-accent);
++}
++
++.c6:has(.letter) {
++  background: var(--eg-profile-6);
++  color: var(--eg-on-accent);
++}
++
++.c7:has(.letter) {
++  background: var(--eg-profile-7);
++  color: var(--eg-on-accent);
++}
++
++.c8:has(.letter) {
++  background: var(--eg-profile-8);
++  color: var(--eg-on-accent);
++}
++
++.c9:has(.letter) {
++  background: var(--eg-profile-9);
++  color: var(--eg-on-accent);
++}
++
++.c10:has(.letter) {
++  background: var(--eg-profile-10);
++  color: var(--eg-on-accent);
++}
++
++.name {
++  max-width: 100%;
++  overflow: hidden;
++  font-size: var(--eg-size-1);
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++@keyframes pop-in {
++  from {
++    opacity: 0;
++    transform: translateY(calc(-1 * var(--eg-space-1)));
++  }
++
++  to {
++    opacity: 1;
++    transform: none;
++  }
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .popover {
++    animation: none;
++  }
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab/resources/google_bar.html.ts
+@@ -0,0 +1,71 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++import {html} from '//resources/lit/v3_0/lit.rollup.js';
++
++import type {EgGoogleBarElement} from './google_bar.js';
++import type {GoogleApp} from './google_apps.js';
++
++export function getHtml(this: EgGoogleBarElement) {
++  // clang-format off
++  return html`
++<nav class="bar" aria-label="Google">
++  <a class="link" href="https://mail.google.com/mail/">Gmail</a>
++  <a class="link" href="https://www.google.com/imghp">Images</a>
++  <div id="appsWrap" class="anchor" @focusout="${this.onAppsFocusout_}"
++      @keydown="${this.onAppsWrapKeydown_}">
++    <button id="appsButton" class="icon-btn" aria-label="Google apps"
++        aria-haspopup="dialog"
++        aria-expanded="${this.appsOpen_ ? 'true' : 'false'}"
++        @click="${this.onAppsButtonClick_}">
++      <svg class="dots" viewBox="0 0 24 24" aria-hidden="true"
++          focusable="false">
++        <circle cx="5" cy="5" r="2"></circle>
++        <circle cx="12" cy="5" r="2"></circle>
++        <circle cx="19" cy="5" r="2"></circle>
++        <circle cx="5" cy="12" r="2"></circle>
++        <circle cx="12" cy="12" r="2"></circle>
++        <circle cx="19" cy="12" r="2"></circle>
++        <circle cx="5" cy="19" r="2"></circle>
++        <circle cx="12" cy="19" r="2"></circle>
++        <circle cx="19" cy="19" r="2"></circle>
++      </svg>
++    </button>
++    ${this.appsOpen_ ? html`
++    <div id="apps" class="popover g3" role="dialog" aria-label="Google apps"
++        @keydown="${this.onAppsKeydown_}">
++      <ul class="grid">
++        ${this.apps_.map((app: GoogleApp) => html`
++        <li>
++          <a class="tile" href="${app.url}">
++            <span class="${this.tileClass_(app)}" aria-hidden="true">${
++              this.isIconBroken_(app) ? html`
++              <span class="letter">${app.letter}</span>` : html`
++              <img class="favicon" src="${this.iconUrl_(app)}" alt=""
++                  data-id="${app.id}" @error="${this.onAppIconError_}">`}
++            </span>
++            <span class="name">${app.name}</span>
++          </a>
++        </li>`)}
++      </ul>
++    </div>` : ''}
++  </div>
++  ${this.me ? html`
++  <div id="accountWrap" class="anchor"
++      @focusout="${this.onAccountFocusout_}"
++      @keydown="${this.onAccountWrapKeydown_}">
++    <button id="avatarButton" class="avatar-btn"
++        aria-label="${this.avatarLabel_()}" aria-haspopup="dialog"
++        aria-expanded="${this.menuOpen_ ? 'true' : 'false'}"
++        @click="${this.onAvatarClick_}">${this.hasPhoto_() ? html`
++      <img class="photo" src="${this.me.avatarDataUrl}" alt="">` : html`
++      <span class="initial" aria-hidden="true">${this.initial_()}</span>`}
++    </button>
++    <eg-profile-menu id="menu" .me="${this.me}" .signedIn="${this.signedIn}"
++        .open="${this.menuOpen_}" @close="${this.onMenuClose_}">
++    </eg-profile-menu>
++  </div>` : ''}
++</nav>`;
++  // clang-format on
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab/resources/google_bar.ts
+@@ -0,0 +1,278 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// <eg-google-bar>: the Xenon bar at the top right of chrome://eg-newtab (R1,
++// B6-D9), like Chrome's: "Gmail", "Images", the Google apps grid and the
++// profile photo in a ring of the profile colour, which opens
++// <eg-profile-menu>. Links open in the same tab, as Chrome's bar does.
++
++import './profile_menu.js';
++
++import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
++import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
++
++import type {NtpProfile} from './eg_pages.mojom-webui.js';
++import {getAppIconUrl, GOOGLE_APPS} from './google_apps.js';
++import type {GoogleApp} from './google_apps.js';
++import {getCss} from './google_bar.css.js';
++import {getHtml} from './google_bar.html.js';
++
++// Profile colours are "#RRGGBB" (eg_pages.mojom); anything else is ignored.
++const COLOR_RE = /^#[0-9a-f]{6}$/i;
++// Only an inline image may be shown as the photo (no network images).
++const PHOTO_RE = /^data:image\/(png|jpeg|webp|gif);base64,/;
++// The apps grid has 3 columns (arrow up and down move by a row).
++const GRID_COLUMNS = 3;
++// Letter tiles cycle through the 10 profile colour tokens (.c1 to .c10).
++const TILE_COLORS = 10;
++
++export class EgGoogleBarElement extends CrLitElement {
++  static get is() {
++    return 'eg-google-bar';
++  }
++
++  static override get styles() {
++    return getCss();
++  }
++
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  static override get properties() {
++    return {
++      me: {type: Object},
++      signedIn: {type: Boolean},
++      appsOpen_: {type: Boolean},
++      menuOpen_: {type: Boolean},
++      brokenIcons_: {type: Array},
++    };
++  }
++
++  // null until the page data arrives.
++  accessor me: NtpProfile|null = null;
++  accessor signedIn: boolean = false;
++  protected accessor appsOpen_: boolean = false;
++  protected accessor menuOpen_: boolean = false;
++  // Ids of the apps with no icon in the favicon database (letter tile).
++  protected accessor brokenIcons_: string[] = [];
++
++  protected readonly apps_: GoogleApp[] = GOOGLE_APPS;
++
++  private readonly onDocumentPointerDown_ = (e: PointerEvent) =>
++      this.closeOnOutsidePointer_(e);
++
++  override connectedCallback() {
++    super.connectedCallback();
++    document.addEventListener('pointerdown', this.onDocumentPointerDown_);
++  }
++
++  override disconnectedCallback() {
++    super.disconnectedCallback();
++    document.removeEventListener('pointerdown', this.onDocumentPointerDown_);
++  }
++
++  override updated(changedProperties: PropertyValues<this>) {
++    super.updated(changedProperties);
++    if (changedProperties.has('me')) {
++      // Why a custom property set from script: the ring colour is data, and
++      // CSSOM writes are not inline style attributes (no CSP 'unsafe-inline').
++      const color = this.me && COLOR_RE.test(this.me.color) ? this.me.color :
++                                                              '';
++      if (color) {
++        this.style.setProperty('--eg-profile-color', color);
++      } else {
++        this.style.removeProperty('--eg-profile-color');
++      }
++    }
++  }
++
++  protected hasPhoto_(): boolean {
++    return !!this.me && PHOTO_RE.test(this.me.avatarDataUrl);
++  }
++
++  protected initial_(): string {
++    const name = this.me ? (this.me.givenName || this.me.name).trim() : '';
++    const first = Array.from(name)[0];
++    return first ? first.toLocaleUpperCase() : '';
++  }
++
++  protected avatarLabel_(): string {
++    if (!this.me) {
++      return '';
++    }
++    if (this.me.email) {
++      const label = `Google account: ${this.me.name} (${this.me.email})`;
++      return this.signedIn ? label : `${label}, not signed in`;
++    }
++    return `Profile ${this.me.name}`;
++  }
++
++  protected isIconBroken_(app: GoogleApp): boolean {
++    return this.brokenIcons_.includes(app.id);
++  }
++
++  protected iconUrl_(app: GoogleApp): string {
++    return getAppIconUrl(app);
++  }
++
++  protected tileClass_(app: GoogleApp): string {
++    return `icon c${(this.apps_.indexOf(app) % TILE_COLORS) + 1}`;
++  }
++
++  protected onAppIconError_(e: Event) {
++    const id = (e.target as HTMLElement).dataset['id'];
++    if (id && !this.brokenIcons_.includes(id)) {
++      this.brokenIcons_ = [...this.brokenIcons_, id];
++    }
++  }
++
++  protected async onAppsButtonClick_() {
++    if (this.appsOpen_) {
++      this.appsOpen_ = false;
++      return;
++    }
++    this.menuOpen_ = false;
++    this.appsOpen_ = true;
++    await this.updateComplete;
++    const tiles = this.appTiles_();
++    if (tiles[0]) {
++      tiles[0].focus();
++    }
++  }
++
++  // Esc anywhere in the apps area (grid or its button) closes the grid.
++  protected onAppsWrapKeydown_(e: KeyboardEvent) {
++    if (e.key === 'Escape' && this.appsOpen_) {
++      e.preventDefault();
++      e.stopPropagation();
++      this.closeApps_(/* restoreFocus= */ true);
++    }
++  }
++
++  // Esc on the avatar while the menu is open closes it (inside the menu,
++  // <eg-profile-menu> handles Esc and fires `close`).
++  protected onAccountWrapKeydown_(e: KeyboardEvent) {
++    if (e.key === 'Escape' && this.menuOpen_) {
++      e.preventDefault();
++      e.stopPropagation();
++      this.onMenuClose_();
++    }
++  }
++
++  protected onAppsKeydown_(e: KeyboardEvent) {
++    const tiles = this.appTiles_();
++    const index = tiles.indexOf(e.composedPath()[0] as HTMLElement);
++    if (index < 0) {
++      return;
++    }
++    let next = index;
++    switch (e.key) {
++      case 'ArrowRight':
++        next = index + 1;
++        break;
++      case 'ArrowLeft':
++        next = index - 1;
++        break;
++      case 'ArrowDown':
++        next = index + GRID_COLUMNS;
++        break;
++      case 'ArrowUp':
++        next = index - GRID_COLUMNS;
++        break;
++      case 'Home':
++        next = 0;
++        break;
++      case 'End':
++        next = tiles.length - 1;
++        break;
++      default:
++        return;
++    }
++    e.preventDefault();
++    const target = tiles[Math.min(Math.max(next, 0), tiles.length - 1)];
++    if (target) {
++      target.focus();
++    }
++  }
++
++  protected onAvatarClick_() {
++    this.appsOpen_ = false;
++    this.menuOpen_ = !this.menuOpen_;
++  }
++
++  // The menu asks to close (Esc, or an item was used): focus goes back to the
++  // avatar.
++  protected onMenuClose_() {
++    this.menuOpen_ = false;
++    this.focusById_('avatarButton');
++  }
++
++  // Tab moving focus out of a popover closes it, as Chrome's bar does.
++  protected onAppsFocusout_(e: FocusEvent) {
++    if (this.appsOpen_ && !this.holdsFocus_(e, '#appsWrap')) {
++      this.appsOpen_ = false;
++    }
++  }
++
++  protected onAccountFocusout_(e: FocusEvent) {
++    if (this.menuOpen_ && !this.holdsFocus_(e, '#accountWrap')) {
++      this.menuOpen_ = false;
++    }
++  }
++
++  // True when the element getting focus is inside `selector`; null (focus
++  // left the page, or a click on nothing focusable) counts as inside so the
++  // outside-press rule decides.
++  private holdsFocus_(e: FocusEvent, selector: string): boolean {
++    const next = e.relatedTarget;
++    const wrap = this.shadowRoot?.querySelector(selector);
++    return next === null ||
++        (!!wrap && next instanceof Node && wrap.contains(next));
++  }
++
++  private closeApps_(restoreFocus: boolean) {
++    this.appsOpen_ = false;
++    if (restoreFocus) {
++      this.focusById_('appsButton');
++    }
++  }
++
++  // A press outside an open popover (and its button) closes it; focus stays
++  // where the user put it.
++  private closeOnOutsidePointer_(e: PointerEvent) {
++    if (!this.appsOpen_ && !this.menuOpen_) {
++      return;
++    }
++    const path = e.composedPath();
++    const appsWrap = this.shadowRoot?.querySelector('#appsWrap');
++    const accountWrap = this.shadowRoot?.querySelector('#accountWrap');
++    if (this.appsOpen_ && (!appsWrap || !path.includes(appsWrap))) {
++      this.closeApps_(/* restoreFocus= */ false);
++    }
++    if (this.menuOpen_ && (!accountWrap || !path.includes(accountWrap))) {
++      this.menuOpen_ = false;
++    }
++  }
++
++  private appTiles_(): HTMLElement[] {
++    return Array.from(
++        this.shadowRoot?.querySelectorAll<HTMLElement>('#apps .tile') ?? []);
++  }
++
++  private focusById_(id: string) {
++    const el = this.shadowRoot?.querySelector<HTMLElement>(`#${id}`);
++    if (el) {
++      el.focus();
++    }
++  }
++}
++
++declare global {
++  interface HTMLElementTagNameMap {
++    'eg-google-bar': EgGoogleBarElement;
++  }
++}
++
++customElements.define(EgGoogleBarElement.is, EgGoogleBarElement);
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab/resources/profile_menu.css
+@@ -0,0 +1,153 @@
++/* Copyright 2026 Electro Global. All rights reserved.
++ * Use of this source code is governed by a BSD-style license that can be
++ * found in the LICENSE file. */
++
++/* #css_wrapper_metadata_start
++ * #type=style-lit
++ * #css_wrapper_metadata_end */
++
++/* <eg-profile-menu>: tokens only (rule W1). --eg-profile-color inherits from
++   <eg-google-bar>, which sets it from the profile's data. */
++
++:host {
++  position: absolute;
++  top: calc(100% + var(--eg-space-2));
++  right: 0;
++  z-index: 2;
++  color: var(--eg-text);
++  font-family: var(--eg-font-ui);
++  font-size: var(--eg-size-1);
++  line-height: var(--eg-line-height-1);
++}
++
++*,
++*::before,
++*::after {
++  box-sizing: border-box;
++}
++
++/* Glass level 3 popover, radius 24 (prototype .g3 r24). */
++.g3 {
++  background: var(--eg-glass-3);
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-xl);
++  box-shadow: var(--eg-shadow-md), var(--eg-shadow-inset);
++  backdrop-filter: blur(var(--eg-blur-2));
++}
++
++.menu {
++  width: calc(var(--eg-size-grid-min) + var(--eg-space-7));
++  padding: var(--eg-space-5) var(--eg-space-4) var(--eg-space-4);
++  animation: pop-in var(--eg-motion-fast) var(--eg-ease);
++}
++
++.head {
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  gap: var(--eg-space-1);
++  margin-bottom: var(--eg-space-4);
++  text-align: center;
++}
++
++/* 56 px photo in a 2 px ring of the profile colour. */
++.photo,
++.initial {
++  width: calc(var(--eg-space-7) + var(--eg-space-2));
++  height: calc(var(--eg-space-7) + var(--eg-space-2));
++  border: calc(var(--eg-space-1) / 2) solid
++      var(--eg-profile-color, var(--eg-border-strong));
++  border-radius: var(--eg-radius-full);
++}
++
++.avatar {
++  display: block;
++  margin-bottom: var(--eg-space-2);
++}
++
++.photo {
++  display: block;
++  object-fit: cover;
++}
++
++.initial {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  background: var(--eg-profile-color, var(--eg-border-strong));
++  color: var(--eg-on-accent);
++  font-size: var(--eg-size-3);
++  font-weight: var(--eg-weight-strong);
++}
++
++.name,
++.email {
++  max-width: 100%;
++  margin: 0;
++  overflow-wrap: anywhere;
++}
++
++.name {
++  font-size: var(--eg-size-3);
++  font-weight: var(--eg-weight-strong);
++  line-height: var(--eg-line-height-3);
++}
++
++.email {
++  color: var(--eg-text-muted);
++  font-size: var(--eg-size-1);
++}
++
++.items {
++  display: flex;
++  flex-direction: column;
++  gap: var(--eg-space-1);
++  margin: 0;
++  padding: 0;
++  list-style: none;
++}
++
++/* Pill menu rows; 44 px click targets. */
++.item {
++  display: flex;
++  align-items: center;
++  width: 100%;
++  min-height: var(--eg-touch-min);
++  padding: 0 var(--eg-space-4);
++  border: 0;
++  border-radius: var(--eg-radius-full);
++  background: transparent;
++  color: var(--eg-text);
++  font: inherit;
++  font-size: var(--eg-size-1);
++  text-align: start;
++  text-decoration: none;
++  cursor: pointer;
++}
++
++.item:hover {
++  background: var(--eg-fill-2);
++}
++
++.item:focus-visible {
++  outline: var(--eg-focus-ring) solid var(--eg-focus);
++  outline-offset: calc(-1 * var(--eg-focus-ring));
++}
++
++@keyframes pop-in {
++  from {
++    opacity: 0;
++    transform: translateY(calc(-1 * var(--eg-space-1)));
++  }
++
++  to {
++    opacity: 1;
++    transform: none;
++  }
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .menu {
++    animation: none;
++  }
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab/resources/profile_menu.html.ts
+@@ -0,0 +1,38 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++import {html} from '//resources/lit/v3_0/lit.rollup.js';
++
++import type {EgProfileMenuElement} from './profile_menu.js';
++
++export function getHtml(this: EgProfileMenuElement) {
++  // clang-format off
++  return html`${this.open && this.me ? html`
++<div class="menu g3" role="dialog" aria-labelledby="name"
++    @keydown="${this.onMenuKeydown_}">
++  <div class="head">
++    <span class="avatar" aria-hidden="true">${this.hasPhoto_() ? html`
++      <img class="photo" src="${this.me.avatarDataUrl}" alt="">` : html`
++      <span class="initial">${this.initial_()}</span>`}
++    </span>
++    <p id="name" class="name">${this.me.name}</p>
++    <p class="email">${this.emailText_()}</p>${
++    this.showSignedOutNote_() ? html`
++    <p class="email">Not signed in to Google</p>` : ''}
++  </div>
++  <ul class="items">${!this.signedIn ? html`
++    <li><a class="item" href="${this.signInUrl_}">Sign in to Google</a></li>` : ''}
++    <li>
++      <button class="item" @click="${this.onSwitchProfileClick_}">
++        Switch profile
++      </button>
++    </li>
++    <li><a class="item" href="${this.passwordsUrl_}">Passwords</a></li>
++    <li><a class="item" href="${this.settingsUrl_}">Settings</a></li>${
++    this.signedIn ? html`
++    <li><a class="item" href="${this.addAccountUrl_}">Add Google account</a></li>` : ''}
++  </ul>
++</div>` : ''}`;
++  // clang-format on
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab/resources/profile_menu.ts
+@@ -0,0 +1,140 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// <eg-profile-menu>: the menu under the profile photo of the Xenon bar (R1):
++// photo, name, Google email (or "Not signed in to Google"), then Switch
++// profile, Passwords, Settings and Add Google account ("Sign in to Google"
++// first when the profile has no Google account). Fires `close` on Esc and
++// after an item is used; <eg-google-bar> then puts focus back on the avatar.
++
++import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
++import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
++
++import {NewTabBrowserProxy} from './browser_proxy.js';
++import type {NtpProfile} from './eg_pages.mojom-webui.js';
++import {getCss} from './profile_menu.css.js';
++import {getHtml} from './profile_menu.html.js';
++
++export const PASSWORDS_URL = 'chrome://password-manager/passwords';
++export const SETTINGS_URL = 'chrome://settings/';
++export const ADD_ACCOUNT_URL = 'https://accounts.google.com/AddSession' +
++    '?continue=https%3A%2F%2Fmail.google.com%2Fmail%2F';
++export const SIGN_IN_URL = 'https://accounts.google.com/ServiceLogin' +
++    '?continue=https%3A%2F%2Fmail.google.com%2Fmail%2F';
++
++const PHOTO_RE = /^data:image\/(png|jpeg|webp|gif);base64,/;
++
++export class EgProfileMenuElement extends CrLitElement {
++  static get is() {
++    return 'eg-profile-menu';
++  }
++
++  static override get styles() {
++    return getCss();
++  }
++
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  static override get properties() {
++    return {
++      me: {type: Object},
++      open: {type: Boolean, reflect: true},
++      signedIn: {type: Boolean},
++    };
++  }
++
++  accessor me: NtpProfile|null = null;
++  accessor open: boolean = false;
++  accessor signedIn: boolean = false;
++
++  protected readonly passwordsUrl_: string = PASSWORDS_URL;
++  protected readonly settingsUrl_: string = SETTINGS_URL;
++  protected readonly addAccountUrl_: string = ADD_ACCOUNT_URL;
++  protected readonly signInUrl_: string = SIGN_IN_URL;
++
++  override updated(changedProperties: PropertyValues<this>) {
++    super.updated(changedProperties);
++    if (changedProperties.has('open') && this.open) {
++      // Focus moves into the menu when it opens.
++      const first = this.items_()[0];
++      if (first) {
++        first.focus();
++      }
++    }
++  }
++
++  protected hasPhoto_(): boolean {
++    return !!this.me && PHOTO_RE.test(this.me.avatarDataUrl);
++  }
++
++  protected initial_(): string {
++    const name = this.me ? (this.me.givenName || this.me.name).trim() : '';
++    const first = Array.from(name)[0];
++    return first ? first.toLocaleUpperCase() : '';
++  }
++
++  // The profile's Google email shows even when its Google cookies are gone
++  // (an imported profile), so the user knows which account to sign in to.
++  protected emailText_(): string {
++    return this.me && this.me.email ? this.me.email : 'Not signed in to Google';
++  }
++
++  // Second line when there is an email but no Google sign-in.
++  protected showSignedOutNote_(): boolean {
++    return !this.signedIn && !!this.me && !!this.me.email;
++  }
++
++  protected onSwitchProfileClick_() {
++    NewTabBrowserProxy.getInstance().handler.openProfilePicker();
++    this.fire('close');
++  }
++
++  protected onMenuKeydown_(e: KeyboardEvent) {
++    if (e.key === 'Escape') {
++      e.preventDefault();
++      e.stopPropagation();
++      this.fire('close');
++      return;
++    }
++    const items = this.items_();
++    const index = items.indexOf(e.composedPath()[0] as HTMLElement);
++    let next = -1;
++    switch (e.key) {
++      case 'ArrowDown':
++        next = index < 0 ? 0 : (index + 1) % items.length;
++        break;
++      case 'ArrowUp':
++        next = index <= 0 ? items.length - 1 : index - 1;
++        break;
++      case 'Home':
++        next = 0;
++        break;
++      case 'End':
++        next = items.length - 1;
++        break;
++      default:
++        return;
++    }
++    e.preventDefault();
++    const target = items[next];
++    if (target) {
++      target.focus();
++    }
++  }
++
++  private items_(): HTMLElement[] {
++    return Array.from(
++        this.shadowRoot?.querySelectorAll<HTMLElement>('.item') ?? []);
++  }
++}
++
++declare global {
++  interface HTMLElementTagNameMap {
++    'eg-profile-menu': EgProfileMenuElement;
++  }
++}
++
++customElements.define(EgProfileMenuElement.is, EgProfileMenuElement);
