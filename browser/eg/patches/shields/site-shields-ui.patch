@@ -37,14 +37,19 @@
    permissions_view_->SetLayoutManager(std::make_unique<views::FlexLayout>())
 --- /dev/null
 +++ b/chrome/browser/eg/shields_ui/BUILD.gn
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,104 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
 +
-+# Xenon address bar Shields switch (P5-01). "site_mode" is the eg.shields.sites
-+# logic (no views) so it is unit tested and the blocker can share it;
-+# "shields_ui" is the page info row and the blocked-count hook.
++# Xenon address bar Shields switch (P5-01) and toolbar Shields pill
++# (B6-D18). "site_mode" is the eg.shields.sites logic (no views) so it is
++# unit tested and the blocker can share it; "blocked_count" is the per-tab
++# count hook and its observers (no views), so the network path
++# (//chrome/browser/eg/shields/net) can notify through it; "shields_ui" is
++# the page info row; "button" is the toolbar pill.
++# Why ":button" depends only on the toolbar_button leaf: the toolbar's :impl
++# depends on this target, so depending on :impl or :toolbar would be a cycle.
 +source_set("site_mode") {
 +  visibility = [ "//chrome/browser/*" ]
 +  sources = [
@@ -59,27 +64,65 @@
 +  ]
 +}
 +
-+source_set("shields_ui") {
++source_set("blocked_count") {
 +  # Why: only chrome/browser code may depend on these EG internals.
 +  visibility = [ "//chrome/browser/*" ]
 +  sources = [
 +    "eg_shields_blocked_count.cc",
 +    "eg_shields_blocked_count.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [ "//content/public/browser" ]
++}
++
++source_set("shields_ui") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
 +    "eg_shields_page_info_row.cc",
 +    "eg_shields_page_info_row.h",
 +  ]
 +  public_deps = [
++    ":blocked_count",
 +    ":site_mode",
 +    "//base",
 +    "//ui/base",
 +  ]
 +  deps = [
++    "//chrome/browser/eg/webui:hosts",
 +    "//chrome/browser/ui/views/controls",
 +    "//components/prefs",
 +    "//components/user_prefs",
 +    "//content/public/browser",
++    "//content/public/common",
 +    "//ui/base/metadata",
 +    "//ui/gfx/geometry",
++    "//ui/gfx/range",
++    "//ui/views",
++    "//url",
++  ]
++}
++
++source_set("button") {
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_shields_button.cc",
++    "eg_shields_button.h",
++  ]
++  public_deps = [
++    ":blocked_count",
++    ":site_mode",
++    "//chrome/browser/ui/views/toolbar:toolbar_button",
++    "//components/prefs",
++    "//content/public/browser",
++  ]
++  deps = [
++    "//base",
++    "//chrome/browser/eg/prefs",
++    "//components/user_prefs",
++    "//components/vector_icons",
++    "//ui/base/metadata",
++    "//ui/gfx",
 +    "//ui/views",
 +    "//url",
 +  ]
@@ -101,7 +144,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/shields_ui/eg_shields_blocked_count.cc
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,145 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -110,19 +153,105 @@
 +
 +#include <utility>
 +
++#include "base/functional/bind.h"
++#include "base/location.h"
++#include "base/memory/weak_ptr.h"
 +#include "base/no_destructor.h"
++#include "base/observer_list.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/time/time.h"
 +#include "content/public/browser/browser_thread.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_user_data.h"
 +
 +namespace eg::shields_ui {
 +
 +namespace {
 +
-+// Why NoDestructor: a function-local static with no exit-time destructor,
++// At most this many notifications per tab per second (4).
++constexpr base::TimeDelta kMinNotifyInterval = base::Milliseconds(250);
++
++// Why NoDestructor: function-local statics with no exit-time destructor,
 +// as Chromium style requires for globals.
 +BlockedCountProvider& Provider() {
 +  static base::NoDestructor<BlockedCountProvider> provider;
 +  return *provider;
 +}
++
++base::ObserverList<BlockedCountObserver>& Observers() {
++  static base::NoDestructor<base::ObserverList<BlockedCountObserver>>
++      observers;
++  return *observers;
++}
++
++// Per-tab coalescing state. Why WebContentsUserData: it dies with the tab,
++// so a closed tab leaves nothing behind and its pending task (bound to a
++// weak pointer of this object) is dropped.
++class BlockedCountNotifyState
++    : public content::WebContentsUserData<BlockedCountNotifyState> {
++ public:
++  BlockedCountNotifyState(const BlockedCountNotifyState&) = delete;
++  BlockedCountNotifyState& operator=(const BlockedCountNotifyState&) = delete;
++  ~BlockedCountNotifyState() override;
++
++  // Posts one delivery unless one is already waiting.
++  void Schedule();
++
++ private:
++  friend class content::WebContentsUserData<BlockedCountNotifyState>;
++
++  explicit BlockedCountNotifyState(content::WebContents* web_contents);
++
++  void Deliver();
++
++  bool scheduled_ = false;
++  base::TimeTicks last_sent_;
++  base::WeakPtrFactory<BlockedCountNotifyState> weak_factory_{this};
++
++  WEB_CONTENTS_USER_DATA_KEY_DECL();
++};
++
++BlockedCountNotifyState::BlockedCountNotifyState(
++    content::WebContents* web_contents)
++    : content::WebContentsUserData<BlockedCountNotifyState>(*web_contents) {}
++
++BlockedCountNotifyState::~BlockedCountNotifyState() = default;
++
++void BlockedCountNotifyState::Schedule() {
++  if (scheduled_) {
++    return;
++  }
++  scheduled_ = true;
++  base::TimeDelta delay;
++  if (!last_sent_.is_null()) {
++    const base::TimeDelta since = base::TimeTicks::Now() - last_sent_;
++    if (since < kMinNotifyInterval) {
++      delay = kMinNotifyInterval - since;
++    }
++  }
++  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE,
++      base::BindOnce(&BlockedCountNotifyState::Deliver,
++                     weak_factory_.GetWeakPtr()),
++      delay);
++}
++
++void BlockedCountNotifyState::Deliver() {
++  scheduled_ = false;
++  last_sent_ = base::TimeTicks::Now();
++  // Why a weak pointer: an observer may close the tab, which destroys the
++  // tab and `this`; the others are then not told.
++  const base::WeakPtr<content::WebContents> web_contents =
++      GetWebContents().GetWeakPtr();
++  for (BlockedCountObserver& observer : Observers()) {
++    if (!web_contents) {
++      return;
++    }
++    observer.OnBlockedCountChanged(web_contents.get());
++  }
++}
++
++WEB_CONTENTS_USER_DATA_KEY_IMPL(BlockedCountNotifyState);
 +
 +}  // namespace
 +
@@ -139,20 +268,43 @@
 +  return Provider().Run(web_contents);
 +}
 +
++void AddBlockedCountObserver(BlockedCountObserver* observer) {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  Observers().AddObserver(observer);
++}
++
++void RemoveBlockedCountObserver(BlockedCountObserver* observer) {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  Observers().RemoveObserver(observer);
++}
++
++void NotifyBlockedCountChanged(content::WebContents* web_contents) {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  // Why skip with no observers: nothing shows the count (no page info open,
++  // no Shields pill), so no per-tab state or task is needed.
++  if (!web_contents || Observers().empty()) {
++    return;
++  }
++  BlockedCountNotifyState::GetOrCreateForWebContents(web_contents)
++      ->Schedule();
++}
++
 +}  // namespace eg::shields_ui
 --- /dev/null
 +++ b/chrome/browser/eg/shields_ui/eg_shields_blocked_count.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,58 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+// Xenon (EG) blocked-request count for the address bar Shields row (P5-01).
-+// The native blocker (P3-06/P3-07) counts what it blocks per tab and
-+// registers a provider here once at startup. Until it does, the count is
++// Xenon (EG) blocked-request count for the address bar Shields row (P5-01)
++// and the toolbar Shields pill (B6-D18). The native blocker (P3-06/P3-07)
++// counts what it blocks per tab and registers a provider here once
++// (eg::shields::InstallBlockedCountProvider). Until it does, the count is
 +// unknown and the row shows the mode only. Why a callback and not a direct
-+// call: the UI must not depend on the network path's targets, and the
-+// blocker lands in its own branch.
++// call: the UI must not depend on the network path's targets, and this
++// target (:blocked_count) has no views deps so the network path can notify
++// observers through it without pulling views in.
 +
 +#ifndef CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_BLOCKED_COUNT_H_
 +#define CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_BLOCKED_COUNT_H_
@@ -160,6 +312,7 @@
 +#include <optional>
 +
 +#include "base/functional/callback.h"
++#include "base/observer_list_types.h"
 +
 +namespace content {
 +class WebContents;
@@ -178,12 +331,280 @@
 +// UI thread only. nullopt when no provider is set or it has no count.
 +std::optional<int> GetBlockedCount(content::WebContents* web_contents);
 +
++// Told when the count of a tab may have changed (a new block, or a new page
++// that starts again from 0). UI thread only.
++class BlockedCountObserver : public base::CheckedObserver {
++ public:
++  virtual void OnBlockedCountChanged(content::WebContents* web_contents) = 0;
++};
++
++// UI thread only. The observer must be removed before it is destroyed.
++void AddBlockedCountObserver(BlockedCountObserver* observer);
++void RemoveBlockedCountObserver(BlockedCountObserver* observer);
++
++// Called by the blocker after it counted a request for `web_contents`. UI
++// thread only. Coalesced: observers hear about a tab from a posted task, at
++// most once per 250 ms per tab (a page can block hundreds of requests while
++// it loads), and never after the tab is gone.
++void NotifyBlockedCountChanged(content::WebContents* web_contents);
++
 +}  // namespace eg::shields_ui
 +
 +#endif  // CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_BLOCKED_COUNT_H_
 --- /dev/null
++++ b/chrome/browser/eg/shields_ui/eg_shields_button.cc
+@@ -0,0 +1,176 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Shields pill (B6-D18). See eg_shields_button.h.
++
++#include "chrome/browser/eg/shields_ui/eg_shields_button.h"
++
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/eg/shields_ui/eg_shields_site_mode.h"
++#include "components/prefs/pref_service.h"
++#include "components/user_prefs/user_prefs.h"
++#include "components/vector_icons/vector_icons.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/page.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/gfx/font_list.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/controls/label.h"
++#include "url/gurl.h"
++
++namespace eg::shields_ui {
++
++namespace {
++
++// Why plain strings, not a .grdp: Xenon 1.0 ships in English only (same as
++// the page info row).
++constexpr char16_t kBlockedPrefix[] = u"Shields: ";
++constexpr char16_t kBlockedSuffix[] = u" blocked on this site";
++constexpr char16_t kShieldsOff[] = u"Shields are off for this site";
++constexpr char16_t kShieldsNotForPage[] = u"Shields work on web sites only";
++constexpr char16_t kShieldsUnknown[] = u"Shields";
++
++// design.md: 13 px is the small type size.
++constexpr int kTextSize = 13;
++
++}  // namespace
++
++EgShieldsButton::EgShieldsButton(PressedCallback callback)
++    : ToolbarButton(std::move(callback)) {
++  const gfx::FontList base_font;
++  label()->SetFontList(
++      base_font.DeriveWithSizeDelta(kTextSize - base_font.GetFontSize()));
++  Refresh();
++}
++
++EgShieldsButton::~EgShieldsButton() {
++  if (observing_counts_) {
++    RemoveBlockedCountObserver(this);
++  }
++}
++
++void EgShieldsButton::SetWebContents(content::WebContents* web_contents) {
++  if (web_contents == content::WebContentsObserver::web_contents()) {
++    return;
++  }
++  Observe(web_contents);
++  pref_change_registrar_.RemoveAll();
++  if (web_contents) {
++    if (PrefService* prefs =
++            user_prefs::UserPrefs::Get(web_contents->GetBrowserContext())) {
++      pref_change_registrar_.Init(prefs);
++      // Why Unretained: the registrar is a member, so it never outlives
++      // `this`.
++      const base::RepeatingClosure refresh = base::BindRepeating(
++          &EgShieldsButton::Refresh, base::Unretained(this));
++      pref_change_registrar_.Add(::eg::pref_names::kShieldsEnabled, refresh);
++      pref_change_registrar_.Add(::eg::pref_names::kShieldsSites, refresh);
++    }
++  }
++  Refresh();
++}
++
++void EgShieldsButton::VisibilityChanged(views::View* starting_from,
++                                        bool is_visible) {
++  ToolbarButton::VisibilityChanged(starting_from, is_visible);
++  UpdateObservation();
++}
++
++void EgShieldsButton::AddedToWidget() {
++  ToolbarButton::AddedToWidget();
++  UpdateObservation();
++}
++
++void EgShieldsButton::RemovedFromWidget() {
++  ToolbarButton::RemovedFromWidget();
++  UpdateObservation();
++}
++
++void EgShieldsButton::OnBlockedCountChanged(
++    content::WebContents* web_contents) {
++  if (web_contents &&
++      web_contents == content::WebContentsObserver::web_contents()) {
++    Refresh();
++  }
++}
++
++void EgShieldsButton::PrimaryPageChanged(content::Page& page) {
++  // A new page has a new site (maybe another mode) and a new count.
++  Refresh();
++}
++
++void EgShieldsButton::WebContentsDestroyed() {
++  // Why Observe(nullptr): web_contents() is still the dying tab here.
++  Observe(nullptr);
++  pref_change_registrar_.RemoveAll();
++  Refresh();
++}
++
++void EgShieldsButton::UpdateObservation() {
++  const bool wanted = GetVisible() && GetWidget();
++  if (wanted == observing_counts_) {
++    return;
++  }
++  observing_counts_ = wanted;
++  if (wanted) {
++    AddBlockedCountObserver(this);
++    // Counts that changed while hidden were not heard.
++    Refresh();
++  } else {
++    RemoveBlockedCountObserver(this);
++  }
++}
++
++void EgShieldsButton::Refresh() {
++  content::WebContents* contents =
++      content::WebContentsObserver::web_contents();
++  PrefService* prefs =
++      contents ? user_prefs::UserPrefs::Get(contents->GetBrowserContext())
++               : nullptr;
++  const GURL url = contents ? contents->GetLastCommittedURL() : GURL();
++
++  bool on = false;
++  std::u16string text;
++  std::u16string tooltip;
++  if (!prefs) {
++    tooltip = kShieldsUnknown;
++  } else if (!CanSetShieldsForUrl(url)) {
++    tooltip = kShieldsNotForPage;
++  } else if (!IsShieldsEnabled(*prefs) ||
++             GetSiteMode(*prefs, url) == ShieldsMode::kOff) {
++    tooltip = kShieldsOff;
++  } else {
++    on = true;
++    const std::optional<int> blocked = GetBlockedCount(contents);
++    if (blocked.has_value() && *blocked >= 0) {
++      text = base::NumberToString16(*blocked);
++      tooltip = base::StrCat({kBlockedPrefix, text, kBlockedSuffix});
++    } else {
++      // The blocker is not running: no number rather than a wrong 0.
++      tooltip = kShieldsUnknown;
++    }
++  }
++
++  // Why these icons exist: Helium's helium-noise-page-info.patch adds
++  // shield_check.icon and shield_cross.icon to //components/vector_icons
++  // (the page info bubble uses the same pair for the Shields row).
++  SetVectorIcon(on ? vector_icons::kShieldCheckIcon
++                   : vector_icons::kShieldCrossIcon);
++  SetText(text);
++  SetTooltipText(tooltip);
++  GetViewAccessibility().SetName(tooltip);
++}
++
++BEGIN_METADATA(EgShieldsButton)
++END_METADATA
++
++}  // namespace eg::shields_ui
+--- /dev/null
++++ b/chrome/browser/eg/shields_ui/eg_shields_button.h
+@@ -0,0 +1,69 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon Shields pill (B6-D18, R8): a toolbar button right of the address
++// bar with a shield icon and the number of requests Shields blocked on the
++// page the active tab shows. The toolbar (L20) owns its placement, gives it
++// the pressed callback (open page info on the Shields row) and calls
++// SetWebContents() on every active tab change. The count updates live
++// through BlockedCountObserver; the icon follows the site's Shields mode
++// (eg.shields.sites, eg.shields.enabled).
++
++#ifndef CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_BUTTON_H_
++#define CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_BUTTON_H_
++
++#include "chrome/browser/eg/shields_ui/eg_shields_blocked_count.h"
++#include "chrome/browser/ui/views/toolbar/toolbar_button.h"
++#include "components/prefs/pref_change_registrar.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++
++namespace content {
++class Page;
++class WebContents;
++}  // namespace content
++
++namespace eg::shields_ui {
++
++class EgShieldsButton : public ToolbarButton,
++                        public BlockedCountObserver,
++                        public content::WebContentsObserver {
++  METADATA_HEADER(EgShieldsButton, ToolbarButton)
++
++ public:
++  explicit EgShieldsButton(PressedCallback callback);
++  EgShieldsButton(const EgShieldsButton&) = delete;
++  EgShieldsButton& operator=(const EgShieldsButton&) = delete;
++  ~EgShieldsButton() override;
++
++  // The tab whose count is shown; null shows no count.
++  void SetWebContents(content::WebContents* web_contents);
++
++  // views::View:
++  void VisibilityChanged(views::View* starting_from, bool is_visible) override;
++  void AddedToWidget() override;
++  void RemovedFromWidget() override;
++
++  // BlockedCountObserver:
++  void OnBlockedCountChanged(content::WebContents* web_contents) override;
++
++  // content::WebContentsObserver:
++  void PrimaryPageChanged(content::Page& page) override;
++  void WebContentsDestroyed() override;
++
++ private:
++  // Listens to counts only while this button is visible in a window, so a
++  // hidden pill (eg.toolbar.buttons without shields) costs nothing.
++  void UpdateObservation();
++  // Re-reads the count and the site's mode and updates icon, text, tooltip
++  // and accessible name.
++  void Refresh();
++
++  bool observing_counts_ = false;
++  PrefChangeRegistrar pref_change_registrar_;
++};
++
++}  // namespace eg::shields_ui
++
++#endif  // CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_BUTTON_H_
+--- /dev/null
 +++ b/chrome/browser/eg/shields_ui/eg_shields_page_info_row.cc
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,259 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -193,6 +614,7 @@
 +#include <array>
 +#include <optional>
 +#include <string>
++#include <string_view>
 +#include <utility>
 +#include <vector>
 +
@@ -203,24 +625,33 @@
 +#include "base/strings/string_number_conversions.h"
 +#include "chrome/browser/eg/shields_ui/eg_shields_blocked_count.h"
 +#include "chrome/browser/eg/shields_ui/eg_shields_site_mode.h"
++#include "chrome/browser/eg/webui/eg_webui_hosts.h"
 +#include "chrome/browser/ui/views/controls/rich_controls_container_view.h"
 +#include "components/prefs/pref_service.h"
 +#include "components/user_prefs/user_prefs.h"
 +#include "content/public/browser/browser_context.h"
 +#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/page_navigator.h"
 +#include "content/public/browser/reload_type.h"
 +#include "content/public/browser/web_contents.h"
++#include "content/public/common/referrer.h"
++#include "content/public/common/url_constants.h"
 +#include "ui/base/metadata/metadata_header_macros.h"
 +#include "ui/base/metadata/metadata_impl_macros.h"
 +#include "ui/base/models/simple_combobox_model.h"
++#include "ui/base/page_transition_types.h"
++#include "ui/base/window_open_disposition.h"
 +#include "ui/gfx/geometry/insets.h"
++#include "ui/gfx/range/range.h"
 +#include "ui/views/controls/combobox/combobox.h"
 +#include "ui/views/controls/label.h"
++#include "ui/views/controls/styled_label.h"
 +#include "ui/views/layout/flex_layout_types.h"
 +#include "ui/views/layout/layout_provider.h"
 +#include "ui/views/view.h"
 +#include "ui/views/view_class_properties.h"
 +#include "url/gurl.h"
++#include "url/url_constants.h"
 +
 +namespace eg::shields_ui {
 +
@@ -240,6 +671,7 @@
 +constexpr char16_t kStatusDisabled[] = u"Turned off for all sites in Settings";
 +constexpr char16_t kBlockedOne[] = u"1 blocked on this page";
 +constexpr char16_t kBlockedMany[] = u" blocked on this page";
++constexpr char16_t kSettingsLink[] = u"Shields settings for every site";
 +
 +// Combobox rows, in this order.
 +// Why std::array: a C array indexed by a variable trips -Wunsafe-buffer-usage.
@@ -270,7 +702,7 @@
 +  return mode == ShieldsMode::kStrict ? kStatusStrict : kStatusStandard;
 +}
 +
-+class EgShieldsPageInfoRow : public views::View {
++class EgShieldsPageInfoRow : public views::View, public BlockedCountObserver {
 +  METADATA_HEADER(EgShieldsPageInfoRow, views::View)
 +
 + public:
@@ -288,6 +720,7 @@
 +
 +    PrefService* prefs = Prefs();
 +    const bool enabled = prefs && IsShieldsEnabled(*prefs);
++    enabled_ = enabled;
 +    const ShieldsMode mode =
 +        prefs ? GetSiteMode(*prefs, site_url_) : ShieldsMode::kStandard;
 +    status_label_ = row_->AddSecondaryLabel(std::u16string());
@@ -317,6 +750,20 @@
 +      status_label_->SetText(kStatusDisabled);
 +    }
 +
++    // Why inside the row: its FlexRule measures the secondary labels, so the
++    // link wraps with the status instead of widening the bubble.
++    views::StyledLabel* settings_link =
++        row_->AddSecondaryStyledLabel(kSettingsLink);
++    // Why Unretained: the link is a child, so it never outlives `this`.
++    settings_link->AddStyleRange(
++        gfx::Range(0, std::u16string_view(kSettingsLink).size()),
++        views::StyledLabel::RangeStyleInfo::CreateForLink(base::BindRepeating(
++            &EgShieldsPageInfoRow::OpenShieldsSettings,
++            base::Unretained(this))));
++
++    // Refreshes the count while the bubble is open (R6).
++    AddBlockedCountObserver(this);
++
 +    // Why: same flex rule as the permission rows, so a long status wraps
 +    // instead of widening the bubble.
 +    SetProperty(views::kFlexBehaviorKey,
@@ -326,7 +773,17 @@
 +  }
 +  EgShieldsPageInfoRow(const EgShieldsPageInfoRow&) = delete;
 +  EgShieldsPageInfoRow& operator=(const EgShieldsPageInfoRow&) = delete;
-+  ~EgShieldsPageInfoRow() override = default;
++  ~EgShieldsPageInfoRow() override { RemoveBlockedCountObserver(this); }
++
++  // BlockedCountObserver:
++  void OnBlockedCountChanged(content::WebContents* web_contents) override {
++    PrefService* prefs = Prefs();
++    if (!enabled_ || !prefs || web_contents != web_contents_.get()) {
++      return;
++    }
++    status_label_->SetText(StatusText(GetSiteMode(*prefs, site_url_),
++                                      GetBlockedCount(web_contents)));
++  }
 +
 + private:
 +  // Profile prefs of the tab, or null once the tab is gone.
@@ -361,7 +818,26 @@
 +                                          /*check_for_repost=*/true);
 +  }
 +
++  // Opens chrome://eg-shields in a new tab next to this one.
++  void OpenShieldsSettings() {
++    if (!web_contents_) {
++      return;
++    }
++    web_contents_->OpenURL(
++        content::OpenURLParams(
++            GURL(base::StrCat({content::kChromeUIScheme,
++                               url::kStandardSchemeSeparator,
++                               ::eg::webui::kShieldsHost})),
++            content::Referrer(), WindowOpenDisposition::kNewForegroundTab,
++            ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
++            /*is_renderer_initiated=*/false),
++        /*navigation_handle_callback=*/{});
++  }
++
 +  base::WeakPtr<content::WebContents> web_contents_;
++  // eg.shields.enabled when the row was made; a change closes nothing, so
++  // the row keeps showing "off for all sites" until it is reopened.
++  bool enabled_ = false;
 +  const GURL site_url_;
 +  const ui::ImageModel on_icon_;
 +  const ui::ImageModel off_icon_;

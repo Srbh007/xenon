@@ -7,6 +7,7 @@
 #include <array>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -17,24 +18,33 @@
 #include "base/strings/string_number_conversions.h"
 #include "chrome/browser/eg/shields_ui/eg_shields_blocked_count.h"
 #include "chrome/browser/eg/shields_ui/eg_shields_site_mode.h"
+#include "chrome/browser/eg/webui/eg_webui_hosts.h"
 #include "chrome/browser/ui/views/controls/rich_controls_container_view.h"
 #include "components/prefs/pref_service.h"
 #include "components/user_prefs/user_prefs.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/page_navigator.h"
 #include "content/public/browser/reload_type.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/common/referrer.h"
+#include "content/public/common/url_constants.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/models/simple_combobox_model.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/insets.h"
+#include "ui/gfx/range/range.h"
 #include "ui/views/controls/combobox/combobox.h"
 #include "ui/views/controls/label.h"
+#include "ui/views/controls/styled_label.h"
 #include "ui/views/layout/flex_layout_types.h"
 #include "ui/views/layout/layout_provider.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
 #include "url/gurl.h"
+#include "url/url_constants.h"
 
 namespace eg::shields_ui {
 
@@ -54,6 +64,7 @@ constexpr char16_t kStatusOff[] = u"Off for this site";
 constexpr char16_t kStatusDisabled[] = u"Turned off for all sites in Settings";
 constexpr char16_t kBlockedOne[] = u"1 blocked on this page";
 constexpr char16_t kBlockedMany[] = u" blocked on this page";
+constexpr char16_t kSettingsLink[] = u"Shields settings for every site";
 
 // Combobox rows, in this order.
 // Why std::array: a C array indexed by a variable trips -Wunsafe-buffer-usage.
@@ -84,7 +95,7 @@ std::u16string StatusText(ShieldsMode mode, std::optional<int> blocked) {
   return mode == ShieldsMode::kStrict ? kStatusStrict : kStatusStandard;
 }
 
-class EgShieldsPageInfoRow : public views::View {
+class EgShieldsPageInfoRow : public views::View, public BlockedCountObserver {
   METADATA_HEADER(EgShieldsPageInfoRow, views::View)
 
  public:
@@ -102,6 +113,7 @@ class EgShieldsPageInfoRow : public views::View {
 
     PrefService* prefs = Prefs();
     const bool enabled = prefs && IsShieldsEnabled(*prefs);
+    enabled_ = enabled;
     const ShieldsMode mode =
         prefs ? GetSiteMode(*prefs, site_url_) : ShieldsMode::kStandard;
     status_label_ = row_->AddSecondaryLabel(std::u16string());
@@ -131,6 +143,20 @@ class EgShieldsPageInfoRow : public views::View {
       status_label_->SetText(kStatusDisabled);
     }
 
+    // Why inside the row: its FlexRule measures the secondary labels, so the
+    // link wraps with the status instead of widening the bubble.
+    views::StyledLabel* settings_link =
+        row_->AddSecondaryStyledLabel(kSettingsLink);
+    // Why Unretained: the link is a child, so it never outlives `this`.
+    settings_link->AddStyleRange(
+        gfx::Range(0, std::u16string_view(kSettingsLink).size()),
+        views::StyledLabel::RangeStyleInfo::CreateForLink(base::BindRepeating(
+            &EgShieldsPageInfoRow::OpenShieldsSettings,
+            base::Unretained(this))));
+
+    // Refreshes the count while the bubble is open (R6).
+    AddBlockedCountObserver(this);
+
     // Why: same flex rule as the permission rows, so a long status wraps
     // instead of widening the bubble.
     SetProperty(views::kFlexBehaviorKey,
@@ -140,7 +166,17 @@ class EgShieldsPageInfoRow : public views::View {
   }
   EgShieldsPageInfoRow(const EgShieldsPageInfoRow&) = delete;
   EgShieldsPageInfoRow& operator=(const EgShieldsPageInfoRow&) = delete;
-  ~EgShieldsPageInfoRow() override = default;
+  ~EgShieldsPageInfoRow() override { RemoveBlockedCountObserver(this); }
+
+  // BlockedCountObserver:
+  void OnBlockedCountChanged(content::WebContents* web_contents) override {
+    PrefService* prefs = Prefs();
+    if (!enabled_ || !prefs || web_contents != web_contents_.get()) {
+      return;
+    }
+    status_label_->SetText(StatusText(GetSiteMode(*prefs, site_url_),
+                                      GetBlockedCount(web_contents)));
+  }
 
  private:
   // Profile prefs of the tab, or null once the tab is gone.
@@ -175,7 +211,26 @@ class EgShieldsPageInfoRow : public views::View {
                                           /*check_for_repost=*/true);
   }
 
+  // Opens chrome://eg-shields in a new tab next to this one.
+  void OpenShieldsSettings() {
+    if (!web_contents_) {
+      return;
+    }
+    web_contents_->OpenURL(
+        content::OpenURLParams(
+            GURL(base::StrCat({content::kChromeUIScheme,
+                               url::kStandardSchemeSeparator,
+                               ::eg::webui::kShieldsHost})),
+            content::Referrer(), WindowOpenDisposition::kNewForegroundTab,
+            ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
+            /*is_renderer_initiated=*/false),
+        /*navigation_handle_callback=*/{});
+  }
+
   base::WeakPtr<content::WebContents> web_contents_;
+  // eg.shields.enabled when the row was made; a change closes nothing, so
+  // the row keeps showing "off for all sites" until it is reopened.
+  bool enabled_ = false;
   const GURL site_url_;
   const ui::ImageModel on_icon_;
   const ui::ImageModel off_icon_;

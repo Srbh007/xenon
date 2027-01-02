@@ -6,7 +6,8 @@
 # per-site Shields mode that every Shields surface reads and writes;
 # "policy" holds the proxy's pure decisions (unit tested); "net" is the
 # URLLoaderFactory proxy that ChromeContentBrowserClient installs, with the
-# per-tab blocked count for the Shields row (P5-01). The
+# per-tab blocked count for the Shields row (P5-01) and the per-day count
+# eg.shields.daily_blocked (B6-D19). The
 # shields:adblock group depends on "net", so chrome/browser can include it.
 
 source_set("site_mode") {
@@ -41,18 +42,23 @@ source_set("net") {
   sources = [
     "eg_shields_blocked_counter.cc",
     "eg_shields_blocked_counter.h",
+    "eg_shields_daily.cc",
+    "eg_shields_daily.h",
     "eg_shields_url_loader_factory.cc",
     "eg_shields_url_loader_factory.h",
   ]
   public_deps = [
     ":site_mode",
+    "//base",
     "//content/public/browser",
   ]
   deps = [
     ":policy",
-    "//base",
     "//chrome/browser/eg/prefs",
     "//chrome/browser/eg/shields:service",
+    # Why the views-free target: the network path notifies the Shields row
+    # and pill through it and must not pull views in.
+    "//chrome/browser/eg/shields_ui:blocked_count",
     "//chrome/browser/profiles:profile",
     "//components/prefs",
     "//mojo/public/cpp/base",
@@ -70,10 +76,12 @@ source_set("net") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "eg_shields_daily_unittest.cc",
     "eg_shields_request_policy_unittest.cc",
     "eg_shields_site_mode_unittest.cc",
   ]
   deps = [
+    ":net",
     ":policy",
     ":site_mode",
     "//base",

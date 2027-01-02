@@ -23,7 +23,7 @@
        extensions::BrowserContextKeyedAPIFactory<extensions::WebRequestAPI>::Get(
 --- /dev/null
 +++ b/chrome/browser/eg/shields/net/BUILD.gn
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,96 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -32,7 +32,8 @@
 +# per-site Shields mode that every Shields surface reads and writes;
 +# "policy" holds the proxy's pure decisions (unit tested); "net" is the
 +# URLLoaderFactory proxy that ChromeContentBrowserClient installs, with the
-+# per-tab blocked count for the Shields row (P5-01). The
++# per-tab blocked count for the Shields row (P5-01) and the per-day count
++# eg.shields.daily_blocked (B6-D19). The
 +# shields:adblock group depends on "net", so chrome/browser can include it.
 +
 +source_set("site_mode") {
@@ -67,18 +68,23 @@
 +  sources = [
 +    "eg_shields_blocked_counter.cc",
 +    "eg_shields_blocked_counter.h",
++    "eg_shields_daily.cc",
++    "eg_shields_daily.h",
 +    "eg_shields_url_loader_factory.cc",
 +    "eg_shields_url_loader_factory.h",
 +  ]
 +  public_deps = [
 +    ":site_mode",
++    "//base",
 +    "//content/public/browser",
 +  ]
 +  deps = [
 +    ":policy",
-+    "//base",
 +    "//chrome/browser/eg/prefs",
 +    "//chrome/browser/eg/shields:service",
++    # Why the views-free target: the network path notifies the Shields row
++    # and pill through it and must not pull views in.
++    "//chrome/browser/eg/shields_ui:blocked_count",
 +    "//chrome/browser/profiles:profile",
 +    "//components/prefs",
 +    "//mojo/public/cpp/base",
@@ -96,10 +102,12 @@
 +source_set("unit_tests") {
 +  testonly = true
 +  sources = [
++    "eg_shields_daily_unittest.cc",
 +    "eg_shields_request_policy_unittest.cc",
 +    "eg_shields_site_mode_unittest.cc",
 +  ]
 +  deps = [
++    ":net",
 +    ":policy",
 +    ":site_mode",
 +    "//base",
@@ -114,7 +122,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/shields/net/eg_shields_blocked_counter.cc
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,197 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -125,10 +133,16 @@
 +#include <memory>
 +#include <string>
 +#include <utility>
++#include <vector>
 +
++#include "base/functional/bind.h"
++#include "base/numerics/clamped_math.h"
 +#include "base/supports_user_data.h"
 +#include "chrome/browser/eg/shields/eg_adblock_service.h"
++#include "chrome/browser/eg/shields/net/eg_shields_daily.h"
++#include "chrome/browser/eg/shields_ui/eg_shields_blocked_count.h"
 +#include "chrome/browser/profiles/profile.h"
++#include "content/public/browser/browser_thread.h"
 +#include "content/public/browser/page.h"
 +#include "content/public/browser/render_frame_host.h"
 +#include "content/public/browser/web_contents.h"
@@ -162,8 +176,12 @@
 +
 +  // content::WebContentsObserver:
 +  void PrimaryPageChanged(content::Page& page) override {
++    const bool changed = count_ != next_page_count_;
 +    count_ = next_page_count_;
 +    next_page_count_ = 0;
++    if (changed) {
++      eg::shields_ui::NotifyBlockedCountChanged(web_contents());
++    }
 +  }
 +
 + private:
@@ -211,13 +229,26 @@
 +  EgShieldsBlockedCounter* counter =
 +      EgShieldsBlockedCounter::GetOrCreateForWebContents(web_contents);
 +  if (for_next_page) {
++    // Shown once the next page commits (PrimaryPageChanged notifies then).
 +    counter->IncrementNextPage();
 +  } else {
 +    counter->Increment();
++    eg::shields_ui::NotifyBlockedCountChanged(web_contents);
 +  }
 +}
 +
 +}  // namespace
++
++void InstallBlockedCountProvider() {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  static bool installed = false;
++  if (installed) {
++    return;
++  }
++  installed = true;
++  eg::shields_ui::SetBlockedCountProvider(
++      base::BindRepeating(&GetBlockedCount));
++}
 +
 +bool IsBlockedCountAvailable() {
 +  return EgAdblockService::Get() != nullptr;
@@ -247,6 +278,18 @@
 +  return it == counts->sites.end() ? 0 : it->second;
 +}
 +
++std::vector<uint32_t> GetDailyBlocked(const Profile* profile, int days) {
++  return daily::GetDays(profile, days);
++}
++
++uint32_t GetWeekBlocked(const Profile* profile) {
++  base::ClampedNumeric<uint32_t> total = 0u;
++  for (uint32_t count : daily::GetDays(profile, 7)) {
++    total += count;
++  }
++  return total;
++}
++
 +void RecordBlockedRequest(
 +    Profile* profile,
 +    const std::string& site_key,
@@ -269,6 +312,7 @@
 +        counts->sites.emplace(site_key, 1u);
 +      }
 +    }
++    daily::RecordBlocked(profile);
 +  }
 +  if (frame_id) {
 +    CountForTab(*frame_id, for_next_page);
@@ -278,7 +322,7 @@
 +}  // namespace eg::shields
 --- /dev/null
 +++ b/chrome/browser/eg/shields/net/eg_shields_blocked_counter.h
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,80 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -291,7 +335,12 @@
 +//   page). Worker requests (no tab) are not counted per tab;
 +// - per profile since the browser started, in total and per top-level site
 +//   (serialized origin, the eg.shields.sites key), for chrome://eg-shields
-+//   (P3-17). Kept in memory only, never written to disk.
++//   (P3-17). Kept in memory only, never written to disk;
++// - per profile and local day (B6-D19, eg_shields_daily.h), for the NTP
++//   Shields card and chrome://eg-shields: written to the profile pref
++//   eg.shields.daily_blocked at most once a minute and at shutdown.
++// Each change of a tab's count is told to eg::shields_ui's
++// BlockedCountObserver list (the page info row and the toolbar pill).
 +
 +#ifndef CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_BLOCKED_COUNTER_H_
 +#define CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_BLOCKED_COUNTER_H_
@@ -299,6 +348,7 @@
 +#include <cstdint>
 +#include <optional>
 +#include <string>
++#include <vector>
 +
 +#include "content/public/browser/global_routing_id.h"
 +
@@ -309,6 +359,11 @@
 +}  // namespace content
 +
 +namespace eg::shields {
++
++// Makes GetBlockedCount below the provider of eg::shields_ui's count
++// (SetBlockedCountProvider). Idempotent; MaybeProxyURLLoaderFactory calls it
++// each time, so no Chromium file has to. UI thread only.
++void InstallBlockedCountProvider();
 +
 +// True while the ad blocker runs, so the counts below mean something.
 +bool IsBlockedCountAvailable();
@@ -326,6 +381,15 @@
 +uint32_t GetSiteBlockedCount(const Profile* profile,
 +                             const std::string& site_key);
 +
++// Requests blocked in `profile` on each of the last `days` local days
++// (1..8), oldest first, today last; includes counts not written to the
++// pref yet. An incognito profile reads its original profile's days. UI
++// thread only.
++std::vector<uint32_t> GetDailyBlocked(const Profile* profile, int days);
++
++// The sum of GetDailyBlocked(profile, 7). UI thread only.
++uint32_t GetWeekBlocked(const Profile* profile);
++
 +// Called by the proxy for each blocked or stubbed request. `frame_id` is the
 +// tab's frame, if any; `site_key` the top-level site. `for_next_page`: a
 +// top-level navigation was blocked, so the tab's next page gets the count.
@@ -339,6 +403,418 @@
 +}  // namespace eg::shields
 +
 +#endif  // CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_BLOCKED_COUNTER_H_
+--- /dev/null
++++ b/chrome/browser/eg/shields/net/eg_shields_daily.cc
+@@ -0,0 +1,229 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/shields/net/eg_shields_daily.h"
++
++#include <algorithm>
++#include <memory>
++#include <optional>
++#include <set>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/check.h"
++#include "base/location.h"
++#include "base/memory/raw_ptr.h"
++#include "base/numerics/clamped_math.h"
++#include "base/strings/stringprintf.h"
++#include "base/supports_user_data.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "base/values.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_observer.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++
++namespace eg::shields::daily {
++
++namespace {
++
++// Why a minute: often enough that a crash loses at most a minute of counts,
++// rare enough that a busy page does not write the profile prefs file on
++// every blocked request.
++constexpr base::TimeDelta kFlushDelay = base::Minutes(1);
++
++int ClampDays(int days) {
++  return std::clamp(days, 1, kDailyDaysKept);
++}
++
++// Local noon of the day of `time`. Why noon: stepping back whole days of
++// 24 h from noon stays on the right date across DST changes (a day of 23 or
++// 25 hours moves noon by one hour, never across midnight).
++base::Time LocalNoon(base::Time time) {
++  base::Time::Exploded exploded;
++  time.LocalExplode(&exploded);
++  exploded.hour = 12;
++  exploded.minute = 0;
++  exploded.second = 0;
++  exploded.millisecond = 0;
++  base::Time noon;
++  if (!base::Time::FromLocalExploded(exploded, &noon)) {
++    return time;
++  }
++  return noon;
++}
++
++uint32_t CountOf(const base::DictValue& dict, const std::string& key) {
++  const std::optional<int> count = dict.FindInt(key);
++  return count.has_value() && *count > 0 ? static_cast<uint32_t>(*count) : 0u;
++}
++
++// Key of the pending daily counts in the profile's user data.
++const char kDailyCountsKey[] = "eg_shields_daily_counts";
++
++// Blocked counts of one regular profile not yet written to the pref (the
++// same date -> count dict), written at most once a minute and when the
++// profile is about to be destroyed.
++// Why profile user data and not a KeyedService (gap check C7): since 159,
++// chrome_browser_main.cc calls DisallowKeyedServiceFactoryRegistration()
++// before the first profile, so a factory must be listed in
++// EnsureBrowserContextKeyedServiceFactoriesBuilt(), a Chromium file this
++// lane may not edit; a late factory sends a crash dump every session.
++// Why safe at shutdown: OnProfileWillBeDestroyed runs from
++// Profile::MaybeSendDestroyedNotification at the start of ~ProfileImpl,
++// while the prefs and the observer list are alive; this object stops
++// observing there, because it is destroyed later with the user data, after
++// the profile's observer list is gone.
++class DailyCounts : public base::SupportsUserData::Data,
++                    public ProfileObserver {
++ public:
++  DailyCounts(Profile* profile, PrefService* prefs)
++      : profile_(profile), prefs_(prefs) {
++    profile_->AddObserver(this);
++  }
++  DailyCounts(const DailyCounts&) = delete;
++  DailyCounts& operator=(const DailyCounts&) = delete;
++  // Why no RemoveObserver here: the profile's observer list is already gone
++  // (see above); OnProfileWillBeDestroyed has removed this object.
++  ~DailyCounts() override { DCHECK(!profile_); }
++
++  void Add() {
++    if (!prefs_) {
++      return;
++    }
++    AddBlocked(pending_, DateKey(base::Time::Now()), 1u);
++    // Why only when idle: restarting would push the write back on every
++    // block, so a page blocking steadily would never be written.
++    if (!flush_timer_.IsRunning()) {
++      flush_timer_.Start(FROM_HERE, kFlushDelay, this, &DailyCounts::Flush);
++    }
++  }
++
++  void MergePendingInto(base::DictValue& dict) const {
++    for (const auto [date, count] : pending_) {
++      const std::optional<int> n = count.GetIfInt();
++      if (n.has_value() && *n > 0) {
++        AddBlocked(dict, date, static_cast<uint32_t>(*n));
++      }
++    }
++  }
++
++  // ProfileObserver:
++  void OnProfileWillBeDestroyed(Profile* profile) override {
++    flush_timer_.Stop();
++    Flush();
++    prefs_ = nullptr;
++    profile_->RemoveObserver(this);
++    profile_ = nullptr;
++  }
++
++ private:
++  void Flush() {
++    if (!prefs_ || pending_.empty()) {
++      return;
++    }
++    ScopedDictPrefUpdate update(*prefs_,
++                                ::eg::pref_names::kShieldsDailyBlocked);
++    MergePendingInto(update.Get());
++    Prune(update.Get(), base::Time::Now());
++    pending_.clear();
++  }
++
++  raw_ptr<Profile> profile_;
++  raw_ptr<PrefService> prefs_;
++  base::DictValue pending_;
++  base::OneShotTimer flush_timer_;
++};
++
++}  // namespace
++
++std::string DateKey(base::Time time) {
++  base::Time::Exploded exploded;
++  time.LocalExplode(&exploded);
++  return base::StringPrintf("%04d-%02d-%02d", exploded.year, exploded.month,
++                            exploded.day_of_month);
++}
++
++std::vector<std::string> DateKeys(base::Time today, int days) {
++  days = ClampDays(days);
++  const base::Time noon = LocalNoon(today);
++  std::vector<std::string> keys;
++  keys.reserve(static_cast<size_t>(days));
++  for (int back = days - 1; back >= 0; --back) {
++    keys.push_back(DateKey(noon - base::Days(back)));
++  }
++  return keys;
++}
++
++void AddBlocked(base::DictValue& dict, const std::string& date, uint32_t n) {
++  const std::optional<int> old = dict.FindInt(date);
++  base::ClampedNumeric<int> sum = old.has_value() && *old > 0 ? *old : 0;
++  sum += n;
++  dict.Set(date, static_cast<int>(sum));
++}
++
++std::vector<uint32_t> LastDays(const base::DictValue& dict,
++                               base::Time today,
++                               int days) {
++  std::vector<uint32_t> counts;
++  for (const std::string& key : DateKeys(today, days)) {
++    counts.push_back(CountOf(dict, key));
++  }
++  return counts;
++}
++
++std::vector<uint32_t> Last7Days(const base::DictValue& dict, base::Time today) {
++  return LastDays(dict, today, 7);
++}
++
++void Prune(base::DictValue& dict, base::Time today) {
++  const std::vector<std::string> kept_keys = DateKeys(today, kDailyDaysKept);
++  const std::set<std::string> kept(kept_keys.begin(), kept_keys.end());
++  std::vector<std::string> remove;
++  for (const auto [key, value] : dict) {
++    if (!kept.contains(key) || !value.is_int()) {
++      remove.push_back(key);
++    }
++  }
++  for (const std::string& key : remove) {
++    dict.Remove(key);
++  }
++}
++
++void RecordBlocked(Profile* profile) {
++  // Why ShutdownStarted: nothing is counted once the profile is going away
++  // (the pending counts were flushed then). Why regular only: incognito and
++  // guest browsing leaves no count on disk.
++  if (!profile || profile->ShutdownStarted() || !profile->IsRegularProfile()) {
++    return;
++  }
++  auto* counts =
++      static_cast<DailyCounts*>(profile->GetUserData(kDailyCountsKey));
++  if (!counts) {
++    auto owned = std::make_unique<DailyCounts>(profile, profile->GetPrefs());
++    counts = owned.get();
++    profile->SetUserData(kDailyCountsKey, std::move(owned));
++  }
++  counts->Add();
++}
++
++std::vector<uint32_t> GetDays(const Profile* profile, int days) {
++  if (!profile) {
++    return std::vector<uint32_t>(static_cast<size_t>(ClampDays(days)), 0u);
++  }
++  const Profile* original = profile->GetOriginalProfile();
++  base::DictValue dict =
++      original->GetPrefs()->GetDict(::eg::pref_names::kShieldsDailyBlocked)
++          .Clone();
++  if (const auto* counts = static_cast<const DailyCounts*>(
++          original->GetUserData(kDailyCountsKey))) {
++    counts->MergePendingInto(dict);
++  }
++  return LastDays(dict, base::Time::Now(), days);
++}
++
++}  // namespace eg::shields::daily
+--- /dev/null
++++ b/chrome/browser/eg/shields/net/eg_shields_daily.h
+@@ -0,0 +1,62 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Per-profile daily blocked counts (B6-D19) for the NTP Shields card and
++// chrome://eg-shields: profile pref eg.shields.daily_blocked, a dict of
++// local dates ("2027-01-02") to the requests blocked that day; the last
++// kDailyDaysKept days are kept. The pure helpers are unit tested; the
++// profile glue keeps increments in memory (profile user data) and writes
++// the pref at most once a minute and when the profile shuts down, so a page that
++// blocks hundreds of requests costs one pref write, not hundreds.
++
++#ifndef CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_DAILY_H_
++#define CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_DAILY_H_
++
++#include <cstdint>
++#include <string>
++#include <vector>
++
++#include "base/time/time.h"
++#include "base/values.h"
++
++class Profile;
++
++namespace eg::shields::daily {
++
++// Days kept in the pref (the NTP card and chrome://eg-shields show 7).
++inline constexpr int kDailyDaysKept = 8;
++
++// The local date of `time` as "YYYY-MM-DD".
++std::string DateKey(base::Time time);
++
++// The local dates of the `days` days ending with the day of `today`, oldest
++// first, today last. `days` is clamped to 1..kDailyDaysKept.
++std::vector<std::string> DateKeys(base::Time today, int days);
++
++// Adds `n` to the count of `date` (saturating at the int maximum).
++void AddBlocked(base::DictValue& dict, const std::string& date, uint32_t n);
++
++// The counts of the `days` days ending with `today`, oldest first; 0 for a
++// day with no entry. `days` is clamped to 1..kDailyDaysKept.
++std::vector<uint32_t> LastDays(const base::DictValue& dict,
++                               base::Time today,
++                               int days);
++std::vector<uint32_t> Last7Days(const base::DictValue& dict, base::Time today);
++
++// Removes every entry that is not one of the last kDailyDaysKept days
++// ending with `today` (older days, future days after a clock change, and
++// malformed entries).
++void Prune(base::DictValue& dict, base::Time today);
++
++// Profile glue. UI thread only. Counts one blocked request for today in a
++// regular profile (incognito and guest blocks are not written to disk).
++void RecordBlocked(Profile* profile);
++
++// The last `days` days of `profile` (its original profile for incognito),
++// including increments not written yet; oldest first.
++std::vector<uint32_t> GetDays(const Profile* profile, int days);
++
++}  // namespace eg::shields::daily
++
++#endif  // CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_DAILY_H_
+--- /dev/null
++++ b/chrome/browser/eg/shields/net/eg_shields_daily_unittest.cc
+@@ -0,0 +1,112 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Pure helpers of the Shields daily counter (B6-D19). No profile, no prefs:
++// the dicts are what eg.shields.daily_blocked holds.
++
++#include "chrome/browser/eg/shields/net/eg_shields_daily.h"
++
++#include <cstdint>
++#include <limits>
++#include <string>
++#include <vector>
++
++#include "base/time/time.h"
++#include "base/values.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace eg::shields::daily {
++namespace {
++
++// Local time `hour`:00 on 2027-01-10 (any zone: the helpers use local dates).
++base::Time Jan10At(int hour) {
++  base::Time::Exploded exploded = {};
++  exploded.year = 2027;
++  exploded.month = 1;
++  exploded.day_of_month = 10;
++  exploded.hour = hour;
++  base::Time time;
++  EXPECT_TRUE(base::Time::FromLocalExploded(exploded, &time));
++  return time;
++}
++
++TEST(EgShieldsDailyTest, DateKeyIsLocalDate) {
++  EXPECT_EQ(DateKey(Jan10At(0)), "2027-01-10");
++  EXPECT_EQ(DateKey(Jan10At(23)), "2027-01-10");
++}
++
++TEST(EgShieldsDailyTest, DateKeysOldestFirstAcrossMonthAndYear) {
++  const std::vector<std::string> keys = DateKeys(Jan10At(0), 8);
++  ASSERT_EQ(keys.size(), 8u);
++  EXPECT_EQ(keys.front(), "2027-01-03");
++  EXPECT_EQ(keys.back(), "2027-01-10");
++
++  base::Time::Exploded exploded = {};
++  exploded.year = 2027;
++  exploded.month = 1;
++  exploded.day_of_month = 2;
++  exploded.hour = 1;
++  base::Time jan2;
++  ASSERT_TRUE(base::Time::FromLocalExploded(exploded, &jan2));
++  const std::vector<std::string> wrapped = DateKeys(jan2, 3);
++  EXPECT_EQ(wrapped, (std::vector<std::string>{"2026-12-31", "2027-01-01",
++                                               "2027-01-02"}));
++}
++
++TEST(EgShieldsDailyTest, DateKeysClampsDays) {
++  EXPECT_EQ(DateKeys(Jan10At(12), 0).size(), 1u);
++  EXPECT_EQ(DateKeys(Jan10At(12), 100).size(),
++            static_cast<size_t>(kDailyDaysKept));
++}
++
++TEST(EgShieldsDailyTest, AddBlockedAddsAndSaturates) {
++  base::DictValue dict;
++  AddBlocked(dict, "2027-01-10", 3);
++  AddBlocked(dict, "2027-01-10", 4);
++  EXPECT_EQ(dict.FindInt("2027-01-10"), 7);
++
++  dict.Set("2027-01-09", std::numeric_limits<int>::max() - 1);
++  AddBlocked(dict, "2027-01-09", 10);
++  EXPECT_EQ(dict.FindInt("2027-01-09"), std::numeric_limits<int>::max());
++
++  // A negative or non-int entry (a hand-edited prefs file) starts from 0.
++  dict.Set("2027-01-08", -5);
++  AddBlocked(dict, "2027-01-08", 2);
++  EXPECT_EQ(dict.FindInt("2027-01-08"), 2);
++  dict.Set("2027-01-07", "x");
++  AddBlocked(dict, "2027-01-07", 1);
++  EXPECT_EQ(dict.FindInt("2027-01-07"), 1);
++}
++
++TEST(EgShieldsDailyTest, Last7DaysOldestFirstWithGaps) {
++  base::DictValue dict;
++  dict.Set("2027-01-04", 1);   // oldest shown day
++  dict.Set("2027-01-03", 99);  // 8th day back: kept, not shown
++  dict.Set("2027-01-07", 5);
++  dict.Set("2027-01-10", 2);  // today
++  dict.Set("2027-01-09", -3);  // bad entry reads as 0
++  EXPECT_EQ(Last7Days(dict, Jan10At(18)),
++            (std::vector<uint32_t>{1, 0, 0, 5, 0, 0, 2}));
++  EXPECT_EQ(LastDays(dict, Jan10At(18), 2), (std::vector<uint32_t>{0, 2}));
++  EXPECT_EQ(Last7Days(base::DictValue(), Jan10At(18)),
++            std::vector<uint32_t>(7, 0u));
++}
++
++TEST(EgShieldsDailyTest, PruneKeepsLastEightDays) {
++  base::DictValue dict;
++  dict.Set("2027-01-10", 1);
++  dict.Set("2027-01-03", 2);  // 8th day: kept
++  dict.Set("2027-01-02", 3);  // 9th day: removed
++  dict.Set("2026-12-01", 4);
++  dict.Set("2027-01-11", 5);  // future (clock moved back): removed
++  dict.Set("garbage", 6);
++  dict.Set("2027-01-05", "text");  // not an int: removed
++  Prune(dict, Jan10At(9));
++  EXPECT_EQ(dict.size(), 2u);
++  EXPECT_EQ(dict.FindInt("2027-01-10"), 1);
++  EXPECT_EQ(dict.FindInt("2027-01-03"), 2);
++}
++
++}  // namespace
++}  // namespace eg::shields::daily
 --- /dev/null
 +++ b/chrome/browser/eg/shields/net/eg_shields_request_policy.cc
 @@ -0,0 +1,92 @@
@@ -645,7 +1121,7 @@
 +}  // namespace eg::shields
 --- /dev/null
 +++ b/chrome/browser/eg/shields/net/eg_shields_url_loader_factory.cc
-@@ -0,0 +1,693 @@
+@@ -0,0 +1,696 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1304,6 +1780,9 @@
 +    const url::Origin& request_initiator,
 +    const net::IsolationInfo& isolation_info,
 +    network::URLLoaderFactoryBuilder& factory_builder) {
++  // Why here: every page load passes through, before anything is counted,
++  // so the Shields row and pill get the count without a Chromium hook.
++  InstallBlockedCountProvider();
 +  if (!browser_context || !ShouldProxy(type)) {
 +    return;
 +  }

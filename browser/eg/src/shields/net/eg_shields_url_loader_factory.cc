@@ -656,6 +656,9 @@ void MaybeProxyURLLoaderFactory(
     const url::Origin& request_initiator,
     const net::IsolationInfo& isolation_info,
     network::URLLoaderFactoryBuilder& factory_builder) {
+  // Why here: every page load passes through, before anything is counted,
+  // so the Shields row and pill get the count without a Chromium hook.
+  InstallBlockedCountProvider();
   if (!browser_context || !ShouldProxy(type)) {
     return;
   }
