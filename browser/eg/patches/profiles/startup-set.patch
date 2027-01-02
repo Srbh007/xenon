@@ -66,7 +66,7 @@
      // Only record a launch mode histogram for |last_used_profile|. Pass a
 --- /dev/null
 +++ b/chrome/browser/eg/startup/BUILD.gn
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,23 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -82,6 +82,7 @@
 +  deps = [
 +    "//base",
 +    "//chrome/browser:browser_process",
++    "//chrome/browser/eg/importer:email_backfill",
 +    "//chrome/browser/eg/prefs",
 +    "//chrome/browser/profiles:profile",
 +    "//chrome/browser/profiles:profile_manager",
@@ -91,7 +92,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/startup/eg_startup_profiles.cc
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,93 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -103,6 +104,7 @@
 +
 +#include "base/values.h"
 +#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/importer/eg_chrome_email_backfill.h"
 +#include "chrome/browser/eg/prefs/eg_prefs.h"
 +#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 +#include "chrome/browser/profiles/profile.h"
@@ -139,6 +141,10 @@
 +    const std::vector<Profile*>& last_opened_profiles,
 +    Profile* last_used_profile,
 +    bool add_startup_profiles) {
++  // Build 6 (D11): profiles imported from Chrome before build 6 get their
++  // Google e-mail and photo once. Here because this runs on the UI thread at
++  // every browser start that opens windows; it only posts a task.
++  eg::importer::MaybeBackfillImportedEmails(g_browser_process->local_state());
 +  std::vector<Profile*> profiles = last_opened_profiles;
 +  // Why not with an incognito or guest last-used profile and nothing else
 +  // open: Chromium restores that one through its own path, which a non-empty

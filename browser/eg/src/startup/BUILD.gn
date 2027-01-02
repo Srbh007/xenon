@@ -13,6 +13,7 @@ source_set("startup") {
   deps = [
     "//base",
     "//chrome/browser:browser_process",
+    "//chrome/browser/eg/importer:email_backfill",
     "//chrome/browser/eg/prefs",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",

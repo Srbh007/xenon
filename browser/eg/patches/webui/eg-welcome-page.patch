@@ -290,7 +290,7 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +#endif  // CHROME_BROWSER_EG_WEBUI_WELCOME_EG_WELCOME_IMPORTER_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/welcome/eg_welcome_page_handler.cc
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,225 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -477,8 +477,12 @@ use its prefs (helium.completed_onboarding, helium.services.user_consented); see
 +  out.reserve(sources.size());
 +  for (ChromeSource& source : sources) {
 +    known_ids_.insert(source.source_id);
-+    out.push_back(eg::mojom::ChromeProfileSource::New(
-+        std::move(source.source_id), std::move(source.name)));
++    auto item = eg::mojom::ChromeProfileSource::New();
++    item->source_id = std::move(source.source_id);
++    item->name = std::move(source.name);
++    // Build 6 (D11): the Google e-mail shown under the profile, or "".
++    item->email = std::move(source.email);
++    out.push_back(std::move(item));
 +  }
 +  std::move(callback).Run(std::move(out));
 +}
