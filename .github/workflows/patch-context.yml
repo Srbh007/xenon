@@ -132,7 +132,7 @@ jobs:
           if ($copied -eq 0) { throw 'none of the requested paths exist in the prepared tree' }
           Write-Host "copied $copied file(s), missing $($missing.Count)"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: patch-context
           path: ${{ runner.temp }}/patch-context
