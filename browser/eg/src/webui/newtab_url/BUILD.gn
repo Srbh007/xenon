@@ -1,0 +1,24 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# The URL of the Xenon new tab page, chrome://eg-newtab/ (B6-D6). Used by
+# //chrome/browser/search (ui/eg-newtab-url.patch): NewTabURLDetails returns
+# it for regular profiles and search::IsEgNewTabURL() lets the omnibox, the
+# tab strip and "focus the location bar" treat it as the new tab page.
+# No //chrome/browser deps, so //chrome/browser/search can depend on it
+# without a cycle.
+source_set("newtab_url") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_newtab_url.cc",
+    "eg_newtab_url.h",
+  ]
+  public_deps = [ "//url" ]
+  deps = [
+    "//base",
+    "//chrome/browser/eg/webui:hosts",
+    "//content/public/common",
+  ]
+}

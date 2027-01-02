@@ -1,0 +1,181 @@
+Purpose: chrome://eg-newtab/ is the new tab page of regular profiles (B6-D6, R1, MISSING-4).
+Ships chrome/browser/eg/webui/newtab_url (the URL helper, from browser/eg/src/webui/newtab_url).
+search.cc: NewTabURLDetails::ForProfile returns it after the incognito/guest return (so
+chrome://newtab rewrites to it, the reverse rewrite keeps chrome://newtab as the virtual URL,
+and IsInstantNTPURL/IsNTPOrRelatedURL count it); search::IsEgNewTabURL lets the omnibox (empty
+address, NTP page classification) and ShouldFocusLocationBarByDefault treat a directly opened or
+restored chrome://eg-newtab/ as the NTP. IsNTPURL, IsNewTabOrigin and IsNewTabPageOrigin are
+unchanged (security and NewTabPageUI callers). Applies after helium/ui/always-use-better-ntp.patch.
+Dep line (//chrome/browser/search -> //chrome/browser/eg/webui/newtab_url): core/eg-build-deps.patch.
+
+--- a/chrome/browser/search/search.cc
++++ b/chrome/browser/search/search.cc
+@@ -13,6 +13,7 @@
+ #include "base/feature_list.h"
+ #include "base/metrics/histogram_macros.h"
+ #include "build/build_config.h"
++#include "chrome/browser/eg/webui/newtab_url/eg_newtab_url.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/search_engines/template_url_service_factory.h"
+ #include "chrome/browser/search_engines/ui_thread_search_terms_data.h"
+@@ -152,7 +153,9 @@
+ #if BUILDFLAG(IS_ANDROID)
+     const GURL local_url;
+ #else
+-    const GURL local_url(chrome::ChromeUINewTabPageURLAsGURL());
++    // Xenon: regular profiles open chrome://eg-newtab/ (B6-D6). Incognito
++    // and Guest returned above and keep their own New Tab.
++    const GURL local_url(eg::newtab_url::GetEgNewTabUrl());
+ #endif
+     return NewTabURLDetails(local_url, NEW_TAB_URL_VALID);
+   }
+@@ -325,6 +328,10 @@
+   return url.spec() == chrome::kChromeUISplitViewNewTabPageURL;
+ }
+ 
++bool IsEgNewTabURL(const GURL& url) {
++  return eg::newtab_url::IsEgNewTabUrl(url);
++}
++
+ GURL GetNewTabPageURL(Profile* profile) {
+   return NewTabURLDetails::ForProfile(profile).url;
+ }
+--- a/chrome/browser/search/search.h
++++ b/chrome/browser/search/search.h
+@@ -108,6 +108,11 @@
+ // Returns true if |url| corresponds to a Split View New Tab page.
+ bool IsSplitViewNewTabPage(const GURL& url);
+ 
++// Xenon: returns true if |url| is chrome://eg-newtab/, the new tab page of
++// regular profiles. The omnibox and "focus the location bar" treat it as the
++// NTP; NTP-only code (NewTabPageUI, IsNewTabPageOrigin) does not.
++bool IsEgNewTabURL(const GURL& url);
++
+ // Returns the New Tab page URL for the given |profile|.
+ GURL GetNewTabPageURL(Profile* profile);
+ 
+--- a/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.cc
++++ b/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.cc
+@@ -122,7 +122,8 @@
+   }
+ 
+   const auto is_ntp = [](const GURL& url) {
+-    return search::IsNewTabOrigin(url) || search::IsSplitViewNewTabPage(url);
++    return search::IsNewTabOrigin(url) || search::IsSplitViewNewTabPage(url) ||
++           search::IsEgNewTabURL(url);
+   };
+ 
+   GURL url = entry->GetURL();
+@@ -243,7 +244,7 @@
+ }
+ 
+ bool ChromeLocationBarModelDelegate::IsNewTabPageURL(const GURL& url) const {
+-  return search::IsNewTabOrigin(url);
++  return search::IsNewTabOrigin(url) || search::IsEgNewTabURL(url);
+ }
+ 
+ bool ChromeLocationBarModelDelegate::IsHomePage(const GURL& url) const {
+--- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+@@ -984,6 +984,11 @@
+     if (search::IsSplitViewNewTabPage(url)) {
+       return true;
+     }
++
++    // Xenon: chrome://eg-newtab/ opened directly or restored (B6-D6).
++    if (search::IsEgNewTabURL(url)) {
++      return true;
++    }
+   }
+ 
+   return search::NavEntryIsInstantNTP(source, entry);
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab_url/BUILD.gn
+@@ -0,0 +1,24 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# The URL of the Xenon new tab page, chrome://eg-newtab/ (B6-D6). Used by
++# //chrome/browser/search (ui/eg-newtab-url.patch): NewTabURLDetails returns
++# it for regular profiles and search::IsEgNewTabURL() lets the omnibox, the
++# tab strip and "focus the location bar" treat it as the new tab page.
++# No //chrome/browser deps, so //chrome/browser/search can depend on it
++# without a cycle.
++source_set("newtab_url") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_newtab_url.cc",
++    "eg_newtab_url.h",
++  ]
++  public_deps = [ "//url" ]
++  deps = [
++    "//base",
++    "//chrome/browser/eg/webui:hosts",
++    "//content/public/common",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab_url/eg_newtab_url.cc
+@@ -0,0 +1,30 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/newtab_url/eg_newtab_url.h"
++
++#include "base/strings/strcat.h"
++#include "chrome/browser/eg/webui/eg_webui_hosts.h"
++#include "content/public/common/url_constants.h"
++#include "url/url_constants.h"
++
++namespace eg::newtab_url {
++
++GURL GetEgNewTabUrl() {
++  return GURL(base::StrCat({content::kChromeUIScheme,
++                            url::kStandardSchemeSeparator,
++                            eg::webui::kNewTabHost, "/"}));
++}
++
++bool IsEgNewTabUrl(const GURL& url) {
++  return url.is_valid() && url.SchemeIs(content::kChromeUIScheme) &&
++         url.host() == eg::webui::kNewTabHost;
++}
++
++bool IsEgNewTabOrigin(const url::Origin& origin) {
++  return !origin.opaque() && origin.scheme() == content::kChromeUIScheme &&
++         origin.host() == eg::webui::kNewTabHost;
++}
++
++}  // namespace eg::newtab_url
+--- /dev/null
++++ b/chrome/browser/eg/webui/newtab_url/eg_newtab_url.h
+@@ -0,0 +1,27 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The Xenon new tab page URL, chrome://eg-newtab/ (B6-D6). One place for the
++// URL so search.cc, the omnibox and the tab strip agree on it.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_NEWTAB_URL_EG_NEWTAB_URL_H_
++#define CHROME_BROWSER_EG_WEBUI_NEWTAB_URL_EG_NEWTAB_URL_H_
++
++#include "url/gurl.h"
++#include "url/origin.h"
++
++namespace eg::newtab_url {
++
++// chrome://eg-newtab/ (host eg::webui::kNewTabHost).
++GURL GetEgNewTabUrl();
++
++// True for any valid chrome://eg-newtab URL, whatever its path or query.
++bool IsEgNewTabUrl(const GURL& url);
++
++// True for the chrome://eg-newtab origin. Opaque origins never match.
++bool IsEgNewTabOrigin(const url::Origin& origin);
++
++}  // namespace eg::newtab_url
++
++#endif  // CHROME_BROWSER_EG_WEBUI_NEWTAB_URL_EG_NEWTAB_URL_H_
