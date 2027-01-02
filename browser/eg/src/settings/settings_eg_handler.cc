@@ -306,8 +306,9 @@ void SettingsEgHandler::HandleSetSearchEngine(const base::ListValue& args) {
       TemplateURLServiceFactory::GetForProfile(profile_);
   if (!template_urls || !template_urls->loaded() ||
       !template_urls->CanDefaultSearchProviderBeModifiedByUser()) {
-    // Why: a policy- or extension-set engine is shown locked; an unloaded list cannot
-    // change yet (the page offers the segment only after it loads).
+    // Why: a policy- or extension-set engine is shown locked; an unloaded
+    // list cannot change yet (the page offers the segment only after it
+    // loads).
     LOG(WARNING) << "egSetSearchEngine: ignored (not loaded or managed)";
     return;
   }

@@ -491,7 +491,7 @@
 +}  // namespace eg
 --- /dev/null
 +++ b/chrome/browser/eg/settings/settings_eg_handler.cc
-@@ -0,0 +1,447 @@
+@@ -0,0 +1,448 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -800,8 +800,9 @@
 +      TemplateURLServiceFactory::GetForProfile(profile_);
 +  if (!template_urls || !template_urls->loaded() ||
 +      !template_urls->CanDefaultSearchProviderBeModifiedByUser()) {
-+    // Why: a policy- or extension-set engine is shown locked; an unloaded list cannot
-+    // change yet (the page offers the segment only after it loads).
++    // Why: a policy- or extension-set engine is shown locked; an unloaded
++    // list cannot change yet (the page offers the segment only after it
++    // loads).
 +    LOG(WARNING) << "egSetSearchEngine: ignored (not loaded or managed)";
 +    return;
 +  }
