@@ -3,9 +3,12 @@
 // found in the LICENSE file.
 
 // Xenon restore cap (R5, B6-D13): Chromium's background tab loading policy
-// loads at most eg.memory.awake_cap restored tabs (2 to 30, default 6) in
-// total; the rest stay unloaded (asleep) until clicked. Visible restored tabs
-// load by themselves and do not wait for this policy.
+// loads at most eg.memory.awake_cap restored tabs (2 to 30, default 6) per
+// browser session, across all profiles (its load counter is never reset);
+// the rest stay unloaded (asleep) until clicked. Visible restored tabs load
+// by themselves and do not wait for this policy. Helium's
+// lazy-session-restore already keeps hidden restored tabs out of the policy,
+// so this cap is a guard for tabs that reach the policy by other paths.
 
 #ifndef CHROME_BROWSER_EG_MEMORY_STARTUP_EG_RESTORE_POLICY_H_
 #define CHROME_BROWSER_EG_MEMORY_STARTUP_EG_RESTORE_POLICY_H_

@@ -9,15 +9,19 @@
  #include "chrome/browser/performance_manager/mechanisms/page_loader.h"
  #include "chrome/browser/performance_manager/policies/background_tab_loading_policy_helpers.h"
  #include "chrome/browser/performance_manager/public/background_tab_loading_policy.h"
-@@ -417,6 +419,14 @@
+@@ -417,6 +419,18 @@
  
  bool BackgroundTabLoadingPolicy::ShouldLoad(
      const PageNodeToLoadData& page_node_data) {
-+  // EG (R5, D13): load at most eg.memory.awake_cap restored tabs in total,
-+  // before Chromium's minimum of 4; the rest stay unloaded until clicked.
-+  if (tab_loads_started_ >=
-+      eg::memory_startup::MaxRestoredTabsToLoad(
-+          g_browser_process ? g_browser_process->local_state() : nullptr)) {
++  // EG (R5, D13): this policy loads at most eg.memory.awake_cap restored tabs
++  // per browser session (tab_loads_started_ is never reset), checked before
++  // Chromium's minimum of 4; the rest stay unloaded until clicked. Without
++  // Local State (GraphTestHarness unit tests) Chromium's limits apply.
++  const PrefService* eg_local_state =
++      g_browser_process ? g_browser_process->local_state() : nullptr;
++  if (eg_local_state &&
++      tab_loads_started_ >=
++          eg::memory_startup::MaxRestoredTabsToLoad(eg_local_state)) {
 +    return false;
 +  }
 +
