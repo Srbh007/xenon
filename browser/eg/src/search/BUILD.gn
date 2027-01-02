@@ -1,0 +1,56 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon search engine defaults (B6-D12, R4). "google_default" is the one-time
+# move of untouched profiles to Google, called from
+# TemplateURLServiceFactory (search/google-default.patch); it depends only on
+# //components so //chrome/browser/search_engines can depend on it without a
+# cycle. "search" is eg::search::SetDefaultEngine() for the new tab page,
+# Settings and the command palette; it needs TemplateURLServiceFactory, so it
+# is a separate target that //chrome/browser/search_engines never depends on.
+source_set("google_default") {
+  # Why: the factory in //chrome/browser/search_engines and this directory.
+  visibility = [
+    ":*",
+    "//chrome/browser/search_engines:*",
+  ]
+  sources = [
+    "eg_search_google_default.cc",
+    "eg_search_google_default.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser/eg/prefs",
+    "//components/prefs",
+    "//components/search_engines",
+    "//components/search_engines:search_engine_pref_names",
+  ]
+}
+
+source_set("search") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_search_default.cc",
+    "eg_search_default.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    ":google_default",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/search_engines",
+    "//components/search_engines",
+  ]
+}
+
+# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_search_default_unittest.cc" ]
+  deps = [
+    ":google_default",
+    "//base",
+    "//testing/gtest",
+  ]
+}
