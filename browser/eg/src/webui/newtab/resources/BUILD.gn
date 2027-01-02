@@ -1,0 +1,62 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+import("//ui/webui/resources/tools/build_webui.gni")
+
+# chrome://eg-newtab page (TypeScript + Lit), the new tab page of regular
+# profiles (build 6, B6-D6). Outputs chrome/grit/eg_newtab_resources*.h and
+# eg_newtab_resources.pak; the grd has a resource_ids.spec entry
+# (webui/eg-webui-host.patch) and the pak is listed in
+# //chrome/browser/eg/webui/eg_webui_paks.gni. The Google bar files
+# (google_bar.*, google_apps.ts, profile_menu.*) come from
+# webui/eg-newtab-bar.patch; the rest from webui/eg-newtab-resources.patch.
+build_webui("build") {
+  grd_prefix = "eg_newtab"
+
+  static_files = [ "eg_newtab.html" ]
+
+  css_files = [
+    "app.css",
+    "google_bar.css",
+    "profile_menu.css",
+    "shortcut_dialog.css",
+    "tile_row.css",
+  ]
+
+  ts_files = [
+    "app.html.ts",
+    "app.ts",
+    "browser_proxy.ts",
+    "google_apps.ts",
+    "google_bar.html.ts",
+    "google_bar.ts",
+    "profile_menu.html.ts",
+    "profile_menu.ts",
+    "shortcut_dialog.html.ts",
+    "shortcut_dialog.ts",
+    "tile_row.html.ts",
+    "tile_row.ts",
+  ]
+
+  mojo_files_deps =
+      [ "//chrome/browser/eg/webui:mojo_bindings_ts__generator" ]
+  mojo_files = [ "$root_gen_dir/chrome/browser/eg/webui/eg_pages.mojom-webui.ts" ]
+
+  ts_deps = [
+    "//chrome/browser/eg/webui/shared/rail:build_ts",
+    "//third_party/lit/v3_0:build_ts",
+    "//ui/webui/resources/js:build_ts",
+    "//ui/webui/resources/mojo:build_ts",
+  ]
+
+  # The shared page shell, rail and toast (webui/eg-rail.patch), served at
+  # chrome://eg-newtab/eg-shared/rail/* by AddSharedResources().
+  ts_path_mappings = [ "/eg-shared/rail/*|" + rebase_path(
+                           "$root_gen_dir/chrome/browser/eg/webui/shared/rail/tsc/*",
+                           target_gen_dir) ]
+
+  ts_composite = true
+
+  webui_context_type = "trusted"
+}

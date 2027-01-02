@@ -1,0 +1,193 @@
+/* Copyright 2026 Electro Global. All rights reserved.
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file. */
+
+/* #css_wrapper_metadata_start
+ * #type=style-lit
+ * #css_wrapper_metadata_end */
+
+/* <eg-tile-row>: the prototype's shortcut tiles (96 px columns, 56 px glass
+   tile, 13 px name). Tokens only (rule W1). */
+
+:host {
+  display: block;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+.row {
+  width: 100%;
+  max-width: calc(var(--eg-page-max) * 4 / 5);
+  margin: 0 auto;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns:
+      repeat(auto-fill, minmax(calc(2 * var(--eg-space-7)), 1fr));
+  gap: var(--eg-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tile {
+  position: relative;
+  min-width: 0;
+  border-radius: var(--eg-radius-lg);
+  transition: transform var(--eg-motion-normal) var(--eg-ease),
+      opacity var(--eg-motion-normal) var(--eg-ease);
+}
+
+.tile:hover {
+  transform: translateY(-2px);
+}
+
+.tile.dragging {
+  opacity: .4;
+}
+
+.tile-link {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--eg-space-2);
+  width: 100%;
+  padding: var(--eg-space-4) var(--eg-space-2);
+  border: 0;
+  border-radius: var(--eg-radius-lg);
+  background: transparent;
+  color: var(--eg-text);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.tile-link:hover {
+  background: var(--eg-fill-1);
+}
+
+.icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--eg-space-7) + var(--eg-space-2));
+  height: calc(var(--eg-space-7) + var(--eg-space-2));
+  border: 1px solid var(--eg-border);
+  border-radius: var(--eg-radius-lg);
+  background: var(--eg-glass-2);
+  box-shadow: var(--eg-shadow-inset), var(--eg-shadow-sm);
+  color: var(--eg-text-muted);
+}
+
+.icon img {
+  width: var(--eg-space-5);
+  height: var(--eg-space-5);
+}
+
+.icon svg {
+  width: var(--eg-size-3);
+  height: var(--eg-size-3);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+}
+
+.letter {
+  color: var(--eg-text);
+  font-size: var(--eg-size-3);
+  font-weight: var(--eg-weight-strong);
+}
+
+.title {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--eg-text-muted);
+  font-size: var(--eg-size-1);
+  line-height: var(--eg-line-height-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Edit and remove: shown on hover or when the tile has keyboard focus;
+   still in the tab order (opacity only). */
+.actions {
+  position: absolute;
+  top: var(--eg-space-half);
+  inset-inline-end: var(--eg-space-half);
+  display: flex;
+  gap: var(--eg-space-half);
+  opacity: 0;
+  transition: opacity var(--eg-motion-fast) var(--eg-ease);
+}
+
+.tile:hover .actions,
+.tile:focus-within .actions {
+  opacity: 1;
+}
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--eg-space-5);
+  height: var(--eg-space-5);
+  padding: 0;
+  border: 1px solid var(--eg-border-strong);
+  border-radius: var(--eg-radius-full);
+  background: var(--eg-glass-3);
+  color: var(--eg-text);
+  cursor: pointer;
+}
+
+.action:hover {
+  background: var(--eg-surface-2);
+}
+
+.action svg {
+  width: var(--eg-size-1);
+  height: var(--eg-size-1);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hint {
+  margin: var(--eg-space-2) 0 0;
+  color: var(--eg-text-muted);
+  font-size: var(--eg-size-1);
+  line-height: var(--eg-line-height-1);
+  text-align: center;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+:focus-visible {
+  outline: var(--eg-focus-ring) solid var(--eg-focus);
+  outline-offset: var(--eg-focus-ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tile,
+  .actions {
+    transition: none;
+  }
+
+  .tile:hover {
+    transform: none;
+  }
+}

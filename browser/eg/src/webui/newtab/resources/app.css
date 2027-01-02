@@ -1,0 +1,384 @@
+/* Copyright 2026 Electro Global. All rights reserved.
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file. */
+
+/* #css_wrapper_metadata_start
+ * #type=style-lit
+ * #css_wrapper_metadata_end */
+
+/* chrome://eg-newtab: the prototype's NEW TAB view. Tokens only (rule W1):
+   every value is a var(--eg-*) from eg-shared/tokens.css, which the document
+   loads; custom properties inherit into this shadow root. The ambient light,
+   rail and glass panel come from <eg-page-shell> (B6-D15). */
+
+:host {
+  display: block;
+  color: var(--eg-text);
+  font-family: var(--eg-font-ui);
+  font-size: var(--eg-size-2);
+  line-height: var(--eg-line-height-2);
+  letter-spacing: var(--eg-tracking-2);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--eg-space-6) + var(--eg-space-2));
+  max-width: var(--eg-page-max);
+  margin: 0 auto;
+}
+
+.topbar {
+  display: flex;
+  justify-content: flex-end;
+  min-height: var(--eg-control-height);
+  margin-bottom: calc(-1 * var(--eg-space-6));
+}
+
+.hello {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--eg-space-2);
+  text-align: center;
+}
+
+h1 {
+  margin: 0;
+  font-size: var(--eg-size-4);
+  line-height: var(--eg-line-height-4);
+  font-weight: var(--eg-weight-display);
+  letter-spacing: var(--eg-tracking-4);
+  overflow-wrap: anywhere;
+}
+
+h2 {
+  margin: 0;
+  font-size: var(--eg-size-2);
+  line-height: var(--eg-line-height-2);
+  font-weight: var(--eg-weight-strong);
+}
+
+.today {
+  margin: 0;
+  color: var(--eg-text-muted);
+}
+
+/* Search box: a 48 px glass pill with the engine switch and the omnibox
+   hand-off input (B6-D8). */
+.search {
+  display: flex;
+  align-items: center;
+  gap: var(--eg-space-4);
+  width: 100%;
+  max-width: calc(var(--eg-page-max) * 2 / 3);
+  height: var(--eg-control-height-lg);
+  margin: 0 auto;
+  padding: 0 var(--eg-space-1);
+  border: 1px solid var(--eg-border);
+  border-radius: var(--eg-radius-full);
+  background: var(--eg-glass-2);
+  box-shadow: var(--eg-shadow-inset), var(--eg-shadow-sm),
+      0 0 0 1px color-mix(in srgb,
+          var(--eg-profile-color, var(--eg-accent)) 25%, transparent);
+}
+
+.search:focus-within {
+  border-color: var(--eg-focus);
+  box-shadow: var(--eg-shadow-inset), var(--eg-shadow-sm),
+      0 0 0 var(--eg-focus-ring) var(--eg-focus);
+}
+
+.seg {
+  display: inline-flex;
+  flex: none;
+  gap: var(--eg-space-half);
+  padding: var(--eg-space-half);
+  border: 1px solid var(--eg-border);
+  border-radius: var(--eg-radius-full);
+  background: var(--eg-well);
+}
+
+.seg-btn {
+  height: var(--eg-control-height-sm);
+  padding: 0 var(--eg-space-4);
+  border: 0;
+  border-radius: var(--eg-radius-full);
+  background: transparent;
+  color: var(--eg-text-muted);
+  font: inherit;
+  font-size: var(--eg-size-1);
+  font-weight: var(--eg-weight-medium);
+  cursor: pointer;
+}
+
+.seg-btn:hover {
+  color: var(--eg-text);
+}
+
+.seg-btn[aria-pressed='true'] {
+  background: var(--eg-fill-4);
+  color: var(--eg-text);
+  box-shadow: var(--eg-shadow-inset);
+}
+
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--eg-text);
+  font: inherit;
+  font-size: var(--eg-size-3);
+}
+
+.search-input::placeholder {
+  color: var(--eg-text-subtle);
+}
+
+.kbd {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: var(--eg-space-5);
+  margin-inline-end: var(--eg-space-2);
+  padding: 0 var(--eg-space-2);
+  border: 1px solid var(--eg-border-strong);
+  border-radius: var(--eg-radius-sm);
+  color: var(--eg-text-muted);
+  font-family: var(--eg-font-ui);
+  font-size: var(--eg-size-1);
+  white-space: nowrap;
+}
+
+/* Cards: three glass cards, radius 24, no card inside a card. */
+.cards {
+  display: grid;
+  grid-template-columns:
+      repeat(auto-fit, minmax(min(100%, var(--eg-size-grid-min)), 1fr));
+  gap: var(--eg-space-5);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--eg-space-4);
+  padding: var(--eg-space-5);
+  border: 1px solid var(--eg-border);
+  border-radius: var(--eg-radius-xl);
+  background: var(--eg-glass-2);
+  box-shadow: var(--eg-shadow-inset), var(--eg-shadow-sm);
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--eg-space-2);
+}
+
+.icon,
+.icon-sm {
+  flex: none;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon {
+  width: var(--eg-size-3);
+  height: var(--eg-size-3);
+}
+
+.icon-sm {
+  width: var(--eg-size-2);
+  height: var(--eg-size-2);
+}
+
+.accent {
+  color: var(--eg-accent-text);
+}
+
+.warn {
+  color: var(--eg-warning);
+}
+
+.big {
+  font-size: var(--eg-size-4);
+  line-height: var(--eg-line-height-4);
+  font-weight: var(--eg-weight-display);
+  letter-spacing: var(--eg-tracking-4);
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.small {
+  color: var(--eg-text-muted);
+  font-size: var(--eg-size-1);
+  line-height: var(--eg-line-height-1);
+  letter-spacing: var(--eg-tracking-1);
+}
+
+.small strong {
+  color: var(--eg-text);
+}
+
+.week {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--eg-space-2);
+  height: var(--eg-space-7);
+}
+
+.day {
+  flex: 1;
+  border-radius: var(--eg-radius-sm);
+  background: var(--eg-accent-gradient);
+  opacity: .55;
+}
+
+.day.today {
+  opacity: 1;
+}
+
+.meter {
+  height: var(--eg-size-meter);
+  border-radius: var(--eg-radius-full);
+  background: var(--eg-fill-2);
+  overflow: hidden;
+}
+
+.meter span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--eg-radius-full);
+  background: var(--eg-accent-gradient);
+  transform-origin: left center;
+  transition: transform var(--eg-motion-normal) var(--eg-ease);
+}
+
+:host-context([dir='rtl']) .meter span {
+  transform-origin: right center;
+}
+
+.meter.warn span {
+  background: var(--eg-warning);
+}
+
+.ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  gap: var(--eg-space-2);
+  min-height: var(--eg-touch-min);
+  padding: 0 var(--eg-space-4);
+  border: 1px solid var(--eg-border-strong);
+  border-radius: var(--eg-radius-full);
+  background: var(--eg-fill-1);
+  color: var(--eg-text);
+  font: inherit;
+  font-size: var(--eg-size-1);
+  font-weight: var(--eg-weight-medium);
+  cursor: pointer;
+  transition: transform var(--eg-motion-fast) var(--eg-ease);
+}
+
+.ghost:hover {
+  background: var(--eg-fill-3);
+}
+
+.ghost:active {
+  transform: scale(.97);
+}
+
+.ghost:disabled {
+  cursor: progress;
+  opacity: .6;
+}
+
+.avatars {
+  display: flex;
+  flex-wrap: wrap;
+  padding-inline-start: var(--eg-space-2);
+}
+
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--eg-control-height);
+  height: var(--eg-control-height);
+  margin-inline-start: calc(-1 * var(--eg-space-2));
+  padding: 0;
+  border: 2px solid var(--eg-bg);
+  border-radius: var(--eg-radius-full);
+  background: var(--eg-profile-color, var(--eg-accent));
+  color: var(--eg-on-accent);
+  font: inherit;
+  font-size: var(--eg-size-1);
+  font-weight: var(--eg-weight-strong);
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform var(--eg-motion-fast) var(--eg-ease);
+}
+
+button.avatar:hover {
+  transform: translateY(-2px);
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.avatar.more {
+  background: var(--eg-fill-4);
+  color: var(--eg-text);
+  cursor: default;
+}
+
+.footer {
+  margin: 0;
+  color: var(--eg-text-subtle);
+  font-size: var(--eg-size-1);
+  text-align: center;
+}
+
+.loading,
+.failed {
+  margin: 0;
+  text-align: center;
+  color: var(--eg-text-muted);
+}
+
+.failed {
+  color: var(--eg-danger);
+}
+
+:focus-visible {
+  outline: var(--eg-focus-ring) solid var(--eg-focus);
+  outline-offset: var(--eg-focus-ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meter span,
+  .ghost,
+  .avatar {
+    transition: none;
+  }
+}
