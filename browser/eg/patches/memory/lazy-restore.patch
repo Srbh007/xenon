@@ -1,0 +1,26 @@
+--- a/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc
++++ b/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc
+@@ -20,6 +20,8 @@
+ #include "base/trace_event/named_trigger.h"
+ #include "base/trace_event/typed_macros.h"
+ #include "build/build_config.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/memory_startup/eg_restore_policy.h"
+ #include "chrome/browser/performance_manager/mechanisms/page_loader.h"
+ #include "chrome/browser/performance_manager/policies/background_tab_loading_policy_helpers.h"
+ #include "chrome/browser/performance_manager/public/background_tab_loading_policy.h"
+@@ -417,6 +419,14 @@
+ 
+ bool BackgroundTabLoadingPolicy::ShouldLoad(
+     const PageNodeToLoadData& page_node_data) {
++  // EG (R5, D13): load at most eg.memory.awake_cap restored tabs in total,
++  // before Chromium's minimum of 4; the rest stay unloaded until clicked.
++  if (tab_loads_started_ >=
++      eg::memory_startup::MaxRestoredTabsToLoad(
++          g_browser_process ? g_browser_process->local_state() : nullptr)) {
++    return false;
++  }
++
+   if (tab_loads_started_ < min_tabs_to_load_) {
+     return true;
+   }
