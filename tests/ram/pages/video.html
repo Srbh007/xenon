@@ -1,0 +1,28 @@
+<!doctype html>
+<!-- RAM test page (tests/ram): a looping canvas animation in place of a video. It has no sound at all. Offline. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Video</title>
+<style>body { margin: 0; background: #111; } canvas { display: block; margin: 24px auto; }</style>
+</head>
+<body>
+<canvas id="v" width="854" height="480" aria-label="Animation"></canvas>
+<script>
+const ctx = document.getElementById('v').getContext('2d');
+let frame = 0;
+function draw() {
+  frame++;
+  for (let y = 0; y < 480; y += 40) {
+    for (let x = 0; x < 854; x += 40) {
+      ctx.fillStyle = 'hsl(' + ((x + y + frame * 4) % 360) + ',70%,50%)';
+      ctx.fillRect(x, y, 40, 40);
+    }
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

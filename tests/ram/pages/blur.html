@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- RAM test page (tests/ram): GPU cost of the prototype's glass (.g1 / .g3: backdrop blur 32 / 40 px).
+     blur.html?blur=1 draws the panels with backdrop-filter, blur.html?blur=0 the same panels solid. Offline. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Glass</title>
+<style>
+html, body { height: 100%; margin: 0; }
+body { background: radial-gradient(circle at 20% 20%, #7b5cff, transparent 50%), radial-gradient(circle at 80% 70%, #ff7ab6, transparent 50%), #140f26; font: 16px sans-serif; color: #fff; }
+.rail { position: fixed; left: 16px; top: 16px; bottom: 16px; width: 72px; border-radius: 24px; }
+.panel { position: absolute; left: 120px; top: 40px; right: 40px; height: 360px; border-radius: 24px; }
+.pop { position: absolute; left: 50%; top: 440px; width: 320px; height: 200px; border-radius: 16px; }
+.g1 { background: rgba(20, 16, 38, .58); border: 1px solid rgba(255, 255, 255, .12); }
+.g3 { background: rgba(30, 24, 56, .86); border: 1px solid rgba(255, 255, 255, .18); }
+.blur .g1 { backdrop-filter: blur(32px) saturate(140%); }
+.blur .g3 { backdrop-filter: blur(40px) saturate(160%); }
+</style>
+</head>
+<body>
+<div class="rail g1"></div>
+<div class="panel g1"><p style="padding: 24px">Glass panel</p></div>
+<div class="pop g3"></div>
+<script>
+if (new URLSearchParams(location.search).get('blur') !== '0') document.body.classList.add('blur');
+</script>
+</body>
+</html>

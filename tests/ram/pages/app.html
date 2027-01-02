@@ -1,0 +1,28 @@
+<!doctype html>
+<!-- RAM test page (tests/ram): a small app with about 5 MB of JS heap and a canvas. Pure local JS, offline. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>App</title>
+<style>body { font: 13px sans-serif; margin: 0; padding: 16px; } canvas { display: block; }</style>
+</head>
+<body>
+<h1>App</h1>
+<p id="status">building</p>
+<canvas id="c" width="1024" height="600"></canvas>
+<script>
+// About 5 MB: 40,000 records, each with a 64-character string and a few numbers.
+window.records = [];
+for (let i = 0; i < 40000; i++) {
+  window.records.push({ id: i, name: ('record-' + i).padEnd(64, '.'), size: i * 3 % 1000, tags: [i % 7, i % 11, i % 13] });
+}
+const ctx = document.getElementById('c').getContext('2d');
+for (let i = 0; i < 400; i++) {
+  ctx.fillStyle = 'hsl(' + (i * 17 % 360) + ',60%,55%)';
+  ctx.fillRect((i * 53) % 1000, (i * 29) % 580, 24, 20);
+}
+document.getElementById('status').textContent = window.records.length + ' records';
+</script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- RAM test page (tests/ram): a form with 20 fields. The harness never types into it, so it may sleep. Offline. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Form</title>
+<style>body { font: 16px sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; } label { display: block; margin: 8px 0; }</style>
+</head>
+<body>
+<h1>Form</h1>
+<form id="f" action="#" onsubmit="return false"></form>
+<script>
+const form = document.getElementById('f');
+for (let i = 1; i <= 20; i++) {
+  const label = document.createElement('label');
+  label.textContent = 'Field ' + i + ' ';
+  const input = document.createElement(i % 5 === 0 ? 'textarea' : 'input');
+  input.name = 'field' + i;
+  label.appendChild(input);
+  form.appendChild(label);
+}
+</script>
+</body>
+</html>
