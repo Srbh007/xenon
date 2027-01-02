@@ -32,20 +32,59 @@ std::vector<int> PickTabsToSleep(const BudgetInput& input,
     return a.hidden_for > b.hidden_for;
   });
   std::vector<int> picked;
+  std::vector<bool> taken(candidates.size(), false);
   uint64_t remaining = input.total_bytes;
-  for (const SleepCandidate& c : candidates) {
-    if (picked.size() >= input.max_sleeps) {
-      break;
+  auto full = [&] { return picked.size() >= input.max_sleeps; };
+  auto take = [&](size_t i) {
+    picked.push_back(candidates[i].id);
+    taken[i] = true;
+    remaining -= std::min(remaining, candidates[i].bytes);
+  };
+  // Every picked tab was awake, so each pick lowers the awake count by one.
+  // If a discard fails, the next tick counts the tab as awake again and
+  // retries (Chromium's DiscardAttemptMarker then refuses it).
+  auto over_cap = [&] {
+    return input.awake_count > input.awake_cap &&
+           input.awake_count - input.awake_cap > picked.size();
+  };
+
+  // (1) Idle tabs. Why the shorter limit: a non-focused window's tabs must
+  // never sleep later than the focused window's.
+  for (size_t i = 0; i < candidates.size() && !full(); ++i) {
+    const SleepCandidate& c = candidates[i];
+    if (c.recently_woken) {
+      continue;
     }
-    const bool idle = c.hidden_for >= input.idle_limit;
-    const bool over_budget =
-        input.budget_enabled && remaining > input.budget_bytes;
-    if (!idle && !over_budget) {
-      // Sorted by hidden time, so no later tab is idle either.
-      break;
+    const base::TimeDelta limit =
+        c.in_focused_window ? input.idle_limit
+                            : std::min(input.idle_limit, input.unfocused_limit);
+    if (c.hidden_for >= limit) {
+      take(i);
     }
-    picked.push_back(c.id);
-    remaining -= std::min(remaining, c.bytes);
+  }
+  // (2a) D13: a tab opened in the background while over the cap sleeps right
+  // after its first load.
+  for (size_t i = 0; i < candidates.size() && !full() && over_cap(); ++i) {
+    if (!taken[i] && candidates[i].opened_in_background) {
+      take(i);
+    }
+  }
+  // (2b) The awake cap, least recently used first.
+  for (size_t i = 0; i < candidates.size() && !full() && over_cap(); ++i) {
+    if (!taken[i] && candidates[i].hidden_for >= input.min_hidden_for_cap) {
+      take(i);
+    }
+  }
+  // (3) The budget, least recently used first.
+  if (input.budget_enabled) {
+    for (size_t i = 0; i < candidates.size() && !full() &&
+                       remaining > input.budget_bytes;
+         ++i) {
+      if (!taken[i] && !candidates[i].recently_woken &&
+          candidates[i].hidden_for >= input.min_hidden_for_cap) {
+        take(i);
+      }
+    }
   }
   return picked;
 }
@@ -82,6 +121,15 @@ int ClampSleepMinutes(int minutes) {
 
 int ClampHoverWakeMs(int ms) {
   return std::clamp(ms, 0, kHoverWakeMsMax);
+}
+
+int ClampAwakeCap(int cap) {
+  return std::clamp(cap, kAwakeCapMin, kAwakeCapMax);
+}
+
+int ClampUnfocusedSleepMinutes(int minutes) {
+  return std::clamp(minutes, kUnfocusedSleepMinutesMin,
+                    kUnfocusedSleepMinutesMax);
 }
 
 base::TimeDelta IdleLimit(int idle_sleep_min,
