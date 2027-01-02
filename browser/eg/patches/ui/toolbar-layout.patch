@@ -126,7 +126,7 @@
  void ToolbarView::OnShowExtensionsButtonChanged() {
 --- /dev/null
 +++ b/chrome/browser/eg/toolbar/BUILD.gn
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,70 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -146,6 +146,44 @@
 +  deps = [
 +    "//chrome/browser/eg/prefs",
 +    "//components/prefs",
++  ]
++}
++
++# Xenon menu button and menu bar (B6-D18). Why ":menu" depends only on the
++# toolbar_button leaf of the toolbar: the toolbar's :impl depends on this
++# target, so depending on :impl or :toolbar would be a cycle (as ram_meter).
++source_set("menu") {
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_menu_bar_bubble.cc",
++    "eg_menu_bar_bubble.h",
++    "eg_xenon_menu_button.cc",
++    "eg_xenon_menu_button.h",
++  ]
++  public_deps = [
++    "//base",
++    "//chrome/browser/ui/views/toolbar:toolbar_button",
++  ]
++  deps = [
++    "//chrome/app/vector_icons",
++    "//chrome/browser/eg/memory",
++    "//chrome/browser/eg/ui",
++    "//chrome/browser/eg/ui:theme_mode",
++    "//chrome/browser/ui:singleton_tabs",
++    "//chrome/browser/ui/browser_window",
++    "//chrome/browser/ui/color:color_headers",
++    "//components/tabs:public",
++    "//components/vector_icons",
++    "//content/public/browser",
++    "//ui/accessibility",
++    "//ui/base",
++    "//ui/base/metadata",
++    "//ui/base/mojom:ui_base_types",
++    "//ui/color",
++    "//ui/gfx",
++    "//ui/gfx:color_utils",
++    "//ui/views",
++    "//url",
 +  ]
 +}
 +
