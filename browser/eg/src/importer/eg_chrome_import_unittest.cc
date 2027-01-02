@@ -262,6 +262,8 @@ TEST(EgChromeImportMetaTest, FindsTheProfileAnEarlierImportMade) {
   EXPECT_FALSE(WasImported(meta, "id-missing"));
 }
 
+namespace {
+
 // Build 6 (D11): Chrome's Google accounts. Local State entries: a synced
 // profile, a web sign-in only profile (user_name empty, Preferences
 // fallback), one whose Preferences is malformed, one whose account_info is
@@ -298,6 +300,8 @@ bool WritePng(const base::FilePath& path, int side) {
   return png && base::CreateDirectory(path.DirName()) &&
          base::WriteFile(path, *png);
 }
+
+}  // namespace
 
 TEST(EgChromeIdentityTest, NormalizesEmails) {
   EXPECT_EQ("a@b.c", NormalizeEmail("  a@b.c "));

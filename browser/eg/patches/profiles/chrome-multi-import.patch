@@ -346,7 +346,7 @@
 +#endif  // CHROME_BROWSER_EG_IMPORTER_EG_CHROME_ADDRESSES_H_
 --- /dev/null
 +++ b/chrome/browser/eg/importer/eg_chrome_email_backfill.cc
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,275 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -458,6 +458,14 @@
 +  ProfileManager* profile_manager = g_browser_process->profile_manager();
 +  if (bitmap.isNull() || !profile_manager ||
 +      g_browser_process->IsShuttingDown()) {
++    ApplyNextPicture(std::move(jobs));
++    return;
++  }
++  // Why no keep-alive for a loaded profile: adding and dropping one would
++  // clear Chromium's first-window hold and could unload a windowless profile
++  // someone else holds (the picker opening it, a locked profile).
++  if (Profile* loaded = profile_manager->GetProfileByPath(profile_path)) {
++    ApplyChromePicture(loaded, bitmap);
 +    ApplyNextPicture(std::move(jobs));
 +    return;
 +  }
@@ -1677,7 +1685,7 @@
 +#endif  // CHROME_BROWSER_EG_IMPORTER_EG_CHROME_IMPORT_META_H_
 --- /dev/null
 +++ b/chrome/browser/eg/importer/eg_chrome_import_unittest.cc
-@@ -0,0 +1,487 @@
+@@ -0,0 +1,491 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1942,6 +1950,8 @@
 +  EXPECT_FALSE(WasImported(meta, "id-missing"));
 +}
 +
++namespace {
++
 +// Build 6 (D11): Chrome's Google accounts. Local State entries: a synced
 +// profile, a web sign-in only profile (user_name empty, Preferences
 +// fallback), one whose Preferences is malformed, one whose account_info is
@@ -1978,6 +1988,8 @@
 +  return png && base::CreateDirectory(path.DirName()) &&
 +         base::WriteFile(path, *png);
 +}
++
++}  // namespace
 +
 +TEST(EgChromeIdentityTest, NormalizesEmails) {
 +  EXPECT_EQ("a@b.c", NormalizeEmail("  a@b.c "));

@@ -112,6 +112,14 @@ void OnBackfillPictureRead(std::vector<PictureJob> jobs,
     ApplyNextPicture(std::move(jobs));
     return;
   }
+  // Why no keep-alive for a loaded profile: adding and dropping one would
+  // clear Chromium's first-window hold and could unload a windowless profile
+  // someone else holds (the picker opening it, a locked profile).
+  if (Profile* loaded = profile_manager->GetProfileByPath(profile_path)) {
+    ApplyChromePicture(loaded, bitmap);
+    ApplyNextPicture(std::move(jobs));
+    return;
+  }
   // Why bind the rest of the queue: one profile loads at a time. The
   // callback also runs (with nullptr) when the profile is gone.
   profile_manager->LoadProfileByPath(
