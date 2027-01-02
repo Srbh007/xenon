@@ -35,6 +35,7 @@ source_set("newtab") {
     "//chrome/browser/eg/google_account:meta",
     "//chrome/browser/eg/links",
     "//chrome/browser/eg/prefs",
+    "//chrome/browser/eg/profiles",
     "//chrome/browser/eg/search",
     "//chrome/browser/eg/shields/net",
     "//chrome/browser/eg/webui:hosts",
@@ -54,6 +55,7 @@ source_set("newtab") {
     "//components/favicon_base",
     "//components/tabs:public",
     "//services/network/public/mojom",
+    "//skia",
     "//url",
   ]
 }
@@ -64,11 +66,11 @@ source_set("shortcuts") {
     "eg_ntp_shortcuts.cc",
     "eg_ntp_shortcuts.h",
   ]
-  public_deps = [ "//base" ]
-  deps = [
-    "//chrome/browser/eg/prefs",
+  public_deps = [
+    "//base",
     "//url",
   ]
+  deps = [ "//chrome/browser/eg/prefs" ]
 }
 
 # Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.

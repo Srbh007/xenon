@@ -18,8 +18,7 @@
 #include <vector>
 
 #include "base/values.h"
-
-class GURL;
+#include "url/gurl.h"
 
 namespace eg::webui {
 

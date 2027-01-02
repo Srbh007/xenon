@@ -80,7 +80,7 @@ std::string CleanShortcutTitle(std::string_view title, const GURL& url) {
       text.pop_back();
     }
   }
-  base::TrimWhitespace(text, base::TRIM_ALL, &text);
+  text = std::u16string(base::TrimWhitespace(text, base::TRIM_ALL));
   if (text.empty()) {
     return std::string(url.host());
   }

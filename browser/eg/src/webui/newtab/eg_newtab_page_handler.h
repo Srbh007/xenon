@@ -156,6 +156,9 @@ class EgNewTabPageHandler : public eg::mojom::NewTabPageHandler,
   // Asks TopSites for fresh most visited URLs; pushes when they arrive.
   void FetchMostVisited();
   void OnMostVisited(const history::MostVisitedURLList& urls);
+  // Marks most visited ready and answers the waiting GetPageData() calls
+  // (first TopSites answer, or kMostVisitedWait without one).
+  void AnswerPendingPageData();
 
   // Observes the live memory policy (it may start after the page opened,
   // or be replaced); the old one is never touched.
@@ -188,6 +191,7 @@ class EgNewTabPageHandler : public eg::mojom::NewTabPageHandler,
   base::TimeTicks last_memory_push_;
   base::OneShotTimer push_timer_;
   base::OneShotTimer after_free_timer_;
+  base::OneShotTimer most_visited_timer_;
   base::TimeTicks last_free_;
 
   PrefChangeRegistrar profile_pref_registrar_;

@@ -7,11 +7,13 @@
 #include "chrome/browser/eg/webui/newtab/eg_newtab_page_handler.h"
 
 #include <algorithm>
+#include <optional>
 #include <string_view>
 #include <utility>
 
 #include "base/functional/bind.h"
 #include "base/logging.h"
+#include "base/strings/stringprintf.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
@@ -20,6 +22,7 @@
 #include "chrome/browser/eg/google_account/eg_google_account_service.h"
 #include "chrome/browser/eg/links/eg_link_profile.h"
 #include "chrome/browser/eg/prefs/eg_prefs.h"
+#include "chrome/browser/eg/profiles/eg_profile_color.h"
 #include "chrome/browser/eg/search/eg_search_default.h"
 #include "chrome/browser/eg/shields/net/eg_shields_blocked_counter.h"
 #include "chrome/browser/eg/webui/newtab/eg_ntp_shortcuts.h"
@@ -42,6 +45,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
+#include "third_party/skia/include/core/SkColor.h"
 #include "url/gurl.h"
 
 namespace eg::webui {
@@ -72,8 +76,9 @@ constexpr int kBingPrepopulateId = 3;
 constexpr char kGoogleEngineId[] = "google";
 constexpr char kBingEngineId[] = "bing";
 
-// EgProfileMeta key for the profile colour (as eg_profile_color.cc).
-constexpr char kColorKey[] = "color";
+// Why 1 s: TopSites answers at once when loaded; a broken history
+// database must not leave the new tab page blank.
+constexpr base::TimeDelta kMostVisitedWait = base::Seconds(1);
 
 uint32_t BytesToMb(uint64_t bytes) {
   return static_cast<uint32_t>((bytes + 512 * 1024) / (1024 * 1024));
@@ -105,6 +110,24 @@ eg::mojom::NtpEnginePtr MakeEngine(const TemplateURL& turl) {
 std::string FirstWord(std::string_view name) {
   std::string_view trimmed = base::TrimWhitespaceASCII(name, base::TRIM_ALL);
   return std::string(trimmed.substr(0, trimmed.find_first_of(" \t")));
+}
+
+// Leading "javascript:" schemes removed, as Chromium's own omnibox paste
+// does, so a pasted script never runs from the address bar.
+std::u16string StripJavascriptSchemes(std::u16string text) {
+  static constexpr std::u16string_view kJavascript = u"javascript:";
+  for (;;) {
+    text = std::u16string(base::TrimWhitespace(text, base::TRIM_LEADING));
+    if (!base::StartsWith(text, kJavascript,
+                          base::CompareCase::INSENSITIVE_ASCII)) {
+      return text;
+    }
+    text.erase(0, kJavascript.size());
+  }
+}
+
+bool IsLeadSurrogate(char16_t c) {
+  return (c & 0xFC00) == 0xD800;
 }
 
 bool IsRegularProfile(const Profile* profile) {
@@ -187,6 +210,12 @@ EgNewTabPageHandler::EgNewTabPageHandler(
     // opens (InstantService::OnNewTabPageOpened); ours does the same.
     top_sites_->SyncWithHistory();
     FetchMostVisited();
+    if (!most_visited_ready_) {
+      most_visited_timer_.Start(
+          FROM_HERE, kMostVisitedWait,
+          base::BindOnce(&EgNewTabPageHandler::AnswerPendingPageData,
+                         base::Unretained(this)));
+    }
   } else {
     most_visited_ready_ = true;
   }
@@ -278,7 +307,8 @@ void EgNewTabPageHandler::UndoRemoveMostVisited(const std::string& url) {
 void EgNewTabPageHandler::SetSearchEngine(const std::string& engine_id,
                                           SetSearchEngineCallback callback) {
   // Why only these two: the switch next to the box offers Google and Bing
-  // (B6-D8); other engines are chosen in chrome://settings/search.
+  // (B6-D8); other engines are chosen in chrome://settings/search. Any
+  // other id (a keyword) returns false.
   if (engine_id != kGoogleEngineId && engine_id != kBingEngineId) {
     std::move(callback).Run(false);
     return;
@@ -302,8 +332,8 @@ void EgNewTabPageHandler::FocusOmnibox(const std::string& text) {
   if (!tab || !tab->IsActivated()) {
     return;
   }
-  std::u16string paste =
-      base::CollapseWhitespace(base::UTF8ToUTF16(text), true);
+  std::u16string paste = StripJavascriptSchemes(
+      base::CollapseWhitespace(base::UTF8ToUTF16(text), true));
   if (paste.empty()) {
     // Chromium's fakebox path (SearchTabHelper::FocusOmnibox): invisible
     // focus, caret hidden, existing text selected, so the next key the user
@@ -317,6 +347,9 @@ void EgNewTabPageHandler::FocusOmnibox(const std::string& text) {
   }
   if (paste.size() > kMaxPasteChars) {
     paste.resize(kMaxPasteChars);
+    if (IsLeadSurrogate(paste.back())) {
+      paste.pop_back();
+    }
   }
   // A paste: visible focus and the text as if the user had typed it, with
   // the suggestion popup open (B6-D8, C6).
@@ -523,13 +556,13 @@ eg::mojom::NtpProfilePtr EgNewTabPageHandler::BuildProfile(Profile* profile) {
     out->given_name =
         !meta.given_name.empty() ? meta.given_name : FirstWord(meta.name);
     if (local_state_->FindPreference(pn::kProfiles)) {
-      // Why FindDict and not a dotted path: the keys are uuids, kept whole.
-      if (const base::DictValue* profile_meta =
-              local_state_->GetDict(pn::kProfiles)
-                  .FindDict(out->eg_profile_id)) {
-        if (const std::string* color = profile_meta->FindString(kColorKey)) {
-          out->color = *color;
-        }
+      // Why the shared parser: only a valid colour reaches the page, the
+      // same one the frame tint uses.
+      if (const std::optional<SkColor> color = eg::GetProfileColorFromMeta(
+              local_state_->GetDict(pn::kProfiles), out->eg_profile_id)) {
+        out->color = base::StringPrintf("#%02X%02X%02X", SkColorGetR(*color),
+                                        SkColorGetG(*color),
+                                        SkColorGetB(*color));
       }
     }
   }
@@ -556,8 +589,10 @@ void EgNewTabPageHandler::FillMemory(eg::mojom::NewTabPageData& data) {
   data.memory_budget_mb =
       static_cast<uint32_t>(snapshot.budget_bytes / (1024 * 1024));
   // D25: shared = browser + GPU + network + utility processes. The policy's
-  // process walk puts every process in total_bytes and only renderers in
-  // the per-profile shares, so the shared part is the difference.
+  // process walk puts every process in total_bytes and the tabs' renderers
+  // in the per-profile shares, so the shared part is the difference. An
+  // approximation: extension and spare renderers count as shared too (the
+  // snapshot has no per-process-type split).
   uint64_t profiles_bytes = 0;
   for (const eg::memory::EgProfileMemory& profile : snapshot.profiles) {
     profiles_bytes += profile.bytes;
@@ -606,6 +641,10 @@ void EgNewTabPageHandler::FillEngines(eg::mojom::NewTabPageData& data) const {
 std::vector<eg::mojom::NtpTilePtr> EgNewTabPageHandler::BuildMostVisited(
     const base::ListValue& shortcuts) const {
   std::vector<eg::mojom::NtpTilePtr> tiles;
+  std::vector<std::string> shortcut_urls;
+  for (const NtpShortcut& shortcut : ReadShortcuts(shortcuts)) {
+    shortcut_urls.push_back(shortcut.url);
+  }
   for (const history::MostVisitedURL& visited : most_visited_) {
     if (tiles.size() >= kMaxMostVisited) {
       break;
@@ -613,7 +652,7 @@ std::vector<eg::mojom::NtpTilePtr> EgNewTabPageHandler::BuildMostVisited(
     // Why http/https only: chrome:// pages, files and extension pages are
     // not sites; TopSites already leaves out blocked URLs.
     if (!visited.url.is_valid() || !visited.url.SchemeIsHTTPOrHTTPS() ||
-        HasShortcut(shortcuts, visited.url)) {
+        std::ranges::contains(shortcut_urls, visited.url.spec())) {
       continue;
     }
     auto tile = eg::mojom::NtpTile::New();
@@ -666,19 +705,23 @@ void EgNewTabPageHandler::FetchMostVisited() {
 void EgNewTabPageHandler::OnMostVisited(
     const history::MostVisitedURLList& urls) {
   most_visited_ = urls;
-  const bool first = !most_visited_ready_;
-  most_visited_ready_ = true;
-  if (first) {
+  if (!most_visited_ready_) {
     // Why no push: the first answer feeds the waiting GetPageData() calls;
     // the page has nothing to update yet.
-    std::vector<GetPageDataCallback> pending;
-    pending.swap(pending_page_data_);
-    for (GetPageDataCallback& callback : pending) {
-      std::move(callback).Run(BuildPageData());
-    }
+    AnswerPendingPageData();
     return;
   }
   RequestPush();
+}
+
+void EgNewTabPageHandler::AnswerPendingPageData() {
+  most_visited_timer_.Stop();
+  most_visited_ready_ = true;
+  std::vector<GetPageDataCallback> pending;
+  pending.swap(pending_page_data_);
+  for (GetPageDataCallback& callback : pending) {
+    std::move(callback).Run(BuildPageData());
+  }
 }
 
 // ---- Memory policy ----
