@@ -9,22 +9,115 @@
  #include "chrome/browser/performance_manager/mechanisms/page_loader.h"
  #include "chrome/browser/performance_manager/policies/background_tab_loading_policy_helpers.h"
  #include "chrome/browser/performance_manager/public/background_tab_loading_policy.h"
-@@ -417,6 +419,18 @@
+@@ -368,6 +370,10 @@
+   tab_loads_started_ = 0;
+ }
+ 
++void BackgroundTabLoadingPolicy::SetEgAwakeCapForTesting(size_t eg_awake_cap) {
++  eg_awake_cap_for_testing_ = eg_awake_cap;
++}
++
+ BackgroundTabLoadingPolicy::PageNodeToLoadData::PageNodeToLoadData(
+     const PageNode* page_node)
+     : page_node(page_node) {}
+@@ -417,6 +423,19 @@
  
  bool BackgroundTabLoadingPolicy::ShouldLoad(
      const PageNodeToLoadData& page_node_data) {
 +  // EG (R5, D13): this policy loads at most eg.memory.awake_cap restored tabs
 +  // per browser session (tab_loads_started_ is never reset), checked before
-+  // Chromium's minimum of 4; the rest stay unloaded until clicked. Without
-+  // Local State (GraphTestHarness unit tests) Chromium's limits apply.
-+  const PrefService* eg_local_state =
-+      g_browser_process ? g_browser_process->local_state() : nullptr;
-+  if (eg_local_state &&
-+      tab_loads_started_ >=
-+          eg::memory_startup::MaxRestoredTabsToLoad(eg_local_state)) {
++  // Chromium's minimum of 4; the rest stay unloaded until clicked.
++  const size_t eg_awake_cap =
++      eg_awake_cap_for_testing_.has_value()
++          ? eg_awake_cap_for_testing_.value()
++          : eg::memory_startup::MaxRestoredTabsToLoad(
++                g_browser_process ? g_browser_process->local_state()
++                                  : nullptr);
++  if (tab_loads_started_ >= eg_awake_cap) {
 +    return false;
 +  }
 +
    if (tab_loads_started_ < min_tabs_to_load_) {
      return true;
    }
+--- a/chrome/browser/performance_manager/policies/background_tab_loading_policy.h
++++ b/chrome/browser/performance_manager/policies/background_tab_loading_policy.h
+@@ -88,6 +88,8 @@
+   void SetMaxSimultaneousLoadsForTesting(size_t loading_slots);
+   void SetFreeMemoryForTesting(size_t free_memory_mb);
+   void ResetPolicyForTesting();
++  // EG (R5, D13): overrides eg.memory.awake_cap for this policy.
++  void SetEgAwakeCapForTesting(size_t eg_awake_cap);
+ 
+  private:
+   friend class ::performance_manager::BackgroundTabLoadingBrowserTest;
+@@ -259,6 +261,9 @@
+   static constexpr uint32_t kMaxTabsToLoad = 20;
+   uint32_t max_tabs_to_load_ = kMaxTabsToLoad;
+ 
++  // EG (R5, D13): when set, used instead of eg.memory.awake_cap.
++  std::optional<size_t> eg_awake_cap_for_testing_;
++
+   // The minimum amount of memory to keep free.
+   static constexpr uint32_t kDesiredAmountOfFreeMemoryMb = 150;
+ 
+--- a/chrome/browser/performance_manager/policies/background_tab_loading_policy_unittest.cc
++++ b/chrome/browser/performance_manager/policies/background_tab_loading_policy_unittest.cc
+@@ -132,6 +132,9 @@
+     // Set a value explicitly for thresholds that depends on system information.
+     policy_->SetMaxSimultaneousLoadsForTesting(4);
+     policy_->SetFreeMemoryForTesting(150);
++    // EG (R5, D13): test Chromium's own limits; the EG cap has its own test.
++    policy_->SetEgAwakeCapForTesting(
++        BackgroundTabLoadingPolicy::kMaxTabsToLoad);
+   }
+ 
+   void TearDown() override {
+@@ -542,6 +545,17 @@
+   EXPECT_FALSE(policy()->ShouldLoad(page_node_datas[policy()->kMaxTabsToLoad]));
+ }
+ 
++// EG (R5, D13): eg.memory.awake_cap stops loads, also below the minimum.
++TEST_F(BackgroundTabLoadingPolicyTest, ShouldLoad_EgAwakeCap) {
++  policy()->SetEgAwakeCapForTesting(2);
++  auto page_node = CreateNode<performance_manager::PageNodeImpl>();
++  PageNodeToLoadData page_node_data =
++      CreatePageNodeToLoadData(page_node.get());
++  EXPECT_TRUE(policy()->ShouldLoad(page_node_data));
++  policy()->tab_loads_started_ = 2;
++  EXPECT_FALSE(policy()->ShouldLoad(page_node_data));
++}
++
+ TEST_F(BackgroundTabLoadingPolicyTest, ShouldLoad_MinTabsToRestore) {
+   // Create vector of PageNodes to restore.
+   std::vector<
+@@ -571,7 +585,8 @@
+   // Create a PageNode to restore.
+   performance_manager::TestNodeWrapper<performance_manager::PageNodeImpl>
+       page_node = CreateNode<performance_manager::PageNodeImpl>();
+-  PageNodeToLoadData page_node_data = CreatePageNodeToLoadData(page_node.get());
++  PageNodeToLoadData page_node_data =
++      CreatePageNodeToLoadData(page_node.get());
+ 
+   // Simulate that kMinTabsToLoad have loaded.
+   policy()->tab_loads_started_ = policy()->kMinTabsToLoad;
+@@ -594,7 +609,8 @@
+           performance_manager::PagePropertyFlags{},
+           base::TimeTicks::Now() -
+               (base::Seconds(1) + policy()->kMaxTimeSinceLastUseToLoad));
+-  PageNodeToLoadData page_node_data = CreatePageNodeToLoadData(page_node.get());
++  PageNodeToLoadData page_node_data =
++      CreatePageNodeToLoadData(page_node.get());
+ 
+   // Simulate that kMinTabsToLoad have loaded.
+   policy()->tab_loads_started_ = policy()->kMinTabsToLoad;
+@@ -824,7 +840,8 @@
+   policy()->SetSiteDataReaderForPageNode(page_node.get(),
+                                          &site_data_reader_default);
+   page_node->SetType(PageType::kTab);
+-  PageNodeToLoadData page_node_data = CreatePageNodeToLoadData(page_node.get());
++  PageNodeToLoadData page_node_data =
++      CreatePageNodeToLoadData(page_node.get());
+ 
+   std::vector<PageNodeData> to_load;
+   to_load.emplace_back(page_node.get()->GetWeakPtr());
