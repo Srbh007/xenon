@@ -2,102 +2,153 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Markup of chrome://eg-shields (P3-17). Every list has loading, empty and
+// Markup of chrome://eg-shields (P3-17, B6 R7): the prototype's SHIELDS
+// screen inside the shared page shell. Every list has loading, empty and
 // error states (rule W3); every control has a name (rule W4).
 
 import {html, nothing} from '//resources/lit/v3_0/lit.rollup.js';
 
-import type {EgShieldsAppElement} from './app.js';
-import type {FilterListInfo, ShieldsMode, ShieldsSite} from
-    './eg_pages.mojom-webui.js';
+import type {DefaultRow, EgShieldsAppElement, ListRow, StatCard} from './app.js';
+import type {ShieldsSite} from './eg_pages.mojom-webui.js';
 
 export function getHtml(this: EgShieldsAppElement) {
   // clang-format off
   return html`
-<main class="eg-page eg-stack" aria-busy="${this.loadState_ === 'loading'}">
+<eg-page-shell current="shields">
+<div class="page" aria-busy="${this.loadState_ === 'loading'}">
   <h1>Shields</h1>
-  <p class="eg-muted" role="status" aria-live="polite">${this.status_}</p>
+  <p class="lead">
+    Ad and tracker blocking built into Xenon. Nothing to install, and it
+    stops requests before they leave the browser.
+  </p>
+  <p class="status" role="status" aria-live="polite">${this.status_}</p>
 
   ${this.loadState_ === 'loading' ? html`
-    <p class="eg-loading">Loading Shields…</p>` : ''}
+    <p class="state">Loading Shields…</p>` : ''}
   ${this.loadState_ === 'failed' ? html`
-    <p class="eg-failed" role="alert">
+    <p class="state state--failed" role="alert">
       Shields settings could not be read. Reload the page to try again.
     </p>` : ''}
 
   ${this.data_ ? html`
-  <section class="eg-panel eg-stack" aria-labelledby="all-title">
-    <h2 id="all-title">This profile</h2>
-    <label class="eg-row">
-      <input type="checkbox" role="switch" .checked="${this.data_.enabled}"
-          @change="${this.onEnabledChange_}">
-      <span>Block ads and trackers</span>
-    </label>
-    <p class="eg-muted">
-      ${this.data_.countsAvailable ?
-          `${this.data_.blockedTotal} requests blocked since the browser started.` :
-          'Blocked counts appear once the blocker is running.'}
-    </p>
-  </section>
+  <ul class="stats" aria-label="Shields in numbers">
+    ${this.stats_().map((card: StatCard) => html`
+      <li class="card stat">
+        <span class="stat-value">${card.value}</span>
+        <span class="stat-label">${card.label}</span>
+      </li>`)}
+  </ul>
+  ${!this.countsAvailable_() ? html`
+    <p class="note">Blocked counts appear once the blocker is running.</p>` : ''}
 
-  <section class="eg-stack" aria-labelledby="sites-title">
-    <h2 id="sites-title">Sites</h2>
-    <form class="eg-row" @submit="${this.onAddSiteSubmit_}">
-      <div class="eg-field">
-        <label class="eg-label" for="new-site">Turn Shields off for a site</label>
-        <input class="eg-input" id="new-site" type="text" inputmode="url"
-            autocomplete="off" spellcheck="false"
-            .value="${this.newSite_}" @input="${this.onNewSiteInput_}"
-            aria-invalid="${this.newSiteError_ !== ''}"
-            aria-describedby="${this.newSiteError_ ? 'new-site-error' :
-                                                     nothing}">
-        <span class="eg-error" id="new-site-error">${this.newSiteError_}</span>
+  <div class="grid">
+    <section class="card" aria-labelledby="defaults-title">
+      <h2 id="defaults-title">Defaults for every site</h2>
+      <div class="row">
+        <span class="row-text">
+          <span class="row-label" id="level-label">Trackers and ads blocking</span>
+          <span class="row-help">${this.levelHelp_()}</span>
+        </span>
+        <div class="seg" role="group" aria-labelledby="level-label">
+          <button type="button" data-level="standard"
+              aria-pressed="${this.shieldsOn_()}"
+              @click="${this.onLevelClick_}">Standard</button>
+          <button type="button" data-level="off"
+              aria-pressed="${!this.shieldsOn_()}"
+              @click="${this.onLevelClick_}">Off</button>
+        </div>
       </div>
-      <button class="eg-btn eg-btn--primary" type="submit">Turn off</button>
-    </form>
-    ${this.rows_.length ? html`
-      <ul class="eg-list">
-        ${this.rows_.map((site: ShieldsSite) => html`
-          <li>
-            <span>${site.origin}</span>
-            <select class="eg-input" aria-label="Shields for ${site.origin}"
-                .value="${String(site.mode)}" data-origin="${site.origin}"
-                @change="${this.onSiteModeChange_}">
-              ${this.modes_.map((mode: ShieldsMode) => html`
-                <option value="${mode}" ?selected="${mode === site.mode}">
-                  ${this.modeLabel_(mode)}
-                </option>`)}
-            </select>
-            <span class="eg-muted">
-              ${this.countsAvailable_() ? `${site.blockedCount} blocked` : ''}
-            </span>
-          </li>`)}
-      </ul>` : html`
-      <p class="eg-empty">
-        Every site uses standard Shields. Sites you change show here.
-      </p>`}
-  </section>
+      ${this.defaultRows_().map((row: DefaultRow) => html`
+        <button type="button" class="row row--switch" role="switch"
+            aria-checked="${row.on}" data-key="${row.key}"
+            @click="${this.onDefaultToggleClick_}">
+          <span class="row-text">
+            <span class="row-label">${row.label}</span>
+            <span class="row-help">${row.help}</span>
+          </span>
+          <span class="sw" aria-hidden="true"><i></i></span>
+        </button>`)}
+      <div class="row">
+        <span class="row-text">
+          <span class="row-label">Block fingerprinting</span>
+          <span class="row-help">
+            Xenon can add noise to what sites read about this PC. Change
+            it in Privacy settings
+          </span>
+        </span>
+        <a class="btn" href="chrome://settings/privacy"
+            aria-label="Privacy settings for fingerprinting">Settings</a>
+      </div>
+    </section>
 
-  <section class="eg-stack" aria-labelledby="lists-title">
-    <h2 id="lists-title">Filter lists</h2>
-    <p class="eg-muted">
-      Last update: ${this.dateLabel_(this.lastUpdate_())}.
-      ${this.updateLabel_(this.data_.updateHours)}.
-    </p>
-    ${this.data_.filterLists.length ? html`
-      <ul class="eg-list">
-        ${this.data_.filterLists.map((list: FilterListInfo) => html`
-          <li>
-            <span>${list.id}</span>
-            <span class="eg-muted">${list.enabled ? 'On' : 'Off'}</span>
-            <span class="eg-muted">
-              ${list.sizeKb ? `${list.sizeKb} KB` : 'Not downloaded yet'}
+    <section class="card" aria-labelledby="lists-title">
+      <h2 id="lists-title">Filter lists</h2>
+      ${this.data_.filterLists.length ? html`
+        ${this.listRows_().map((row: ListRow) => html`
+          <button type="button" class="row row--switch" role="switch"
+              aria-checked="${row.on}" data-id="${row.id}"
+              @click="${this.onListToggleClick_}">
+            <span class="row-text">
+              <span class="row-label">${row.label}</span>
+              <span class="row-help">${row.help}</span>
             </span>
-            <span class="eg-muted">${this.dateLabel_(list.lastUpdatedMs)}</span>
-          </li>`)}
-      </ul>` : html`
-      <p class="eg-empty">No filter lists are set up.</p>`}
-  </section>` : ''}
-</main>`;
+            <span class="sw" aria-hidden="true"><i></i></span>
+          </button>`)}
+        <p class="note">${this.updateLabel_()}</p>` : html`
+        <p class="state">No filter lists are set up.</p>`}
+    </section>
+
+    <section class="card" aria-labelledby="sites-title">
+      <h2 id="sites-title">Sites with Shields off</h2>
+      ${this.offSites_().length ? html`
+        ${this.offSites_().map((site: ShieldsSite) => html`
+          <div class="row">
+            <span class="row-text">
+              <span class="row-label">${site.origin}</span>
+              <span class="row-help">${this.siteHelp_(site)}</span>
+            </span>
+            <button type="button" class="btn" data-origin="${site.origin}"
+                aria-label="Turn Shields back on for ${site.origin}"
+                @click="${this.onSiteResetClick_}">Turn back on</button>
+          </div>`)}` : html`
+        <p class="state">Shields are on for every site.</p>`}
+      <form class="add" @submit="${this.onAddSiteSubmit_}">
+        <label class="field-label" for="new-site">
+          Turn Shields off for a site
+        </label>
+        <div class="add-row">
+          <input class="input" id="new-site" type="text" inputmode="url"
+              autocomplete="off" spellcheck="false"
+              placeholder="electroglobal.in"
+              .value="${this.newSite_}" @input="${this.onNewSiteInput_}"
+              aria-invalid="${this.newSiteError_ !== ''}"
+              aria-describedby="${this.newSiteError_ ? 'new-site-error' :
+                                                       nothing}">
+          <button class="btn btn--primary" type="submit">Turn off</button>
+        </div>
+        <span class="error" id="new-site-error">${this.newSiteError_}</span>
+      </form>
+    </section>
+
+    ${this.strictSites_().length ? html`
+      <section class="card" aria-labelledby="strict-title">
+        <h2 id="strict-title">Sites with strict Shields</h2>
+        ${!this.shieldsOn_() ? html`
+          <p class="note">Shields are off, so these sites are not blocked
+          either.</p>` : ''}
+        ${this.strictSites_().map((site: ShieldsSite) => html`
+          <div class="row">
+            <span class="row-text">
+              <span class="row-label">${site.origin}</span>
+              <span class="row-help">${this.siteHelp_(site)}</span>
+            </span>
+            <button type="button" class="btn" data-origin="${site.origin}"
+                aria-label="Use standard Shields for ${site.origin}"
+                @click="${this.onSiteResetClick_}">Use standard</button>
+          </div>`)}
+      </section>` : ''}
+  </div>` : ''}
+</div>
+</eg-page-shell>`;
   // clang-format on
 }

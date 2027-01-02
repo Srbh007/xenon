@@ -1,0 +1,336 @@
+/* Copyright 2026 Electro Global. All rights reserved.
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file. */
+
+/* #css_wrapper_metadata_start
+ * #type=style-lit
+ * #css_wrapper_metadata_end */
+
+/* chrome://eg-shields (B6 R7): the prototype's SHIELDS screen. Tokens only
+   (rule W1): every value is a var(--eg-*) from eg-shared/tokens.css, which
+   the document loads; custom properties inherit into this shadow root.
+   Prototype sizes map as --s-1 8 = space-2, --s-2 16 = space-4,
+   --s-3 24 = space-5, --h-md 40 = control-height, --r-4 24 = radius-xl. */
+
+:host {
+  display: block;
+  color: var(--eg-text);
+  font-family: var(--eg-font-ui);
+  font-size: var(--eg-size-2);
+  line-height: var(--eg-line-height-2);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+.page > * + * {
+  margin-top: var(--eg-space-5);
+}
+
+h1 {
+  margin: 0;
+  font-size: var(--eg-size-4);
+  line-height: var(--eg-line-height-4);
+  font-weight: var(--eg-weight-display);
+  letter-spacing: var(--eg-tracking-4);
+}
+
+h2 {
+  margin: 0 0 var(--eg-space-2);
+  font-size: var(--eg-size-3);
+  line-height: var(--eg-line-height-3);
+  font-weight: var(--eg-weight-strong);
+  letter-spacing: var(--eg-tracking-3);
+}
+
+.lead {
+  max-width: 64ch;
+  margin-top: var(--eg-space-2);
+  margin-bottom: 0;
+  color: var(--eg-text-muted);
+}
+
+.status:empty {
+  display: none;
+}
+
+.status,
+.note,
+.row-help,
+.stat-label,
+.field-label,
+.error {
+  margin-bottom: 0;
+  font-size: var(--eg-size-1);
+  line-height: var(--eg-line-height-1);
+}
+
+.status,
+.note {
+  color: var(--eg-text-muted);
+}
+
+.state {
+  margin: 0;
+  padding: var(--eg-space-5) 0;
+  color: var(--eg-text-muted);
+  text-align: center;
+}
+
+.state--failed {
+  color: var(--eg-danger);
+}
+
+/* .g2 of the prototype: one radius (24) for every card on this level. */
+.card {
+  padding: var(--eg-space-5);
+  background: var(--eg-glass-2);
+  border: 1px solid var(--eg-border);
+  border-radius: var(--eg-radius-xl);
+  box-shadow: var(--eg-shadow-inset), var(--eg-shadow-sm);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: var(--eg-space-5);
+  margin-bottom: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--eg-space-1);
+}
+
+.stat-value {
+  font-size: var(--eg-size-4);
+  line-height: var(--eg-line-height-4);
+  font-weight: var(--eg-weight-display);
+  letter-spacing: var(--eg-tracking-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-label {
+  color: var(--eg-text-muted);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+  gap: var(--eg-space-5);
+  align-items: start;
+}
+
+/* Rows: 56 px, a hairline between them (none under the heading). */
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--eg-space-4);
+  width: 100%;
+  min-height: var(--eg-row-height);
+  padding: var(--eg-space-2) 0;
+  border-top: 1px solid var(--eg-border);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+h2 + .row {
+  border-top: 0;
+}
+
+.row--switch {
+  margin: 0;
+  background: none;
+  border-right: 0;
+  border-bottom: 0;
+  border-left: 0;
+  cursor: pointer;
+}
+
+.row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.row-help {
+  color: var(--eg-text-subtle);
+}
+
+/* Switch: 48 x 24, knob 16; only transform moves. */
+.sw {
+  position: relative;
+  flex: none;
+  width: var(--eg-space-7);
+  height: var(--eg-space-5);
+  background: var(--eg-fill-4);
+  border-radius: var(--eg-radius-full);
+}
+
+.sw i {
+  position: absolute;
+  top: var(--eg-space-1);
+  left: var(--eg-space-1);
+  width: var(--eg-space-4);
+  height: var(--eg-space-4);
+  background: var(--eg-surface);
+  border-radius: var(--eg-radius-full);
+  box-shadow: var(--eg-shadow-sm);
+  transition: transform var(--eg-motion-normal) var(--eg-ease);
+}
+
+.row--switch[aria-checked='true'] .sw {
+  background: var(--eg-accent-gradient);
+}
+
+.row--switch[aria-checked='true'] .sw i {
+  transform: translateX(var(--eg-space-5));
+}
+
+/* Segment: pill well with pill buttons. */
+.seg {
+  display: inline-flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--eg-space-half);
+  padding: var(--eg-space-half);
+  background: var(--eg-well);
+  border: 1px solid var(--eg-border);
+  border-radius: var(--eg-radius-full);
+}
+
+.seg button {
+  height: var(--eg-control-height-sm);
+  padding: 0 var(--eg-space-4);
+  color: var(--eg-text-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--eg-radius-full);
+  font: inherit;
+  font-size: var(--eg-size-1);
+  font-weight: var(--eg-weight-medium);
+  cursor: pointer;
+}
+
+.seg button:hover {
+  color: var(--eg-text);
+}
+
+.seg button[aria-pressed='true'] {
+  color: var(--eg-text);
+  background: var(--eg-fill-4);
+  box-shadow: var(--eg-shadow-inset);
+}
+
+/* Buttons: pill, 40 px; the one primary button is "Turn off". */
+.btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: var(--eg-control-height);
+  padding: 0 var(--eg-space-4);
+  color: var(--eg-text);
+  background: var(--eg-fill-1);
+  border: 1px solid var(--eg-border);
+  border-radius: var(--eg-radius-full);
+  font: inherit;
+  font-size: var(--eg-size-1);
+  font-weight: var(--eg-weight-medium);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform var(--eg-motion-fast) var(--eg-ease);
+}
+
+.btn:hover {
+  background: var(--eg-fill-3);
+}
+
+.btn:active {
+  transform: scale(.97);
+}
+
+.btn--primary {
+  min-height: var(--eg-touch-min);
+  color: var(--eg-on-accent);
+  background: var(--eg-accent-gradient);
+  border-color: transparent;
+  font-weight: var(--eg-weight-strong);
+}
+
+.btn--primary:hover {
+  background: var(--eg-accent-hover);
+}
+
+.add {
+  display: grid;
+  gap: var(--eg-space-1);
+  margin-top: var(--eg-space-4);
+}
+
+.field-label {
+  font-weight: var(--eg-weight-strong);
+}
+
+.add-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--eg-space-2);
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  height: var(--eg-touch-min);
+  padding: 0 var(--eg-space-4);
+  color: var(--eg-text);
+  background: var(--eg-well);
+  border: 1px solid var(--eg-border);
+  border-radius: var(--eg-radius-full);
+  font: inherit;
+}
+
+.input::placeholder {
+  color: var(--eg-text-subtle);
+}
+
+.input[aria-invalid='true'] {
+  border-color: var(--eg-danger);
+}
+
+.error {
+  color: var(--eg-danger);
+}
+
+.error:empty {
+  display: none;
+}
+
+.row--switch:focus-visible,
+.seg button:focus-visible,
+.btn:focus-visible,
+.input:focus-visible {
+  outline: var(--eg-focus-ring) solid var(--eg-focus);
+  outline-offset: var(--eg-focus-ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sw i,
+  .btn {
+    transition: none;
+  }
+
+  .btn:active {
+    transform: none;
+  }
+}

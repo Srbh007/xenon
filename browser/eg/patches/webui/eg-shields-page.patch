@@ -1,12 +1,12 @@
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/BUILD.gn
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,59 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
 +
-+# chrome://eg-shields (P3-17): the C++ controller and handler; the page
-+# (TypeScript + Lit) is in resources/. The registry
++# chrome://eg-shields (P3-17, B6 R6/R7): the C++ controller and handler;
++# the page (TypeScript + Lit) is in resources/. The registry
 +# //chrome/browser/eg/webui:host creates it (EG-PAGES lines).
 +
 +source_set("shields") {
@@ -26,6 +26,7 @@
 +  public_deps = [
 +    "//base",
 +    "//chrome/browser/eg/webui:mojo_bindings",
++    "//components/content_settings/core/browser",
 +    "//components/prefs",
 +    "//content/public/browser",
 +    "//content/public/common",
@@ -34,11 +35,16 @@
 +  ]
 +  deps = [
 +    "//chrome/browser:browser_process",
++    "//chrome/browser/content_settings:content_settings_factory",
 +    "//chrome/browser/eg/prefs",
++    "//chrome/browser/eg/shields/net",
 +    "//chrome/browser/eg/webui:hosts",
 +    "//chrome/browser/eg/webui/shared",
 +    "//chrome/browser/eg/webui/shields/resources:resources",
 +    "//chrome/browser/profiles:profile",
++    "//chrome/common:constants",
++    "//components/content_settings/core/browser:cookie_settings",
++    "//components/content_settings/core/common",
 +    "//url",
 +  ]
 +}
@@ -49,17 +55,20 @@
 +  sources = [ "eg_shields_page_handler_unittest.cc" ]
 +  deps = [
 +    ":shields",
++    "//base",
++    "//chrome/browser/eg/prefs",
 +    "//testing/gtest",
 +  ]
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/eg_shields_page_handler.cc
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,370 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+// chrome://eg-shields handler (P3-17). See eg_shields_page_handler.h.
++// chrome://eg-shields handler (P3-17, B6 R6/R7). See
++// eg_shields_page_handler.h.
 +
 +#include "chrome/browser/eg/webui/shields/eg_shields_page_handler.h"
 +
@@ -69,10 +78,16 @@
 +#include "base/functional/bind.h"
 +#include "base/json/values_util.h"
 +#include "base/time/time.h"
-+#include "base/values.h"
++#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 +#include "chrome/browser/eg/prefs/eg_prefs.h"
 +#include "chrome/browser/eg/webui/shields/eg_shields_stats.h"
 +#include "chrome/browser/profiles/profile.h"
++#include "chrome/common/pref_names.h"
++#include "components/content_settings/core/browser/content_settings_type_set.h"
++#include "components/content_settings/core/browser/cookie_settings.h"
++#include "components/content_settings/core/common/content_settings.h"
++#include "components/content_settings/core/common/content_settings_types.h"
++#include "components/content_settings/core/common/pref_names.h"
 +#include "components/prefs/pref_service.h"
 +#include "components/prefs/scoped_user_pref_update.h"
 +#include "url/gurl.h"
@@ -127,6 +142,10 @@
 +  return time->InMillisecondsFSinceUnixEpochIgnoringNull();
 +}
 +
++int CookieModeValue(content_settings::CookieControlsMode mode) {
++  return static_cast<int>(mode);
++}
++
 +}  // namespace
 +
 +EgShieldsPageHandler::EgShieldsPageHandler(
@@ -140,6 +159,7 @@
 +      profile_(profile),
 +      prefs_(profile->GetPrefs()),
 +      local_state_(local_state),
++      content_settings_(HostContentSettingsMapFactory::GetForProfile(profile)),
 +      stats_(std::move(stats)) {
 +  // Why base::Unretained: the registrars are members, so they stop
 +  // calling back before this object is gone.
@@ -148,10 +168,15 @@
 +  profile_registrar_.Init(prefs_);
 +  profile_registrar_.Add(pn::kShieldsEnabled, changed);
 +  profile_registrar_.Add(pn::kShieldsSites, changed);
++  profile_registrar_.Add(::prefs::kHttpsOnlyModeEnabled, changed);
++  profile_registrar_.Add(::prefs::kCookieControlsMode, changed);
 +  if (local_state_) {
 +    local_state_registrar_.Init(local_state_);
 +    local_state_registrar_.Add(pn::kFilterLists, changed);
 +    local_state_registrar_.Add(pn::kFilterUpdateHours, changed);
++  }
++  if (content_settings_) {
++    content_settings_observation_.Observe(content_settings_.get());
 +  }
 +}
 +
@@ -175,6 +200,45 @@
 +    return std::nullopt;
 +  }
 +  return origin.Serialize();
++}
++
++// static
++void EgShieldsPageHandler::FillWeek(const EgShieldsStats& stats,
++                                    const Profile* profile,
++                                    mojom::ShieldsPageData& data) {
++  data.last_7_days.assign(kDaysShown, 0);
++  data.week_total = 0;
++  if (!stats.IsAvailable()) {
++    return;
++  }
++  const std::vector<uint32_t> days =
++      stats.GetDailyBlocked(profile, static_cast<int>(kDaysShown));
++  // Why from the end: today is last; a shorter list means the older days
++  // have no record (0), a longer one is cut to the newest kDaysShown.
++  const size_t count = std::min(days.size(), kDaysShown);
++  for (size_t i = 0; i < count; ++i) {
++    data.last_7_days[kDaysShown - count + i] = days[days.size() - count + i];
++  }
++  data.week_total = stats.GetWeekBlocked(profile);
++}
++
++// static
++bool EgShieldsPageHandler::SetFilterListEnabledInList(base::ListValue& lists,
++                                                      std::string_view id,
++                                                      bool enabled) {
++  if (id.empty() || id.size() > kMaxFilterListIdLength) {
++    return false;
++  }
++  for (base::Value& value : lists) {
++    base::DictValue* dict = value.GetIfDict();
++    const std::string* entry_id =
++        dict ? dict->FindString(pn::kFilterListId) : nullptr;
++    if (entry_id && *entry_id == id) {
++      dict->Set(pn::kFilterListEnabled, enabled);
++      return true;
++    }
++  }
++  return false;
 +}
 +
 +void EgShieldsPageHandler::GetPageData(GetPageDataCallback callback) {
@@ -211,11 +275,111 @@
 +  prefs_->SetBoolean(pn::kShieldsEnabled, enabled);
 +}
 +
++void EgShieldsPageHandler::SetHttpsOnly(bool on,
++                                        SetHttpsOnlyCallback callback) {
++  if (!CanChangeProfilePref(::prefs::kHttpsOnlyModeEnabled)) {
++    std::move(callback).Run(false);
++    return;
++  }
++  // Why only this pref: it is Chromium's strict HTTPS-First switch
++  // (chrome/common/pref_names.h); the balanced-mode pref is left alone.
++  prefs_->SetBoolean(::prefs::kHttpsOnlyModeEnabled, on);
++  std::move(callback).Run(true);
++}
++
++void EgShieldsPageHandler::SetBlockThirdPartyCookies(
++    bool on,
++    SetBlockThirdPartyCookiesCallback callback) {
++  if (!CanChangeProfilePref(::prefs::kCookieControlsMode)) {
++    std::move(callback).Run(false);
++    return;
++  }
++  // Why kIncognitoOnly for off: kOff acts the same since 2025
++  // (cookie_settings.h); either way incognito keeps blocking them.
++  const content_settings::CookieControlsMode mode =
++      on ? content_settings::CookieControlsMode::kBlockThirdParty
++         : content_settings::CookieControlsMode::kIncognitoOnly;
++  prefs_->SetInteger(::prefs::kCookieControlsMode, CookieModeValue(mode));
++  std::move(callback).Run(true);
++}
++
++void EgShieldsPageHandler::SetBlockScripts(bool on,
++                                           SetBlockScriptsCallback callback) {
++  // Why the checks: SetDefaultContentSetting must not run on an incognito
++  // map, and a policy default wins over anything written here.
++  if (!content_settings_ || profile_->IsOffTheRecord()) {
++    std::move(callback).Run(false);
++    return;
++  }
++  content_settings::ProviderType provider =
++      content_settings::ProviderType::kNone;
++  content_settings_->GetDefaultContentSetting(ContentSettingsType::JAVASCRIPT,
++                                              &provider);
++  const content_settings::SettingSource source =
++      content_settings::GetSettingSourceFromProviderType(provider);
++  if (source == content_settings::SettingSource::kPolicy ||
++      source == content_settings::SettingSource::kSupervised ||
++      source == content_settings::SettingSource::kExtension) {
++    std::move(callback).Run(false);
++    return;
++  }
++  content_settings_->SetDefaultContentSetting(
++      ContentSettingsType::JAVASCRIPT,
++      on ? CONTENT_SETTING_BLOCK : CONTENT_SETTING_ALLOW);
++  std::move(callback).Run(true);
++}
++
++void EgShieldsPageHandler::SetFilterListEnabled(
++    const std::string& id,
++    bool enabled,
++    SetFilterListEnabledCallback callback) {
++  if (!local_state_ || local_state_->IsManagedPreference(pn::kFilterLists)) {
++    std::move(callback).Run(false);
++    return;
++  }
++  // Why a copy: nothing is written (and the engine is not reloaded) when
++  // the id is unknown.
++  base::ListValue lists = local_state_->GetList(pn::kFilterLists).Clone();
++  if (!SetFilterListEnabledInList(lists, id, enabled)) {
++    std::move(callback).Run(false);
++    return;
++  }
++  // The adblock service watches this pref and reloads its engine.
++  local_state_->SetList(pn::kFilterLists, std::move(lists));
++  std::move(callback).Run(true);
++}
++
++void EgShieldsPageHandler::OnContentSettingChanged(
++    const ContentSettingsPattern& primary_pattern,
++    const ContentSettingsPattern& secondary_pattern,
++    ContentSettingsTypeSet content_type_set) {
++  // Why only JavaScript: it is the one content setting the page shows;
++  // every other change (there are many) is ignored.
++  if (content_type_set.Contains(ContentSettingsType::JAVASCRIPT)) {
++    OnPrefsChanged();
++  }
++}
++
++bool EgShieldsPageHandler::CanChangeProfilePref(std::string_view pref) const {
++  return !profile_->IsOffTheRecord() &&
++         prefs_->IsUserModifiablePreference(pref);
++}
++
 +mojom::ShieldsPageDataPtr EgShieldsPageHandler::BuildPageData() const {
 +  auto data = mojom::ShieldsPageData::New();
 +  data->enabled = prefs_->GetBoolean(pn::kShieldsEnabled);
 +  data->counts_available = stats_->IsAvailable();
 +  data->blocked_total = stats_->GetBlockedTotal(profile_);
++  FillWeek(*stats_, profile_, *data);
++
++  data->https_only = prefs_->GetBoolean(::prefs::kHttpsOnlyModeEnabled);
++  data->block_third_party_cookies =
++      prefs_->GetInteger(::prefs::kCookieControlsMode) ==
++      CookieModeValue(content_settings::CookieControlsMode::kBlockThirdParty);
++  data->block_scripts =
++      content_settings_ &&
++      content_settings_->GetDefaultContentSetting(
++          ContentSettingsType::JAVASCRIPT) == CONTENT_SETTING_BLOCK;
 +
 +  for (const auto [origin, value] : prefs_->GetDict(pn::kShieldsSites)) {
 +    const base::DictValue* dict = value.GetIfDict();
@@ -271,26 +435,35 @@
 +}  // namespace eg
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/eg_shields_page_handler.h
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,124 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+// Browser side of chrome://eg-shields (P3-17): eg.mojom.ShieldsPageHandler.
-+// Reads and writes eg.shields.* (profile) and reads eg.filters.* (Local
-+// State). One GetPageData() on load (rule W2); a change to any of those
-+// prefs, from any window, is pushed to the page.
++// Browser side of chrome://eg-shields (P3-17, B6 R6/R7):
++// eg.mojom.ShieldsPageHandler. Reads and writes eg.shields.* (profile) and
++// eg.filters.lists (Local State), and the Chromium defaults the page shows:
++// HTTPS-Only Mode, third-party cookie blocking and the default JavaScript
++// setting. One GetPageData() on load (rule W2); a change to any of those,
++// from any window, is pushed to the page.
 +
 +#ifndef CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_PAGE_HANDLER_H_
 +#define CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_PAGE_HANDLER_H_
 +
++#include <cstddef>
++#include <cstdint>
 +#include <memory>
 +#include <optional>
 +#include <string>
 +#include <string_view>
++#include <vector>
 +
 +#include "base/memory/raw_ptr.h"
++#include "base/scoped_observation.h"
++#include "base/values.h"
 +#include "chrome/browser/eg/webui/eg_pages.mojom.h"
++#include "components/content_settings/core/browser/content_settings_observer.h"
++#include "components/content_settings/core/browser/host_content_settings_map.h"
 +#include "components/prefs/pref_change_registrar.h"
 +#include "mojo/public/cpp/bindings/pending_receiver.h"
 +#include "mojo/public/cpp/bindings/pending_remote.h"
@@ -304,8 +477,14 @@
 +
 +class EgShieldsStats;
 +
-+class EgShieldsPageHandler : public mojom::ShieldsPageHandler {
++class EgShieldsPageHandler : public mojom::ShieldsPageHandler,
++                             public content_settings::Observer {
 + public:
++  // Days in ShieldsPageData.last_7_days.
++  static constexpr size_t kDaysShown = 7;
++  // Longest filter list id SetFilterListEnabled accepts.
++  static constexpr size_t kMaxFilterListIdLength = 64;
++
 +  // `local_state` may be null (tests); the filter list part is then empty.
 +  EgShieldsPageHandler(
 +      mojo::PendingReceiver<mojom::ShieldsPageHandler> receiver,
@@ -322,15 +501,47 @@
 +  // for anything else. Public for tests.
 +  static std::optional<std::string> NormalizeOrigin(std::string_view input);
 +
++  // Fills `data.last_7_days` (exactly kDaysShown entries, oldest first,
++  // today last; missing days are 0) and `data.week_total` from `stats`.
++  // All 0 while the counts are not available. `profile` is passed through
++  // to `stats` only. Public for tests.
++  static void FillWeek(const EgShieldsStats& stats,
++                       const Profile* profile,
++                       mojom::ShieldsPageData& data);
++
++  // Sets "enabled" of the eg.filters.lists entry whose id is `id`. False,
++  // and `lists` unchanged, when `id` is empty, longer than
++  // kMaxFilterListIdLength or not in `lists`. Public for tests.
++  static bool SetFilterListEnabledInList(base::ListValue& lists,
++                                         std::string_view id,
++                                         bool enabled);
++
 +  // mojom::ShieldsPageHandler:
 +  void GetPageData(GetPageDataCallback callback) override;
 +  void SetSiteMode(const std::string& origin,
 +                   mojom::ShieldsMode mode,
 +                   SetSiteModeCallback callback) override;
 +  void SetShieldsEnabled(bool enabled) override;
++  void SetHttpsOnly(bool on, SetHttpsOnlyCallback callback) override;
++  void SetBlockThirdPartyCookies(
++      bool on,
++      SetBlockThirdPartyCookiesCallback callback) override;
++  void SetBlockScripts(bool on, SetBlockScriptsCallback callback) override;
++  void SetFilterListEnabled(const std::string& id,
++                            bool enabled,
++                            SetFilterListEnabledCallback callback) override;
++
++  // content_settings::Observer:
++  void OnContentSettingChanged(
++      const ContentSettingsPattern& primary_pattern,
++      const ContentSettingsPattern& secondary_pattern,
++      ContentSettingsTypeSet content_type_set) override;
 +
 + private:
 +  mojom::ShieldsPageDataPtr BuildPageData() const;
++  // False when `pref` (a profile pref) is set by policy or this is an
++  // incognito profile: the page then leaves it alone.
++  bool CanChangeProfilePref(std::string_view pref) const;
 +  void OnPrefsChanged();
 +
 +  mojo::Receiver<mojom::ShieldsPageHandler> receiver_;
@@ -338,9 +549,12 @@
 +  const raw_ptr<Profile> profile_;
 +  const raw_ptr<PrefService> prefs_;
 +  const raw_ptr<PrefService> local_state_;
++  const raw_ptr<HostContentSettingsMap> content_settings_;
 +  std::unique_ptr<EgShieldsStats> stats_;
 +  PrefChangeRegistrar profile_registrar_;
 +  PrefChangeRegistrar local_state_registrar_;
++  base::ScopedObservation<HostContentSettingsMap, content_settings::Observer>
++      content_settings_observation_{this};
 +};
 +
 +}  // namespace eg
@@ -348,23 +562,76 @@
 +#endif  // CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_PAGE_HANDLER_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/eg_shields_page_handler_unittest.cc
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,202 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+// Tests for EgShieldsPageHandler::NormalizeOrigin (P3-17): only http and
-+// https origins reach eg.shields.sites, always in serialized form.
++// Tests for EgShieldsPageHandler's pure parts (P3-17, B6 R6): only http
++// and https origins reach eg.shields.sites, always in serialized form; the
++// week numbers the page shows; the filter list switch only changes a list
++// that exists. No browser, no profile.
 +
 +#include "chrome/browser/eg/webui/shields/eg_shields_page_handler.h"
 +
++#include <cstdint>
 +#include <optional>
 +#include <string>
++#include <utility>
++#include <vector>
 +
++#include "base/values.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/eg/webui/shields/eg_shields_stats.h"
 +#include "testing/gtest/include/gtest/gtest.h"
 +
 +namespace eg {
 +namespace {
++
++namespace pn = pref_names;
++
++// Stats with fixed numbers; the profile is never read.
++class FakeShieldsStats : public EgShieldsStats {
++ public:
++  FakeShieldsStats(bool available, std::vector<uint32_t> days, uint32_t week)
++      : available_(available), days_(std::move(days)), week_(week) {}
++  ~FakeShieldsStats() override = default;
++
++  bool IsAvailable() const override { return available_; }
++  uint32_t GetBlockedTotal(const Profile* profile) const override { return 0; }
++  uint32_t GetBlockedCount(const Profile* profile,
++                           const std::string& origin) const override {
++    return 0;
++  }
++  std::vector<uint32_t> GetDailyBlocked(const Profile* profile,
++                                        int days) const override {
++    last_days_asked_ = days;
++    return days_;
++  }
++  uint32_t GetWeekBlocked(const Profile* profile) const override {
++    return week_;
++  }
++
++  int last_days_asked() const { return last_days_asked_; }
++
++ private:
++  const bool available_;
++  const std::vector<uint32_t> days_;
++  const uint32_t week_;
++  mutable int last_days_asked_ = 0;
++};
++
++base::ListValue TwoLists() {
++  base::ListValue lists;
++  lists.Append(base::DictValue()
++                   .Set(pn::kFilterListId, "easylist")
++                   .Set(pn::kFilterListEnabled, true)
++                   .Set(pn::kFilterListSizeKb, 1200));
++  lists.Append(base::DictValue()
++                   .Set(pn::kFilterListId, "easylist-cookie")
++                   .Set(pn::kFilterListEnabled, true));
++  return lists;
++}
 +
 +TEST(EgShieldsPageHandlerTest, KeepsHttpsOrigin) {
 +  EXPECT_EQ(EgShieldsPageHandler::NormalizeOrigin("https://electroglobal.in"),
@@ -414,51 +681,153 @@
 +  EXPECT_EQ(EgShieldsPageHandler::NormalizeOrigin(long_input), std::nullopt);
 +}
 +
++TEST(EgShieldsPageHandlerTest, WeekHasSevenDaysTodayLast) {
++  FakeShieldsStats stats(true, {1, 2, 3, 4, 5, 6, 7}, 28);
++  mojom::ShieldsPageData data;
++  EgShieldsPageHandler::FillWeek(stats, nullptr, data);
++  EXPECT_EQ(stats.last_days_asked(), 7);
++  EXPECT_EQ(data.last_7_days, (std::vector<uint32_t>{1, 2, 3, 4, 5, 6, 7}));
++  EXPECT_EQ(data.week_total, 28u);
++}
++
++TEST(EgShieldsPageHandlerTest, WeekPadsMissingOlderDaysWithZero) {
++  FakeShieldsStats stats(true, {9, 4}, 13);
++  mojom::ShieldsPageData data;
++  EgShieldsPageHandler::FillWeek(stats, nullptr, data);
++  EXPECT_EQ(data.last_7_days, (std::vector<uint32_t>{0, 0, 0, 0, 0, 9, 4}));
++  EXPECT_EQ(data.week_total, 13u);
++}
++
++TEST(EgShieldsPageHandlerTest, WeekKeepsNewestSevenOfALongerList) {
++  FakeShieldsStats stats(true, {100, 1, 2, 3, 4, 5, 6, 7}, 28);
++  mojom::ShieldsPageData data;
++  EgShieldsPageHandler::FillWeek(stats, nullptr, data);
++  EXPECT_EQ(data.last_7_days, (std::vector<uint32_t>{1, 2, 3, 4, 5, 6, 7}));
++}
++
++TEST(EgShieldsPageHandlerTest, WeekIsZeroWhenCountsAreNotAvailable) {
++  FakeShieldsStats stats(false, {5, 5, 5}, 15);
++  mojom::ShieldsPageData data;
++  data.week_total = 99;
++  EgShieldsPageHandler::FillWeek(stats, nullptr, data);
++  EXPECT_EQ(data.last_7_days, std::vector<uint32_t>(7, 0));
++  EXPECT_EQ(data.week_total, 0u);
++  EXPECT_EQ(stats.last_days_asked(), 0);
++}
++
++TEST(EgShieldsPageHandlerTest, WeekWithNoRecordIsSevenZeros) {
++  FakeShieldsStats stats(true, {}, 0);
++  mojom::ShieldsPageData data;
++  EgShieldsPageHandler::FillWeek(stats, nullptr, data);
++  EXPECT_EQ(data.last_7_days, std::vector<uint32_t>(7, 0));
++  EXPECT_EQ(data.week_total, 0u);
++}
++
++TEST(EgShieldsPageHandlerTest, FilterListSwitchChangesOnlyThatList) {
++  base::ListValue lists = TwoLists();
++  EXPECT_TRUE(EgShieldsPageHandler::SetFilterListEnabledInList(
++      lists, "easylist-cookie", false));
++  EXPECT_EQ(lists[1].GetDict().FindBool(pn::kFilterListEnabled), false);
++  EXPECT_EQ(lists[0].GetDict().FindBool(pn::kFilterListEnabled), true);
++  EXPECT_EQ(lists[0].GetDict().FindInt(pn::kFilterListSizeKb), 1200);
++  EXPECT_TRUE(EgShieldsPageHandler::SetFilterListEnabledInList(
++      lists, "easylist-cookie", true));
++  EXPECT_EQ(lists[1].GetDict().FindBool(pn::kFilterListEnabled), true);
++}
++
++TEST(EgShieldsPageHandlerTest, FilterListSwitchRejectsUnknownOrBadIds) {
++  const std::string too_long(
++      EgShieldsPageHandler::kMaxFilterListIdLength + 1, 'a');
++  for (const std::string& id :
++       {std::string(), std::string("nope"), std::string("EasyList"),
++        std::string("easylist "), too_long}) {
++    base::ListValue lists = TwoLists();
++    EXPECT_FALSE(
++        EgShieldsPageHandler::SetFilterListEnabledInList(lists, id, false))
++        << id;
++    EXPECT_EQ(lists, TwoLists()) << id;
++  }
++}
++
++TEST(EgShieldsPageHandlerTest, FilterListSwitchSkipsMalformedEntries) {
++  base::ListValue lists;
++  lists.Append("easylist");
++  lists.Append(base::DictValue().Set(pn::kFilterListEnabled, true));
++  lists.Append(base::DictValue()
++                   .Set(pn::kFilterListId, "easylist")
++                   .Set(pn::kFilterListEnabled, true));
++  EXPECT_TRUE(EgShieldsPageHandler::SetFilterListEnabledInList(
++      lists, "easylist", false));
++  EXPECT_EQ(lists[0].GetString(), "easylist");
++  EXPECT_EQ(lists[1].GetDict().FindBool(pn::kFilterListEnabled), true);
++  EXPECT_EQ(lists[2].GetDict().FindBool(pn::kFilterListEnabled), false);
++}
++
 +}  // namespace
 +}  // namespace eg
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/eg_shields_stats.cc
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,50 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+// Default EgShieldsStats (P3-17): no counter yet. See eg_shields_stats.h.
++// Default EgShieldsStats (P3-17, B6 R6): the Shields network blocker's
++// counts. See eg_shields_stats.h.
 +
 +#include "chrome/browser/eg/webui/shields/eg_shields_stats.h"
++
++#include "chrome/browser/eg/shields/net/eg_shields_blocked_counter.h"
 +
 +namespace eg {
 +
 +namespace {
 +
-+class NoShieldsStats : public EgShieldsStats {
++class BlockerShieldsStats : public EgShieldsStats {
 + public:
-+  bool IsAvailable() const override { return false; }
-+  uint32_t GetBlockedTotal(const Profile* profile) const override { return 0; }
++  BlockerShieldsStats() = default;
++  BlockerShieldsStats(const BlockerShieldsStats&) = delete;
++  BlockerShieldsStats& operator=(const BlockerShieldsStats&) = delete;
++  ~BlockerShieldsStats() override = default;
++
++  bool IsAvailable() const override {
++    return shields::IsBlockedCountAvailable();
++  }
++  uint32_t GetBlockedTotal(const Profile* profile) const override {
++    return shields::GetProfileBlockedTotal(profile);
++  }
 +  uint32_t GetBlockedCount(const Profile* profile,
 +                           const std::string& origin) const override {
-+    return 0;
++    return shields::GetSiteBlockedCount(profile, origin);
++  }
++  std::vector<uint32_t> GetDailyBlocked(const Profile* profile,
++                                        int days) const override {
++    return shields::GetDailyBlocked(profile, days);
++  }
++  uint32_t GetWeekBlocked(const Profile* profile) const override {
++    return shields::GetWeekBlocked(profile);
 +  }
 +};
 +
 +}  // namespace
 +
++EgShieldsStats::~EgShieldsStats() = default;
++
 +std::unique_ptr<EgShieldsStats> CreateDefaultShieldsStats() {
-+  return std::make_unique<NoShieldsStats>();
++  return std::make_unique<BlockerShieldsStats>();
 +}
 +
 +}  // namespace eg
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/eg_shields_stats.h
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,45 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+// Blocked-request counts for chrome://eg-shields (P3-17). The network
-+// blocker (P3-06, lane p5/shields-net) owns the counting; the page reads it
-+// only through this interface, so the page builds and works before the
-+// blocker lands (it then says counts are not available).
++// Blocked-request counts for chrome://eg-shields (P3-17, B6 R6). The network
++// blocker (//chrome/browser/eg/shields/net) owns the counting; the page reads
++// it only through this interface, so the handler's tests can use a fake.
 +
 +#ifndef CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_STATS_H_
 +#define CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_STATS_H_
@@ -466,6 +835,7 @@
 +#include <cstdint>
 +#include <memory>
 +#include <string>
++#include <vector>
 +
 +class Profile;
 +
@@ -473,7 +843,7 @@
 +
 +class EgShieldsStats {
 + public:
-+  virtual ~EgShieldsStats() = default;
++  virtual ~EgShieldsStats();
 +
 +  // False while no blocker reports counts; the counts below are 0 then.
 +  virtual bool IsAvailable() const = 0;
@@ -482,10 +852,15 @@
 +  // Requests blocked on pages of `origin` (serialized) in `profile`.
 +  virtual uint32_t GetBlockedCount(const Profile* profile,
 +                                   const std::string& origin) const = 0;
++  // Requests blocked per day in `profile` for the last `days` days, oldest
++  // first, today last (eg.shields.daily_blocked).
++  virtual std::vector<uint32_t> GetDailyBlocked(const Profile* profile,
++                                                int days) const = 0;
++  // Requests blocked in `profile` in the last 7 days, today included.
++  virtual uint32_t GetWeekBlocked(const Profile* profile) const = 0;
 +};
 +
-+// Until the network blocker provides its counter, this source reports
-+// "not available" and zero counts.
++// The counts of the Shields network blocker (eg_shields_blocked_counter.h).
 +std::unique_ptr<EgShieldsStats> CreateDefaultShieldsStats();
 +
 +}  // namespace eg
@@ -624,14 +999,14 @@
 +#endif  // CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_UI_H_
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/resources/BUILD.gn
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,44 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
 +
 +import("//ui/webui/resources/tools/build_webui.gni")
 +
-+# chrome://eg-shields page (P3-17, TypeScript + Lit). Outputs chrome/grit/
++# chrome://eg-shields page (P3-17, B6 R7, TypeScript + Lit). Outputs chrome/grit/
 +# eg_shields_resources*.h and eg_shields_resources.pak; the grd has a
 +# resource_ids.spec entry (webui/eg-webui-host.patch) and the pak is listed
 +# in //chrome/browser/eg/webui/eg_webui_paks.gni.
@@ -639,6 +1014,8 @@
 +  grd_prefix = "eg_shields"
 +
 +  static_files = [ "eg_shields.html" ]
++
++  css_files = [ "app.css" ]
 +
 +  ts_files = [
 +    "app.html.ts",
@@ -651,144 +1028,589 @@
 +  mojo_files = [ "$root_gen_dir/chrome/browser/eg/webui/eg_pages.mojom-webui.ts" ]
 +
 +  ts_deps = [
++    "//chrome/browser/eg/webui/shared/rail:build_ts",
 +    "//third_party/lit/v3_0:build_ts",
 +    "//ui/webui/resources/js:build_ts",
 +    "//ui/webui/resources/mojo:build_ts",
 +  ]
++
++  # Why: app.ts imports the shared page shell (<eg-page-shell>, B6-D15) by
++  # its served path; tsc finds its types in the rail target's output.
++  ts_path_mappings = [ "/eg-shared/rail/*|" + rebase_path(
++                           "$root_gen_dir/chrome/browser/eg/webui/shared/rail/tsc/*",
++                           target_gen_dir) ]
 +
 +  ts_composite = true
 +
 +  webui_context_type = "trusted"
 +}
 --- /dev/null
++++ b/chrome/browser/eg/webui/shields/resources/app.css
+@@ -0,0 +1,336 @@
++/* Copyright 2026 Electro Global. All rights reserved.
++ * Use of this source code is governed by a BSD-style license that can be
++ * found in the LICENSE file. */
++
++/* #css_wrapper_metadata_start
++ * #type=style-lit
++ * #css_wrapper_metadata_end */
++
++/* chrome://eg-shields (B6 R7): the prototype's SHIELDS screen. Tokens only
++   (rule W1): every value is a var(--eg-*) from eg-shared/tokens.css, which
++   the document loads; custom properties inherit into this shadow root.
++   Prototype sizes map as --s-1 8 = space-2, --s-2 16 = space-4,
++   --s-3 24 = space-5, --h-md 40 = control-height, --r-4 24 = radius-xl. */
++
++:host {
++  display: block;
++  color: var(--eg-text);
++  font-family: var(--eg-font-ui);
++  font-size: var(--eg-size-2);
++  line-height: var(--eg-line-height-2);
++}
++
++*,
++*::before,
++*::after {
++  box-sizing: border-box;
++}
++
++.page > * + * {
++  margin-top: var(--eg-space-5);
++}
++
++h1 {
++  margin: 0;
++  font-size: var(--eg-size-4);
++  line-height: var(--eg-line-height-4);
++  font-weight: var(--eg-weight-display);
++  letter-spacing: var(--eg-tracking-4);
++}
++
++h2 {
++  margin: 0 0 var(--eg-space-2);
++  font-size: var(--eg-size-3);
++  line-height: var(--eg-line-height-3);
++  font-weight: var(--eg-weight-strong);
++  letter-spacing: var(--eg-tracking-3);
++}
++
++.lead {
++  max-width: 64ch;
++  margin-top: var(--eg-space-2);
++  margin-bottom: 0;
++  color: var(--eg-text-muted);
++}
++
++.status:empty {
++  display: none;
++}
++
++.status,
++.note,
++.row-help,
++.stat-label,
++.field-label,
++.error {
++  margin-bottom: 0;
++  font-size: var(--eg-size-1);
++  line-height: var(--eg-line-height-1);
++}
++
++.status,
++.note {
++  color: var(--eg-text-muted);
++}
++
++.state {
++  margin: 0;
++  padding: var(--eg-space-5) 0;
++  color: var(--eg-text-muted);
++  text-align: center;
++}
++
++.state--failed {
++  color: var(--eg-danger);
++}
++
++/* .g2 of the prototype: one radius (24) for every card on this level. */
++.card {
++  padding: var(--eg-space-5);
++  background: var(--eg-glass-2);
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-xl);
++  box-shadow: var(--eg-shadow-inset), var(--eg-shadow-sm);
++}
++
++.stats {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
++  gap: var(--eg-space-5);
++  margin-bottom: 0;
++  padding: 0;
++  list-style: none;
++}
++
++.stat {
++  display: flex;
++  flex-direction: column;
++  gap: var(--eg-space-1);
++}
++
++.stat-value {
++  font-size: var(--eg-size-4);
++  line-height: var(--eg-line-height-4);
++  font-weight: var(--eg-weight-display);
++  letter-spacing: var(--eg-tracking-4);
++  font-variant-numeric: tabular-nums;
++}
++
++.stat-label {
++  color: var(--eg-text-muted);
++}
++
++.grid {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
++  gap: var(--eg-space-5);
++  align-items: start;
++}
++
++/* Rows: 56 px, a hairline between them (none under the heading). */
++.row {
++  display: flex;
++  align-items: center;
++  gap: var(--eg-space-4);
++  width: 100%;
++  min-height: var(--eg-row-height);
++  padding: var(--eg-space-2) 0;
++  border-top: 1px solid var(--eg-border);
++  color: inherit;
++  font: inherit;
++  text-align: start;
++}
++
++h2 + .row {
++  border-top: 0;
++}
++
++.row--switch {
++  margin: 0;
++  background: none;
++  border-right: 0;
++  border-bottom: 0;
++  border-left: 0;
++  cursor: pointer;
++}
++
++.row-text {
++  display: flex;
++  flex: 1;
++  flex-direction: column;
++  min-width: 0;
++  overflow-wrap: anywhere;
++}
++
++.row-help {
++  color: var(--eg-text-subtle);
++}
++
++/* Switch: 48 x 24, knob 16; only transform moves. */
++.sw {
++  position: relative;
++  flex: none;
++  width: var(--eg-space-7);
++  height: var(--eg-space-5);
++  background: var(--eg-fill-4);
++  border-radius: var(--eg-radius-full);
++}
++
++.sw i {
++  position: absolute;
++  top: var(--eg-space-1);
++  left: var(--eg-space-1);
++  width: var(--eg-space-4);
++  height: var(--eg-space-4);
++  background: var(--eg-surface);
++  border-radius: var(--eg-radius-full);
++  box-shadow: var(--eg-shadow-sm);
++  transition: transform var(--eg-motion-normal) var(--eg-ease);
++}
++
++.row--switch[aria-checked='true'] .sw {
++  background: var(--eg-accent-gradient);
++}
++
++.row--switch[aria-checked='true'] .sw i {
++  transform: translateX(var(--eg-space-5));
++}
++
++/* Segment: pill well with pill buttons. */
++.seg {
++  display: inline-flex;
++  flex: none;
++  flex-wrap: wrap;
++  gap: var(--eg-space-half);
++  padding: var(--eg-space-half);
++  background: var(--eg-well);
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-full);
++}
++
++.seg button {
++  height: var(--eg-control-height-sm);
++  padding: 0 var(--eg-space-4);
++  color: var(--eg-text-muted);
++  background: none;
++  border: 0;
++  border-radius: var(--eg-radius-full);
++  font: inherit;
++  font-size: var(--eg-size-1);
++  font-weight: var(--eg-weight-medium);
++  cursor: pointer;
++}
++
++.seg button:hover {
++  color: var(--eg-text);
++}
++
++.seg button[aria-pressed='true'] {
++  color: var(--eg-text);
++  background: var(--eg-fill-4);
++  box-shadow: var(--eg-shadow-inset);
++}
++
++/* Buttons: pill, 40 px; the one primary button is "Turn off". */
++.btn {
++  display: inline-flex;
++  flex: none;
++  align-items: center;
++  justify-content: center;
++  height: var(--eg-control-height);
++  padding: 0 var(--eg-space-4);
++  color: var(--eg-text);
++  background: var(--eg-fill-1);
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-full);
++  font: inherit;
++  font-size: var(--eg-size-1);
++  font-weight: var(--eg-weight-medium);
++  text-decoration: none;
++  white-space: nowrap;
++  cursor: pointer;
++  transition: transform var(--eg-motion-fast) var(--eg-ease);
++}
++
++.btn:hover {
++  background: var(--eg-fill-3);
++}
++
++.btn:active {
++  transform: scale(.97);
++}
++
++.btn--primary {
++  min-height: var(--eg-touch-min);
++  color: var(--eg-on-accent);
++  background: var(--eg-accent-gradient);
++  border-color: transparent;
++  font-weight: var(--eg-weight-strong);
++}
++
++.btn--primary:hover {
++  background: var(--eg-accent-hover);
++}
++
++.add {
++  display: grid;
++  gap: var(--eg-space-1);
++  margin-top: var(--eg-space-4);
++}
++
++.field-label {
++  font-weight: var(--eg-weight-strong);
++}
++
++.add-row {
++  display: flex;
++  flex-wrap: wrap;
++  gap: var(--eg-space-2);
++}
++
++.input {
++  flex: 1;
++  min-width: 0;
++  height: var(--eg-touch-min);
++  padding: 0 var(--eg-space-4);
++  color: var(--eg-text);
++  background: var(--eg-well);
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-full);
++  font: inherit;
++}
++
++.input::placeholder {
++  color: var(--eg-text-subtle);
++}
++
++.input[aria-invalid='true'] {
++  border-color: var(--eg-danger);
++}
++
++.error {
++  color: var(--eg-danger);
++}
++
++.error:empty {
++  display: none;
++}
++
++.row--switch:focus-visible,
++.seg button:focus-visible,
++.btn:focus-visible,
++.input:focus-visible {
++  outline: var(--eg-focus-ring) solid var(--eg-focus);
++  outline-offset: var(--eg-focus-ring);
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .sw i,
++  .btn {
++    transition: none;
++  }
++
++  .btn:active {
++    transform: none;
++  }
++}
+--- /dev/null
 +++ b/chrome/browser/eg/webui/shields/resources/app.html.ts
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,154 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+// Markup of chrome://eg-shields (P3-17). Every list has loading, empty and
++// Markup of chrome://eg-shields (P3-17, B6 R7): the prototype's SHIELDS
++// screen inside the shared page shell. Every list has loading, empty and
 +// error states (rule W3); every control has a name (rule W4).
 +
 +import {html, nothing} from '//resources/lit/v3_0/lit.rollup.js';
 +
-+import type {EgShieldsAppElement} from './app.js';
-+import type {FilterListInfo, ShieldsMode, ShieldsSite} from
-+    './eg_pages.mojom-webui.js';
++import type {DefaultRow, EgShieldsAppElement, ListRow, StatCard} from './app.js';
++import type {ShieldsSite} from './eg_pages.mojom-webui.js';
 +
 +export function getHtml(this: EgShieldsAppElement) {
 +  // clang-format off
 +  return html`
-+<main class="eg-page eg-stack" aria-busy="${this.loadState_ === 'loading'}">
++<eg-page-shell current="shields">
++<div class="page" aria-busy="${this.loadState_ === 'loading'}">
 +  <h1>Shields</h1>
-+  <p class="eg-muted" role="status" aria-live="polite">${this.status_}</p>
++  <p class="lead">
++    Ad and tracker blocking built into Xenon. Nothing to install, and it
++    stops requests before they leave the browser.
++  </p>
++  <p class="status" role="status" aria-live="polite">${this.status_}</p>
 +
 +  ${this.loadState_ === 'loading' ? html`
-+    <p class="eg-loading">Loading Shields…</p>` : ''}
++    <p class="state">Loading Shields…</p>` : ''}
 +  ${this.loadState_ === 'failed' ? html`
-+    <p class="eg-failed" role="alert">
++    <p class="state state--failed" role="alert">
 +      Shields settings could not be read. Reload the page to try again.
 +    </p>` : ''}
 +
 +  ${this.data_ ? html`
-+  <section class="eg-panel eg-stack" aria-labelledby="all-title">
-+    <h2 id="all-title">This profile</h2>
-+    <label class="eg-row">
-+      <input type="checkbox" role="switch" .checked="${this.data_.enabled}"
-+          @change="${this.onEnabledChange_}">
-+      <span>Block ads and trackers</span>
-+    </label>
-+    <p class="eg-muted">
-+      ${this.data_.countsAvailable ?
-+          `${this.data_.blockedTotal} requests blocked since the browser started.` :
-+          'Blocked counts appear once the blocker is running.'}
-+    </p>
-+  </section>
++  <ul class="stats" aria-label="Shields in numbers">
++    ${this.stats_().map((card: StatCard) => html`
++      <li class="card stat">
++        <span class="stat-value">${card.value}</span>
++        <span class="stat-label">${card.label}</span>
++      </li>`)}
++  </ul>
++  ${!this.countsAvailable_() ? html`
++    <p class="note">Blocked counts appear once the blocker is running.</p>` : ''}
 +
-+  <section class="eg-stack" aria-labelledby="sites-title">
-+    <h2 id="sites-title">Sites</h2>
-+    <form class="eg-row" @submit="${this.onAddSiteSubmit_}">
-+      <div class="eg-field">
-+        <label class="eg-label" for="new-site">Turn Shields off for a site</label>
-+        <input class="eg-input" id="new-site" type="text" inputmode="url"
-+            autocomplete="off" spellcheck="false"
-+            .value="${this.newSite_}" @input="${this.onNewSiteInput_}"
-+            aria-invalid="${this.newSiteError_ !== ''}"
-+            aria-describedby="${this.newSiteError_ ? 'new-site-error' :
-+                                                     nothing}">
-+        <span class="eg-error" id="new-site-error">${this.newSiteError_}</span>
++  <div class="grid">
++    <section class="card" aria-labelledby="defaults-title">
++      <h2 id="defaults-title">Defaults for every site</h2>
++      <div class="row">
++        <span class="row-text">
++          <span class="row-label" id="level-label">Trackers and ads blocking</span>
++          <span class="row-help">${this.levelHelp_()}</span>
++        </span>
++        <div class="seg" role="group" aria-labelledby="level-label">
++          <button type="button" data-level="standard"
++              aria-pressed="${this.shieldsOn_()}"
++              @click="${this.onLevelClick_}">Standard</button>
++          <button type="button" data-level="off"
++              aria-pressed="${!this.shieldsOn_()}"
++              @click="${this.onLevelClick_}">Off</button>
++        </div>
 +      </div>
-+      <button class="eg-btn eg-btn--primary" type="submit">Turn off</button>
-+    </form>
-+    ${this.rows_.length ? html`
-+      <ul class="eg-list">
-+        ${this.rows_.map((site: ShieldsSite) => html`
-+          <li>
-+            <span>${site.origin}</span>
-+            <select class="eg-input" aria-label="Shields for ${site.origin}"
-+                .value="${String(site.mode)}" data-origin="${site.origin}"
-+                @change="${this.onSiteModeChange_}">
-+              ${this.modes_.map((mode: ShieldsMode) => html`
-+                <option value="${mode}" ?selected="${mode === site.mode}">
-+                  ${this.modeLabel_(mode)}
-+                </option>`)}
-+            </select>
-+            <span class="eg-muted">
-+              ${this.countsAvailable_() ? `${site.blockedCount} blocked` : ''}
-+            </span>
-+          </li>`)}
-+      </ul>` : html`
-+      <p class="eg-empty">
-+        Every site uses standard Shields. Sites you change show here.
-+      </p>`}
-+  </section>
++      ${this.defaultRows_().map((row: DefaultRow) => html`
++        <button type="button" class="row row--switch" role="switch"
++            aria-checked="${row.on}" data-key="${row.key}"
++            @click="${this.onDefaultToggleClick_}">
++          <span class="row-text">
++            <span class="row-label">${row.label}</span>
++            <span class="row-help">${row.help}</span>
++          </span>
++          <span class="sw" aria-hidden="true"><i></i></span>
++        </button>`)}
++      <div class="row">
++        <span class="row-text">
++          <span class="row-label">Block fingerprinting</span>
++          <span class="row-help">
++            Xenon can add noise to what sites read about this PC. Change
++            it in Privacy settings
++          </span>
++        </span>
++        <a class="btn" href="chrome://settings/privacy"
++            aria-label="Privacy settings for fingerprinting">Settings</a>
++      </div>
++    </section>
 +
-+  <section class="eg-stack" aria-labelledby="lists-title">
-+    <h2 id="lists-title">Filter lists</h2>
-+    <p class="eg-muted">
-+      Last update: ${this.dateLabel_(this.lastUpdate_())}.
-+      ${this.updateLabel_(this.data_.updateHours)}.
-+    </p>
-+    ${this.data_.filterLists.length ? html`
-+      <ul class="eg-list">
-+        ${this.data_.filterLists.map((list: FilterListInfo) => html`
-+          <li>
-+            <span>${list.id}</span>
-+            <span class="eg-muted">${list.enabled ? 'On' : 'Off'}</span>
-+            <span class="eg-muted">
-+              ${list.sizeKb ? `${list.sizeKb} KB` : 'Not downloaded yet'}
++    <section class="card" aria-labelledby="lists-title">
++      <h2 id="lists-title">Filter lists</h2>
++      ${this.data_.filterLists.length ? html`
++        ${this.listRows_().map((row: ListRow) => html`
++          <button type="button" class="row row--switch" role="switch"
++              aria-checked="${row.on}" data-id="${row.id}"
++              @click="${this.onListToggleClick_}">
++            <span class="row-text">
++              <span class="row-label">${row.label}</span>
++              <span class="row-help">${row.help}</span>
 +            </span>
-+            <span class="eg-muted">${this.dateLabel_(list.lastUpdatedMs)}</span>
-+          </li>`)}
-+      </ul>` : html`
-+      <p class="eg-empty">No filter lists are set up.</p>`}
-+  </section>` : ''}
-+</main>`;
++            <span class="sw" aria-hidden="true"><i></i></span>
++          </button>`)}
++        <p class="note">${this.updateLabel_()}</p>` : html`
++        <p class="state">No filter lists are set up.</p>`}
++    </section>
++
++    <section class="card" aria-labelledby="sites-title">
++      <h2 id="sites-title">Sites with Shields off</h2>
++      ${this.offSites_().length ? html`
++        ${this.offSites_().map((site: ShieldsSite) => html`
++          <div class="row">
++            <span class="row-text">
++              <span class="row-label">${site.origin}</span>
++              <span class="row-help">${this.siteHelp_(site)}</span>
++            </span>
++            <button type="button" class="btn" data-origin="${site.origin}"
++                aria-label="Turn Shields back on for ${site.origin}"
++                @click="${this.onSiteResetClick_}">Turn back on</button>
++          </div>`)}` : html`
++        <p class="state">Shields are on for every site.</p>`}
++      <form class="add" @submit="${this.onAddSiteSubmit_}">
++        <label class="field-label" for="new-site">
++          Turn Shields off for a site
++        </label>
++        <div class="add-row">
++          <input class="input" id="new-site" type="text" inputmode="url"
++              autocomplete="off" spellcheck="false"
++              placeholder="electroglobal.in"
++              .value="${this.newSite_}" @input="${this.onNewSiteInput_}"
++              aria-invalid="${this.newSiteError_ !== ''}"
++              aria-describedby="${this.newSiteError_ ? 'new-site-error' :
++                                                       nothing}">
++          <button class="btn btn--primary" type="submit">Turn off</button>
++        </div>
++        <span class="error" id="new-site-error">${this.newSiteError_}</span>
++      </form>
++    </section>
++
++    ${this.strictSites_().length ? html`
++      <section class="card" aria-labelledby="strict-title">
++        <h2 id="strict-title">Sites with strict Shields</h2>
++        ${!this.shieldsOn_() ? html`
++          <p class="note">Shields are off, so these sites are not blocked
++          either.</p>` : ''}
++        ${this.strictSites_().map((site: ShieldsSite) => html`
++          <div class="row">
++            <span class="row-text">
++              <span class="row-label">${site.origin}</span>
++              <span class="row-help">${this.siteHelp_(site)}</span>
++            </span>
++            <button type="button" class="btn" data-origin="${site.origin}"
++                aria-label="Use standard Shields for ${site.origin}"
++                @click="${this.onSiteResetClick_}">Use standard</button>
++          </div>`)}
++      </section>` : ''}
++  </div>` : ''}
++</div>
++</eg-page-shell>`;
 +  // clang-format on
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/resources/app.ts
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,415 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+// chrome://eg-shields page (P3-17): Shields on or off per site (the main
-+// action), blocked counts, filter lists and their last update. One
-+// GetPageData() on load (rule W2); pref changes arrive on OnPageDataChanged.
++// chrome://eg-shields page (P3-17, B6 R6/R7), laid out as the approved
++// prototype's SHIELDS screen: week numbers, the defaults for every site,
++// the filter lists and the sites with Shields off. One GetPageData() on load
++// (rule W2); every change, from any window, arrives on OnPageDataChanged.
++
++import '/eg-shared/rail/eg_shell.js';
 +
 +import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 +
++import {getCss} from './app.css.js';
 +import {getHtml} from './app.html.js';
 +import {ShieldsBrowserProxy} from './browser_proxy.js';
 +import {ShieldsMode} from './eg_pages.mojom-webui.js';
-+import type {ShieldsPageData, ShieldsSite} from './eg_pages.mojom-webui.js';
++import type {FilterListInfo, ShieldsPageData, ShieldsSite} from './eg_pages.mojom-webui.js';
 +
 +export type LoadState = 'loading'|'ready'|'failed';
++
++// One of the four numbers at the top of the page.
++export interface StatCard {
++  value: string;
++  label: string;
++}
++
++// One switch row under "Defaults for every site".
++export interface DefaultRow {
++  key: DefaultKey;
++  label: string;
++  help: string;
++  on: boolean;
++}
++
++export type DefaultKey = 'https'|'cookies'|'banners'|'scripts';
++
++// One switch row under "Filter lists".
++export interface ListRow {
++  id: string;
++  label: string;
++  help: string;
++  on: boolean;
++}
++
++// The easylist-cookie list hides cookie banners (P5-03, F35).
++const COOKIE_LIST_ID = 'easylist-cookie';
++
++// Names and purposes of the default lists (eg_prefs.h kDefaultFilterLists).
++const LIST_NAMES: Record<string, {name: string, purpose: string}> = {
++  'easylist': {name: 'EasyList', purpose: 'Ads'},
++  'easyprivacy': {name: 'EasyPrivacy', purpose: 'Trackers'},
++  'ublock-filters': {name: 'uBlock filters', purpose: 'Extra fixes'},
++  'ublock-unbreak': {name: 'uBlock unbreak', purpose: 'Keeps sites working'},
++  'easylist-cookie': {name: 'Cookie notices', purpose: 'Cookie banners'},
++};
++
++const DAY_MS = 24 * 60 * 60 * 1000;
++const HOUR_MS = 60 * 60 * 1000;
++const MINUTE_MS = 60 * 1000;
 +
 +export class EgShieldsAppElement extends CrLitElement {
 +  static get is() {
 +    return 'eg-shields-app';
++  }
++
++  static override get styles() {
++    return getCss();
 +  }
 +
 +  override render() {
@@ -798,7 +1620,6 @@
 +  static override get properties() {
 +    return {
 +      data_: {type: Object},
-+      rows_: {type: Array},
 +      loadState_: {type: String},
 +      newSite_: {type: String},
 +      newSiteError_: {type: String},
@@ -807,24 +1628,13 @@
 +  }
 +
 +  protected accessor data_: ShieldsPageData|null = null;
-+  // The site rows shown. Why not data_.sites: a site set back to Standard
-+  // leaves eg.shields.sites, but its row stays (as Standard) until reload,
-+  // so the owner can change it again without typing it.
-+  protected accessor rows_: ShieldsSite[] = [];
 +  protected accessor loadState_: LoadState = 'loading';
 +  protected accessor newSite_: string = '';
 +  protected accessor newSiteError_: string = '';
 +  protected accessor status_: string = '';
-+  // The modes a site's select offers, in this order.
-+  protected readonly modes_: ShieldsMode[] =
-+      [ShieldsMode.kStandard, ShieldsMode.kStrict, ShieldsMode.kOff];
++  // True while a change waits for the browser; a second click then waits.
++  private busy_: boolean = false;
 +  private listenerId_: number|null = null;
-+
-+  // Why light DOM: the shared classes of design/global.css must reach the
-+  // page's markup (rule B7).
-+  override createRenderRoot() {
-+    return this;
-+  }
 +
 +  override connectedCallback() {
 +    super.connectedCallback();
@@ -848,45 +1658,233 @@
 +
 +  private onData_(data: ShieldsPageData) {
 +    this.data_ = data;
-+    this.mergeRows_(data.sites);
 +    this.loadState_ = 'ready';
 +  }
 +
-+  private mergeRows_(sites: ShieldsSite[]) {
-+    const byOrigin = new Map(sites.map(site => [site.origin, site]));
-+    const shown = new Set(this.rows_.map(row => row.origin));
-+    const added = sites.filter(site => !shown.has(site.origin));
-+    const kept = this.rows_.map(
-+        row => byOrigin.get(row.origin) ||
-+            Object.assign({}, row, {mode: ShieldsMode.kStandard}));
-+    this.rows_ = [...added, ...kept];
-+  }
-+
-+  protected onEnabledChange_(e: Event) {
-+    const enabled = (e.target as HTMLInputElement).checked;
-+    ShieldsBrowserProxy.getInstance().handler.setShieldsEnabled(enabled);
-+  }
-+
-+  // A site's mode select (Standard, Strict, Off); data-origin names the
-+  // row. On failure the select goes back to the saved mode.
-+  protected async onSiteModeChange_(e: Event) {
-+    const select = e.target as HTMLSelectElement;
-+    const origin = select.dataset['origin'] || '';
-+    const site = this.rows_.find(row => row.origin === origin);
-+    if (!site) {
-+      return;
-+    }
-+    const mode = Number(select.value) as ShieldsMode;
-+    if (await this.setMode_(origin, mode)) {
-+      this.rows_ = this.rows_.map(
-+          row => row.origin === origin ? Object.assign({}, row, {mode}) : row);
-+    } else {
-+      select.value = String(site.mode);
-+    }
-+  }
++  // ---- Numbers -------------------------------------------------------------
 +
 +  protected countsAvailable_(): boolean {
 +    return !!this.data_ && this.data_.countsAvailable;
++  }
++
++  // Blocked this week, blocked today, sites with Shields off, lists on. The
++  // blocked counts read "–" until the blocker reports (real numbers only).
++  protected stats_(): StatCard[] {
++    const data = this.data_;
++    if (!data) {
++      return [];
++    }
++    const counted = data.countsAvailable;
++    const today = data.last7Days[data.last7Days.length - 1] || 0;
++    const listsOn = data.filterLists.filter(l => l.enabled).length;
++    return [
++      {
++        value: counted ? this.number_(data.weekTotal) : '–',
++        label: 'blocked this week',
++      },
++      {
++        value: counted ? this.number_(today) : '–',
++        label: 'blocked today',
++      },
++      {
++        value: this.number_(this.offSites_().length),
++        label: 'sites with Shields off',
++      },
++      {
++        value: `${listsOn} of ${data.filterLists.length}`,
++        label: 'filter lists on',
++      },
++    ];
++  }
++
++  private number_(n: number): string {
++    return n.toLocaleString();
++  }
++
++  // ---- Defaults for every site ---------------------------------------------
++
++  protected shieldsOn_(): boolean {
++    return !!this.data_ && this.data_.enabled;
++  }
++
++  // The level segment: Standard turns Shields on for the profile, Off turns
++  // it off (SetShieldsEnabled). Sites keep their own mode either way.
++  protected onLevelClick_(e: Event) {
++    const button = e.currentTarget as HTMLButtonElement;
++    const enabled = button.dataset['level'] === 'standard';
++    if (!this.data_ || this.data_.enabled === enabled) {
++      return;
++    }
++    const handler = ShieldsBrowserProxy.getInstance().handler;
++    handler.setShieldsEnabled(enabled);
++    this.data_ = Object.assign({}, this.data_, {enabled});
++    this.status_ = enabled ? 'Shields are on.' :
++                             'Shields are off for every site.';
++    // Why read back: SetShieldsEnabled has no result, and a managed pref
++    // does not change (so no push comes); the page then shows the truth.
++    handler.getPageData().then(({data}) => this.onData_(data), () => {});
++  }
++
++  protected levelHelp_(): string {
++    return this.shieldsOn_() ?
++        'Sites listed below keep their own setting' :
++        'Shields are off everywhere, including the sites below';
++  }
++
++  private cookieList_(): FilterListInfo|undefined {
++    return this.data_ ?
++        this.data_.filterLists.find(l => l.id === COOKIE_LIST_ID) :
++        undefined;
++  }
++
++  protected defaultRows_(): DefaultRow[] {
++    const data = this.data_;
++    if (!data) {
++      return [];
++    }
++    const rows: DefaultRow[] = [
++      {
++        key: 'https',
++        label: 'Upgrade connections to HTTPS',
++        help: 'Warns before a site loads without a secure connection',
++        on: data.httpsOnly,
++      },
++      {
++        key: 'cookies',
++        label: 'Block cross-site cookies',
++        help: 'Sites can\u2019t read their cookies on other sites',
++        on: data.blockThirdPartyCookies,
++      },
++    ];
++    const cookieList = this.cookieList_();
++    if (cookieList) {
++      rows.push({
++        key: 'banners',
++        label: 'Hide cookie banners',
++        help: 'Hides cookie notices with the Cookie notices list',
++        on: cookieList.enabled,
++      });
++    }
++    rows.push({
++      key: 'scripts',
++      label: 'Block scripts',
++      help: 'Breaks many sites, so it starts off',
++      on: data.blockScripts,
++    });
++    return rows;
++  }
++
++  protected async onDefaultToggleClick_(e: Event) {
++    const button = e.currentTarget as HTMLButtonElement;
++    const key = button.dataset['key'] as DefaultKey;
++    const row = this.defaultRows_().find(r => r.key === key);
++    if (!row || this.busy_) {
++      return;
++    }
++    const on = !row.on;
++    await this.save_(
++        this.setDefault_(key, on), `${row.label}: ${on ? 'on' : 'off'}.`);
++  }
++
++  private setDefault_(key: DefaultKey, on: boolean):
++      Promise<{success: boolean}> {
++    const handler = ShieldsBrowserProxy.getInstance().handler;
++    switch (key) {
++      case 'https':
++        return handler.setHttpsOnly(on);
++      case 'cookies':
++        return handler.setBlockThirdPartyCookies(on);
++      case 'banners':
++        return handler.setFilterListEnabled(COOKIE_LIST_ID, on);
++      case 'scripts':
++        return handler.setBlockScripts(on);
++    }
++  }
++
++  // ---- Filter lists --------------------------------------------------------
++
++  protected listRows_(): ListRow[] {
++    if (!this.data_) {
++      return [];
++    }
++    return this.data_.filterLists.map(list => {
++      const known = LIST_NAMES[list.id];
++      const size = list.sizeKb ? `${this.number_(list.sizeKb)} KB` :
++                                 'Not downloaded yet';
++      const updated = list.lastUpdatedMs ?
++          `Updated ${this.ago_(list.lastUpdatedMs)}` :
++          'Never updated';
++      return {
++        id: list.id,
++        label: known ? known.name : list.id,
++        help: [known ? known.purpose : '', size, updated]
++                  .filter(part => !!part)
++                  .join(' \u00b7 '),
++        on: list.enabled,
++      };
++    });
++  }
++
++  protected async onListToggleClick_(e: Event) {
++    const button = e.currentTarget as HTMLButtonElement;
++    const id = button.dataset['id'] || '';
++    const list =
++        this.data_ ? this.data_.filterLists.find(l => l.id === id) : undefined;
++    if (!list || this.busy_) {
++      return;
++    }
++    const on = !list.enabled;
++    const known = LIST_NAMES[id];
++    await this.save_(
++        ShieldsBrowserProxy.getInstance().handler.setFilterListEnabled(id, on),
++        `${known ? known.name : id}: ${on ? 'on' : 'off'}.`);
++  }
++
++  protected updateLabel_(): string {
++    const hours = this.data_ ? this.data_.updateHours : 0;
++    if (!hours) {
++      return '';
++    }
++    return hours === 1 ? 'Lists update every hour.' :
++                         `Lists update every ${hours} hours.`;
++  }
++
++  // ---- Sites ---------------------------------------------------------------
++
++  protected offSites_(): ShieldsSite[] {
++    return this.data_ ?
++        this.data_.sites.filter(site => site.mode === ShieldsMode.kOff) :
++        [];
++  }
++
++  protected strictSites_(): ShieldsSite[] {
++    return this.data_ ?
++        this.data_.sites.filter(site => site.mode === ShieldsMode.kStrict) :
++        [];
++  }
++
++  protected siteHelp_(site: ShieldsSite): string {
++    const parts = [site.mode === ShieldsMode.kStrict ? 'Strict' : 'Off'];
++    if (site.updatedAtMs) {
++      parts.push(`changed ${this.ago_(site.updatedAtMs)}`);
++    }
++    if (this.countsAvailable_() && site.blockedCount) {
++      parts.push(`${this.number_(site.blockedCount)} blocked`);
++    }
++    return parts.join(' \u00b7 ');
++  }
++
++  // "Turn back on" and "Use standard": the site goes back to Standard.
++  protected async onSiteResetClick_(e: Event) {
++    const button = e.currentTarget as HTMLButtonElement;
++    const origin = button.dataset['origin'] || '';
++    if (!origin || this.busy_) {
++      return;
++    }
++    await this.save_(
++        ShieldsBrowserProxy.getInstance().handler.setSiteMode(
++            origin, ShieldsMode.kStandard),
++        `Shields are back on for ${origin}.`, 'Could not change that site.');
 +  }
 +
 +  protected onNewSiteInput_(e: Event) {
@@ -894,8 +1892,8 @@
 +    this.newSiteError_ = '';
 +  }
 +
-+  // Main action: turn Shields off for a site typed by the owner. A bare host
-+  // gets https:// in front; the browser checks the origin again.
++  // Turn Shields off for a site typed by the owner. A bare host gets
++  // https:// in front; the browser checks the origin again.
 +  protected async onAddSiteSubmit_(e: Event) {
 +    e.preventDefault();
 +    const text = this.newSite_.trim();
@@ -903,56 +1901,53 @@
 +      this.newSiteError_ = 'Type a site, for example electroglobal.in.';
 +      return;
 +    }
++    if (this.busy_) {
++      return;
++    }
 +    const origin = /^https?:\/\//i.test(text) ? text : `https://${text}`;
-+    if (await this.setMode_(origin, ShieldsMode.kOff)) {
++    const saved = await this.save_(
++        ShieldsBrowserProxy.getInstance().handler.setSiteMode(
++            origin, ShieldsMode.kOff),
++        `Shields are off for ${origin}.`, 'Could not save that site.');
++    if (saved) {
 +      this.newSite_ = '';
 +    } else {
 +      this.newSiteError_ = 'That is not a web address (http or https).';
 +    }
 +  }
 +
-+  private async setMode_(origin: string, mode: ShieldsMode): Promise<boolean> {
++  // ---- Shared --------------------------------------------------------------
++
++  // Waits for one change. The new values arrive on OnPageDataChanged, so
++  // nothing is changed here but the status line.
++  private async save_(
++      request: Promise<{success: boolean}>, done: string,
++      failed: string = 'Could not change that. Your organization may manage it.'):
++      Promise<boolean> {
++    this.busy_ = true;
 +    try {
-+      const {success} =
-+          await ShieldsBrowserProxy.getInstance().handler.setSiteMode(
-+              origin, mode);
-+      this.status_ = success ?
-+          `Shields for ${origin}: ${this.modeLabel_(mode)}.` :
-+          'Could not save that site.';
++      const {success} = await request;
++      this.status_ = success ? done : failed;
 +      return success;
 +    } catch (e) {
 +      this.status_ = 'Could not save. Try again.';
 +      return false;
++    } finally {
++      this.busy_ = false;
 +    }
 +  }
 +
-+  protected modeLabel_(mode: ShieldsMode): string {
-+    switch (mode) {
-+      case ShieldsMode.kStrict:
-+        return 'Strict';
-+      case ShieldsMode.kOff:
-+        return 'Off';
-+      default:
-+        return 'Standard';
++  // "2 hours ago", "yesterday", "3 days ago".
++  private ago_(ms: number): string {
++    const format = new Intl.RelativeTimeFormat(undefined, {numeric: 'auto'});
++    const diff = ms - Date.now();
++    if (Math.abs(diff) < HOUR_MS) {
++      return format.format(Math.round(diff / MINUTE_MS), 'minute');
 +    }
-+  }
-+
-+  protected updateLabel_(hours: number): string {
-+    if (!hours) {
-+      return 'Update interval unknown';
++    if (Math.abs(diff) < DAY_MS) {
++      return format.format(Math.round(diff / HOUR_MS), 'hour');
 +    }
-+    return hours === 1 ? 'Lists update every hour' :
-+                         `Lists update every ${hours} hours`;
-+  }
-+
-+  protected dateLabel_(ms: number): string {
-+    return ms ? new Date(ms).toLocaleString() : 'Never';
-+  }
-+
-+  // The newest list update, as the page's "last update" line.
-+  protected lastUpdate_(): number {
-+    const lists = this.data_ ? this.data_.filterLists : [];
-+    return lists.reduce((newest, l) => Math.max(newest, l.lastUpdatedMs), 0);
++    return format.format(Math.round(diff / DAY_MS), 'day');
 +  }
 +}
 +
