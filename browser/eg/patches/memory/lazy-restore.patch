@@ -61,6 +61,16 @@
    // The minimum amount of memory to keep free.
    static constexpr uint32_t kDesiredAmountOfFreeMemoryMb = 150;
  
+@@ -285,6 +290,9 @@
+                            ShouldLoad_MaxTabsToRestore);
+   FRIEND_TEST_ALL_PREFIXES(BackgroundTabLoadingPolicyTest,
+                            ShouldLoad_MinTabsToRestore);
++  // EG (R5, D13).
++  FRIEND_TEST_ALL_PREFIXES(BackgroundTabLoadingPolicyTest,
++                           ShouldLoad_EgAwakeCap);
+   FRIEND_TEST_ALL_PREFIXES(BackgroundTabLoadingPolicyTest,
+                            ShouldLoad_FreeMemory);
+   FRIEND_TEST_ALL_PREFIXES(BackgroundTabLoadingPolicyTest, ShouldLoad_OldTab);
 --- a/chrome/browser/performance_manager/policies/background_tab_loading_policy_unittest.cc
 +++ b/chrome/browser/performance_manager/policies/background_tab_loading_policy_unittest.cc
 @@ -132,6 +132,9 @@
@@ -73,7 +83,7 @@
    }
  
    void TearDown() override {
-@@ -542,6 +545,17 @@
+@@ -542,6 +545,16 @@
    EXPECT_FALSE(policy()->ShouldLoad(page_node_datas[policy()->kMaxTabsToLoad]));
  }
  
@@ -81,8 +91,7 @@
 +TEST_F(BackgroundTabLoadingPolicyTest, ShouldLoad_EgAwakeCap) {
 +  policy()->SetEgAwakeCapForTesting(2);
 +  auto page_node = CreateNode<performance_manager::PageNodeImpl>();
-+  PageNodeToLoadData page_node_data =
-+      CreatePageNodeToLoadData(page_node.get());
++  PageNodeToLoadData page_node_data = CreatePageNodeToLoadData(page_node.get());
 +  EXPECT_TRUE(policy()->ShouldLoad(page_node_data));
 +  policy()->tab_loads_started_ = 2;
 +  EXPECT_FALSE(policy()->ShouldLoad(page_node_data));
@@ -91,33 +100,3 @@
  TEST_F(BackgroundTabLoadingPolicyTest, ShouldLoad_MinTabsToRestore) {
    // Create vector of PageNodes to restore.
    std::vector<
-@@ -571,7 +585,8 @@
-   // Create a PageNode to restore.
-   performance_manager::TestNodeWrapper<performance_manager::PageNodeImpl>
-       page_node = CreateNode<performance_manager::PageNodeImpl>();
--  PageNodeToLoadData page_node_data = CreatePageNodeToLoadData(page_node.get());
-+  PageNodeToLoadData page_node_data =
-+      CreatePageNodeToLoadData(page_node.get());
- 
-   // Simulate that kMinTabsToLoad have loaded.
-   policy()->tab_loads_started_ = policy()->kMinTabsToLoad;
-@@ -594,7 +609,8 @@
-           performance_manager::PagePropertyFlags{},
-           base::TimeTicks::Now() -
-               (base::Seconds(1) + policy()->kMaxTimeSinceLastUseToLoad));
--  PageNodeToLoadData page_node_data = CreatePageNodeToLoadData(page_node.get());
-+  PageNodeToLoadData page_node_data =
-+      CreatePageNodeToLoadData(page_node.get());
- 
-   // Simulate that kMinTabsToLoad have loaded.
-   policy()->tab_loads_started_ = policy()->kMinTabsToLoad;
-@@ -824,7 +840,8 @@
-   policy()->SetSiteDataReaderForPageNode(page_node.get(),
-                                          &site_data_reader_default);
-   page_node->SetType(PageType::kTab);
--  PageNodeToLoadData page_node_data = CreatePageNodeToLoadData(page_node.get());
-+  PageNodeToLoadData page_node_data =
-+      CreatePageNodeToLoadData(page_node.get());
- 
-   std::vector<PageNodeData> to_load;
-   to_load.emplace_back(page_node.get()->GetWeakPtr());
