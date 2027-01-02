@@ -51,17 +51,20 @@
  #include "chrome/browser/glic/browser_ui/activity_list_bubble/glic_activity_list_bubble.h"
  #include "chrome/browser/glic/browser_ui/activity_list_bubble/glic_activity_list_bubble_controller.h"
  #include "chrome/browser/glic/browser_ui/glic_actor_nudge_controller.h"
-@@ -209,6 +211,9 @@
+@@ -209,6 +211,12 @@
  constexpr int kTabStripFlexOrder = kToolbarFlexOrderOffset + 4;
  
  constexpr int kDynamicNewTabButtonIconSize = 16;
 +// EG (B6-D18): the prototype's 8 px gap (--s-2) around the Xenon buttons;
 +// the toolbar collapses margins, so two neighbours sit 8 px apart.
 +constexpr int kEgButtonMargin = 8;
++// EG (B6-D18, L22): Chromium's strip-to-toolbar gap is 16 px, the
++// prototype's 8 px; the classic layout takes 8 px off the toolbar's top.
++constexpr int kEgStripGapReduction = 8;
  
  class DynamicNewTabToolbarButton : public ToolbarButton {
   public:
-@@ -592,6 +597,15 @@
+@@ -592,6 +600,15 @@
      location_bar_ = toolbar_webview_->GetLocationBar();
    }
  
@@ -77,7 +80,7 @@
    if (auto* vertical_tab_strip_state_controller =
            tabs::VerticalTabStripStateController::From(
                browser_view_->browser())) {
-@@ -650,12 +664,29 @@
+@@ -650,12 +667,29 @@
    dynamic_new_tab_button_->SetProperty(views::kElementIdentifierKey,
                                         kToolbarDynamicNewTabButtonElementId);
  
@@ -107,7 +110,7 @@
    if (!features::IsWebUIPinnedToolbarActionsEnabled()) {
      pinned_toolbar_actions_container_ = AddChildView(
          std::make_unique<PinnedToolbarActionsContainer>(browser_view_, this));
-@@ -1470,6 +1501,13 @@
+@@ -1470,6 +1504,13 @@
      extensions_container_->UpdateAllIcons();
    }
  
@@ -121,7 +124,23 @@
    if (pinned_toolbar_actions_container_) {
      pinned_toolbar_actions_container_->UpdateAllIcons();
    }
-@@ -2583,6 +2621,12 @@
+@@ -2038,6 +2079,15 @@
+ 
+   gfx::Insets interior_margin =
+       GetLayoutInsets(LayoutInset::TOOLBAR_INTERIOR_MARGIN);
++  // EG (B6-D18, L22): the prototype's 8 px gap between the tab strip and the
++  // toolbar. Why here and only in the classic layout (horizontal tabs, not
++  // compact or dynamic): the layout constants cannot tell the layouts apart,
++  // and the other layouts have no tab strip above the toolbar.
++  if (!should_display_vertical_tabs_ && !IsCompactLayout() &&
++      !IsDynamicLayout()) {
++    interior_margin.set_top(
++        std::max(0, interior_margin.top() - kEgStripGapReduction));
++  }
+ 
+   if (app_menu_button_) {
+     const bool expanded = app_menu_button_->IsLabelPresentAndVisible();
+@@ -2583,6 +2633,12 @@
          IsToolbarButtonShown(prefs, ToolbarButtonId::kRamMeter));
    }
  
@@ -134,7 +153,7 @@
    // Why the same condition as Helium's kShowAvatarButton: incognito and guest
    // windows always show the profile button, and --show-avatar-button wins.
    if (avatar_ && profile->IsRegularProfile() &&
-@@ -2608,6 +2652,15 @@
+@@ -2608,6 +2664,15 @@
    InvalidateLayout();
  }
  
