@@ -10,7 +10,10 @@
 
 #include "base/functional/bind.h"
 #include "base/time/time.h"
+#include "chrome/browser/browser_process.h"
+#include "chrome/browser/eg/prefs/eg_prefs.h"
 #include "chrome/browser/eg/webui/memory/eg_memory_source.h"
+#include "components/prefs/pref_service.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 
@@ -25,6 +28,15 @@ constexpr base::TimeDelta kPushInterval = base::Seconds(10);
 // Why 2 s: discarded tabs give their memory back over a second or so.
 constexpr base::TimeDelta kAfterFreeDelay = base::Seconds(2);
 constexpr base::TimeDelta kFreeMinInterval = base::Seconds(2);
+
+// Why these ranges: the budget slider offers 0.5 to 4 GB; 8 GB is the most
+// an import or a future control may set, 512 MB the least that still holds
+// the shared processes and one awake tab. Idle: the page offers 5 to 60 min
+// (as eg.memory.unfocused_sleep_min, 1 to 60).
+constexpr int kBudgetMbMin = 512;
+constexpr int kBudgetMbMax = 8192;
+constexpr int kIdleSleepMinMin = 1;
+constexpr int kIdleSleepMinMax = 60;
 
 }  // namespace
 
@@ -65,6 +77,68 @@ void EgMemoryPageHandler::FreeMemoryNow(FreeMemoryNowCallback callback) {
   after_free_timer_.Start(FROM_HERE, kAfterFreeDelay,
                           base::BindOnce(&EgMemoryPageHandler::PushPageData,
                                          base::Unretained(this)));
+}
+
+void EgMemoryPageHandler::SetBudgetMb(uint32_t mb,
+                                      SetBudgetMbCallback callback) {
+  std::move(callback).Run(SetLocalStateInt(pref_names::kMemoryBudgetMb, mb,
+                                           kBudgetMbMin, kBudgetMbMax));
+}
+
+void EgMemoryPageHandler::SetAwakeCap(uint32_t cap,
+                                      SetAwakeCapCallback callback) {
+  std::move(callback).Run(SetLocalStateInt(pref_names::kMemoryAwakeCap, cap,
+                                           pref_names::kMemoryAwakeCapMin,
+                                           pref_names::kMemoryAwakeCapMax));
+}
+
+void EgMemoryPageHandler::SetIdleSleepMin(uint32_t minutes,
+                                          SetIdleSleepMinCallback callback) {
+  std::move(callback).Run(SetLocalStateInt(pref_names::kMemoryIdleSleepMin,
+                                           minutes, kIdleSleepMinMin,
+                                           kIdleSleepMinMax));
+}
+
+void EgMemoryPageHandler::SetNeverSleepPinned(
+    bool never,
+    SetNeverSleepPinnedCallback callback) {
+  PrefService* local_state =
+      g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local_state || !local_state->FindPreference(
+                          pref_names::kMemoryNeverSleepPinned) ||
+      !local_state->IsUserModifiablePreference(
+          pref_names::kMemoryNeverSleepPinned)) {
+    std::move(callback).Run(false);
+    return;
+  }
+  local_state->SetBoolean(pref_names::kMemoryNeverSleepPinned, never);
+  std::move(callback).Run(true);
+  PushPageData();
+}
+
+bool EgMemoryPageHandler::SetLocalStateInt(const char* path,
+                                           uint32_t value,
+                                           int min,
+                                           int max) {
+  // Why compare as uint32_t first: a value above INT_MAX must not wrap.
+  if (value < static_cast<uint32_t>(min) ||
+      value > static_cast<uint32_t>(max)) {
+    return false;
+  }
+  PrefService* local_state =
+      g_browser_process ? g_browser_process->local_state() : nullptr;
+  // Why FindPreference: writing an unregistered pref crashes. Why
+  // IsUserModifiablePreference: a policy-managed value would ignore the
+  // write, and the page must not say "saved".
+  if (!local_state || !local_state->FindPreference(path) ||
+      !local_state->IsUserModifiablePreference(path)) {
+    return false;
+  }
+  local_state->SetInteger(path, static_cast<int>(value));
+  // Why push: the page shows the stored value, and the awake count may
+  // change once the policy applies the new setting.
+  PushPageData();
+  return true;
 }
 
 void EgMemoryPageHandler::OnVisibilityChanged(content::Visibility visibility) {

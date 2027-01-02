@@ -30,6 +30,9 @@ class EgMemorySource {
   // (incognito for an incognito page); its original profile's entry gets
   // is_current. Sleeping tab titles and hosts are only those of tabs whose
   // own profile is exactly `current`; other profiles get numbers only.
+  // Also fills the build 6 fields: shared_mb (total minus every profile's
+  // renderers, B6-D25), awake_tab_count (tabs with a live main frame, all
+  // profiles), and the sleep settings from Local State.
   // Runs `callback` on the calling sequence, possibly later (the memory
   // dump is asynchronous).
   virtual void GetSnapshot(Profile* current, SnapshotCallback callback) = 0;

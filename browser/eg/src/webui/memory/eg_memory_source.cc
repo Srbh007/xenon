@@ -34,6 +34,7 @@
 #include "chrome/browser/ui/tab_contents/tab_contents_iterator.h"
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/web_contents.h"
 #include "services/resource_coordinator/public/cpp/memory_instrumentation/global_memory_dump.h"
@@ -88,7 +89,6 @@ struct RawNumbers {
   uint64_t budget_mb = 0;
   bool budget_enabled = false;
   std::map<base::FilePath, uint64_t> bytes_by_profile;
-  std::map<base::FilePath, std::pair<uint32_t, uint32_t>> tabs_by_profile;
   // Only the page's own profile's sleeping tabs (see PageSleepingTabs).
   std::vector<mojom::SleepingTabPtr> sleeping;
 };
@@ -101,8 +101,72 @@ mojom::SleepingTabPtr MakeSleepingTab(const std::u16string& title,
   return entry;
 }
 
+// B6-D13: a tab is awake when its main frame has a live renderer. A
+// discarded tab, and a restored tab that never loaded, is asleep.
+bool IsAwake(content::WebContents* contents) {
+  if (contents->WasDiscarded()) {
+    return false;
+  }
+  content::RenderFrameHost* frame = contents->GetPrimaryMainFrame();
+  return frame && frame->IsRenderFrameLive();
+}
+
+// Tabs per original profile path: {all, asleep}; and awake tabs in total
+// (the awake cap counts every profile together).
+struct TabCounts {
+  TabCounts() = default;
+  TabCounts(TabCounts&&) = default;
+  TabCounts& operator=(TabCounts&&) = default;
+  ~TabCounts() = default;
+
+  std::map<base::FilePath, std::pair<uint32_t, uint32_t>> by_profile;
+  uint32_t awake = 0;
+};
+
+// Why a fresh walk on the UI thread for both sources: one definition of
+// "awake" for the header, the rows and the cap (the policy's tab list is
+// from its last check, up to 10 s old, and does not know about restored
+// tabs that never loaded).
+TabCounts CountTabs() {
+  TabCounts counts;
+  tabs::ForEachTabInterface([&](tabs::TabInterface* tab) {
+    content::WebContents* contents = tab->GetContents();
+    if (!contents) {
+      return true;
+    }
+    auto& row =
+        counts.by_profile[OriginalPathOf(contents->GetBrowserContext())];
+    ++row.first;
+    if (IsAwake(contents)) {
+      ++counts.awake;
+    } else {
+      ++row.second;
+    }
+    return true;
+  });
+  return counts;
+}
+
+// The "How sleeping works" settings, from Local State.
+void AddSleepSettings(const PrefService* local_state,
+                      mojom::MemoryPageData& data) {
+  data.awake_cap = static_cast<uint32_t>(std::clamp(
+      LocalStateInt(local_state, pn::kMemoryAwakeCap,
+                    pn::kMemoryAwakeCapDefault),
+      pn::kMemoryAwakeCapMin, pn::kMemoryAwakeCapMax));
+  data.idle_sleep_min = static_cast<uint32_t>(
+      std::max(1, LocalStateInt(local_state, pn::kMemoryIdleSleepMin,
+                                pn::kMemoryIdleSleepMinDefault)));
+  data.battery_sleep_min = static_cast<uint32_t>(
+      std::max(1, LocalStateInt(local_state, pn::kMemoryBatterySleepMin,
+                                pn::kMemoryBatterySleepMinDefault)));
+  data.never_sleep_pinned =
+      LocalStateBool(local_state, pn::kMemoryNeverSleepPinned, true);
+}
+
 // Adds every listed profile (not guest or system) with its name, id,
-// colour and numbers, and the page profile's sleeping tabs.
+// colour and numbers, the shared processes' memory, the tab counts, the
+// sleep settings and the page profile's sleeping tabs.
 mojom::MemoryPageDataPtr Finish(RawNumbers raw,
                                 const base::FilePath& current_path) {
   auto data = mojom::MemoryPageData::New();
@@ -110,13 +174,27 @@ mojom::MemoryPageDataPtr Finish(RawNumbers raw,
   data->total_mb = BytesToMb(raw.total_bytes);
   data->budget_mb = static_cast<uint32_t>(raw.budget_mb);
   data->budget_enabled = raw.budget_enabled;
+  // B6-D25: what no profile owns (browser, GPU, network, utilities) is the
+  // total minus every profile's renderers.
+  uint64_t profile_bytes = 0;
+  for (const auto& entry : raw.bytes_by_profile) {
+    profile_bytes += entry.second;
+  }
+  data->shared_mb = raw.total_bytes > profile_bytes
+                        ? BytesToMb(raw.total_bytes - profile_bytes)
+                        : 0;
+  const TabCounts tab_counts = CountTabs();
+  data->awake_tab_count = tab_counts.awake;
+
+  PrefService* local_state =
+      g_browser_process ? g_browser_process->local_state() : nullptr;
+  AddSleepSettings(local_state, *data);
 
   ProfileManager* manager =
       g_browser_process ? g_browser_process->profile_manager() : nullptr;
   if (!manager) {
     return data;
   }
-  PrefService* local_state = g_browser_process->local_state();
   const base::DictValue* metas =
       local_state ? &local_state->GetDict(pn::kProfiles) : nullptr;
   std::map<base::FilePath, std::string> id_by_path;
@@ -145,8 +223,8 @@ mojom::MemoryPageDataPtr Finish(RawNumbers raw,
     const auto bytes = raw.bytes_by_profile.find(path);
     row->memory_mb =
         bytes == raw.bytes_by_profile.end() ? 0 : BytesToMb(bytes->second);
-    const auto counts = raw.tabs_by_profile.find(path);
-    if (counts != raw.tabs_by_profile.end()) {
+    const auto counts = tab_counts.by_profile.find(path);
+    if (counts != tab_counts.by_profile.end()) {
       row->tab_count = counts->second.first;
       row->sleeping_tab_count = counts->second.second;
     }
@@ -174,15 +252,12 @@ RawNumbers FromPolicy(const memory::EgMemorySnapshot& snapshot) {
   raw.budget_enabled = snapshot.budget_enabled;
   for (const memory::EgProfileMemory& profile : snapshot.profiles) {
     raw.bytes_by_profile[profile.profile_path] = profile.bytes;
-    raw.tabs_by_profile[profile.profile_path] = {
-        static_cast<uint32_t>(std::max(0, profile.tabs)),
-        static_cast<uint32_t>(std::max(0, profile.sleeping_tabs))};
   }
   return raw;
 }
 
-// Without the policy: memory_instrumentation's dump (may be null), renderers
-// mapped to profiles, and every tab's discarded state.
+// Without the policy: memory_instrumentation's dump (may be null) and
+// renderers mapped to profiles.
 RawNumbers FromChromium(const memory_instrumentation::GlobalMemoryDump* dump) {
   RawNumbers raw;
   PrefService* local_state =
@@ -215,19 +290,6 @@ RawNumbers FromChromium(const memory_instrumentation::GlobalMemoryDump* dump) {
           found->second;
     }
   }
-  tabs::ForEachTabInterface([&](tabs::TabInterface* tab) {
-    content::WebContents* contents = tab->GetContents();
-    if (!contents) {
-      return true;
-    }
-    const base::FilePath path = OriginalPathOf(contents->GetBrowserContext());
-    auto& counts = raw.tabs_by_profile[path];
-    ++counts.first;
-    if (contents->WasDiscarded()) {
-      ++counts.second;
-    }
-    return true;
-  });
   return raw;
 }
 
