@@ -79,7 +79,6 @@ export class EgShieldsAppElement extends CrLitElement {
       newSite_: {type: String},
       newSiteError_: {type: String},
       status_: {type: String},
-      busy_: {type: Boolean},
     };
   }
 
@@ -88,8 +87,8 @@ export class EgShieldsAppElement extends CrLitElement {
   protected accessor newSite_: string = '';
   protected accessor newSiteError_: string = '';
   protected accessor status_: string = '';
-  // True while a change waits for the browser; the controls stay put.
-  protected accessor busy_: boolean = false;
+  // True while a change waits for the browser; a second click then waits.
+  private busy_: boolean = false;
   private listenerId_: number|null = null;
 
   override connectedCallback() {
@@ -171,10 +170,20 @@ export class EgShieldsAppElement extends CrLitElement {
     if (!this.data_ || this.data_.enabled === enabled) {
       return;
     }
-    ShieldsBrowserProxy.getInstance().handler.setShieldsEnabled(enabled);
+    const handler = ShieldsBrowserProxy.getInstance().handler;
+    handler.setShieldsEnabled(enabled);
     this.data_ = Object.assign({}, this.data_, {enabled});
-    this.status_ = enabled ? 'Shields are on for every site.' :
+    this.status_ = enabled ? 'Shields are on.' :
                              'Shields are off for every site.';
+    // Why read back: SetShieldsEnabled has no result, and a managed pref
+    // does not change (so no push comes); the page then shows the truth.
+    handler.getPageData().then(({data}) => this.onData_(data), () => {});
+  }
+
+  protected levelHelp_(): string {
+    return this.shieldsOn_() ?
+        'Sites listed below keep their own setting' :
+        'Shields are off everywhere, including the sites below';
   }
 
   private cookieList_(): FilterListInfo|undefined {
@@ -198,7 +207,7 @@ export class EgShieldsAppElement extends CrLitElement {
       {
         key: 'cookies',
         label: 'Block cross-site cookies',
-        help: 'Sites can\u2019t follow you from one site to the next',
+        help: 'Sites can\u2019t read their cookies on other sites',
         on: data.blockThirdPartyCookies,
       },
     ];
@@ -310,13 +319,14 @@ export class EgShieldsAppElement extends CrLitElement {
   }
 
   protected siteHelp_(site: ShieldsSite): string {
-    const since = site.updatedAtMs ? `since ${this.ago_(site.updatedAtMs)}` :
-                                     '';
-    const word = site.mode === ShieldsMode.kStrict ? 'Strict' : 'Off';
-    const blocked = this.countsAvailable_() && site.blockedCount ?
-        ` \u00b7 ${this.number_(site.blockedCount)} blocked` :
-        '';
-    return `${[word, since].filter(p => !!p).join(' ')}${blocked}`;
+    const parts = [site.mode === ShieldsMode.kStrict ? 'Strict' : 'Off'];
+    if (site.updatedAtMs) {
+      parts.push(`changed ${this.ago_(site.updatedAtMs)}`);
+    }
+    if (this.countsAvailable_() && site.blockedCount) {
+      parts.push(`${this.number_(site.blockedCount)} blocked`);
+    }
+    return parts.join(' \u00b7 ');
   }
 
   // "Turn back on" and "Use standard": the site goes back to Standard.

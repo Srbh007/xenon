@@ -1385,7 +1385,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/resources/app.html.ts
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,154 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1435,7 +1435,7 @@
 +      <div class="row">
 +        <span class="row-text">
 +          <span class="row-label" id="level-label">Trackers and ads blocking</span>
-+          <span class="row-help">Sites you change below keep their own setting</span>
++          <span class="row-help">${this.levelHelp_()}</span>
 +        </span>
 +        <div class="seg" role="group" aria-labelledby="level-label">
 +          <button type="button" data-level="standard"
@@ -1460,12 +1460,12 @@
 +        <span class="row-text">
 +          <span class="row-label">Block fingerprinting</span>
 +          <span class="row-help">
-+            Adds noise to what sites read about this PC, so it is harder to
-+            identify
++            Helium can add noise to what sites read about this PC. Change
++            it in Privacy settings
 +          </span>
 +        </span>
-+        <a class="btn" href="chrome://settings/privacy/noise"
-+            aria-label="Fingerprinting protection settings">Settings</a>
++        <a class="btn" href="chrome://settings/privacy"
++            aria-label="Privacy settings for fingerprinting">Settings</a>
 +      </div>
 +    </section>
 +
@@ -1521,6 +1521,9 @@
 +    ${this.strictSites_().length ? html`
 +      <section class="card" aria-labelledby="strict-title">
 +        <h2 id="strict-title">Sites with strict Shields</h2>
++        ${!this.shieldsOn_() ? html`
++          <p class="note">Shields are off, so these sites are not blocked
++          either.</p>` : ''}
 +        ${this.strictSites_().map((site: ShieldsSite) => html`
 +          <div class="row">
 +            <span class="row-text">
@@ -1539,7 +1542,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shields/resources/app.ts
-@@ -0,0 +1,405 @@
+@@ -0,0 +1,415 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1621,7 +1624,6 @@
 +      newSite_: {type: String},
 +      newSiteError_: {type: String},
 +      status_: {type: String},
-+      busy_: {type: Boolean},
 +    };
 +  }
 +
@@ -1630,8 +1632,8 @@
 +  protected accessor newSite_: string = '';
 +  protected accessor newSiteError_: string = '';
 +  protected accessor status_: string = '';
-+  // True while a change waits for the browser; the controls stay put.
-+  protected accessor busy_: boolean = false;
++  // True while a change waits for the browser; a second click then waits.
++  private busy_: boolean = false;
 +  private listenerId_: number|null = null;
 +
 +  override connectedCallback() {
@@ -1713,10 +1715,20 @@
 +    if (!this.data_ || this.data_.enabled === enabled) {
 +      return;
 +    }
-+    ShieldsBrowserProxy.getInstance().handler.setShieldsEnabled(enabled);
++    const handler = ShieldsBrowserProxy.getInstance().handler;
++    handler.setShieldsEnabled(enabled);
 +    this.data_ = Object.assign({}, this.data_, {enabled});
-+    this.status_ = enabled ? 'Shields are on for every site.' :
++    this.status_ = enabled ? 'Shields are on.' :
 +                             'Shields are off for every site.';
++    // Why read back: SetShieldsEnabled has no result, and a managed pref
++    // does not change (so no push comes); the page then shows the truth.
++    handler.getPageData().then(({data}) => this.onData_(data), () => {});
++  }
++
++  protected levelHelp_(): string {
++    return this.shieldsOn_() ?
++        'Sites listed below keep their own setting' :
++        'Shields are off everywhere, including the sites below';
 +  }
 +
 +  private cookieList_(): FilterListInfo|undefined {
@@ -1740,7 +1752,7 @@
 +      {
 +        key: 'cookies',
 +        label: 'Block cross-site cookies',
-+        help: 'Sites can\u2019t follow you from one site to the next',
++        help: 'Sites can\u2019t read their cookies on other sites',
 +        on: data.blockThirdPartyCookies,
 +      },
 +    ];
@@ -1852,13 +1864,14 @@
 +  }
 +
 +  protected siteHelp_(site: ShieldsSite): string {
-+    const since = site.updatedAtMs ? `since ${this.ago_(site.updatedAtMs)}` :
-+                                     '';
-+    const word = site.mode === ShieldsMode.kStrict ? 'Strict' : 'Off';
-+    const blocked = this.countsAvailable_() && site.blockedCount ?
-+        ` \u00b7 ${this.number_(site.blockedCount)} blocked` :
-+        '';
-+    return `${[word, since].filter(p => !!p).join(' ')}${blocked}`;
++    const parts = [site.mode === ShieldsMode.kStrict ? 'Strict' : 'Off'];
++    if (site.updatedAtMs) {
++      parts.push(`changed ${this.ago_(site.updatedAtMs)}`);
++    }
++    if (this.countsAvailable_() && site.blockedCount) {
++      parts.push(`${this.number_(site.blockedCount)} blocked`);
++    }
++    return parts.join(' \u00b7 ');
 +  }
 +
 +  // "Turn back on" and "Use standard": the site goes back to Standard.

@@ -47,7 +47,7 @@ export function getHtml(this: EgShieldsAppElement) {
       <div class="row">
         <span class="row-text">
           <span class="row-label" id="level-label">Trackers and ads blocking</span>
-          <span class="row-help">Sites you change below keep their own setting</span>
+          <span class="row-help">${this.levelHelp_()}</span>
         </span>
         <div class="seg" role="group" aria-labelledby="level-label">
           <button type="button" data-level="standard"
@@ -72,12 +72,12 @@ export function getHtml(this: EgShieldsAppElement) {
         <span class="row-text">
           <span class="row-label">Block fingerprinting</span>
           <span class="row-help">
-            Adds noise to what sites read about this PC, so it is harder to
-            identify
+            Helium can add noise to what sites read about this PC. Change
+            it in Privacy settings
           </span>
         </span>
-        <a class="btn" href="chrome://settings/privacy/noise"
-            aria-label="Fingerprinting protection settings">Settings</a>
+        <a class="btn" href="chrome://settings/privacy"
+            aria-label="Privacy settings for fingerprinting">Settings</a>
       </div>
     </section>
 
@@ -133,6 +133,9 @@ export function getHtml(this: EgShieldsAppElement) {
     ${this.strictSites_().length ? html`
       <section class="card" aria-labelledby="strict-title">
         <h2 id="strict-title">Sites with strict Shields</h2>
+        ${!this.shieldsOn_() ? html`
+          <p class="note">Shields are off, so these sites are not blocked
+          either.</p>` : ''}
         ${this.strictSites_().map((site: ShieldsSite) => html`
           <div class="row">
             <span class="row-text">
