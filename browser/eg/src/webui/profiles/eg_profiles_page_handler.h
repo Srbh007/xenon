@@ -8,8 +8,8 @@
 // and the rules from eg.link_rules; pushes the whole page data again when
 // any of them changes (rule W2: events, no polling). Build 6 (L16) adds the
 // Google email and photo, open state and RAM of every profile; window and
-// memory events are coalesced into one push (at most one per 2 s, build-6
-// plan "Rules"). One handler per page.
+// memory events that arrive within 500 ms are merged into one push. One
+// handler per page.
 
 #ifndef CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_PAGE_HANDLER_H_
 #define CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_PAGE_HANDLER_H_

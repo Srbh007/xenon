@@ -55,7 +55,6 @@ h2 {
 
 .lead {
   margin: 0;
-  max-width: 40em;
   color: var(--eg-text-muted);
   font-size: var(--eg-size-2);
 }
@@ -98,7 +97,7 @@ h2 {
 
 .intro {
   display: flex;
-  flex: 1 1 420px;
+  flex: 1 1 calc(var(--eg-size-grid-min) * 1.5);
   flex-direction: column;
   gap: var(--eg-space-2);
 }
@@ -230,8 +229,8 @@ h2 {
 
 .search {
   position: relative;
-  flex: 1 1 280px;
-  max-width: 400px;
+  flex: 1 1 var(--eg-size-grid-min);
+  max-width: calc(var(--eg-size-grid-min) * 1.5);
 }
 
 .search .icon {
@@ -308,7 +307,8 @@ h2 {
 
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 248px), 1fr));
+  grid-template-columns:
+      repeat(auto-fill, minmax(min(100%, var(--eg-size-grid-min)), 1fr));
   gap: var(--eg-space-5);
   margin: 0;
   padding: 0;
@@ -434,6 +434,7 @@ h2 {
 
 .card-actions .btn {
   flex: 1;
+  min-height: var(--eg-touch-min);
 }
 
 /* The settings menu: a section of the card, not a card of its own. */
@@ -488,8 +489,8 @@ h2 {
 }
 
 .swatch {
-  inline-size: var(--eg-control-height);
-  block-size: var(--eg-control-height-sm);
+  inline-size: var(--eg-touch-min);
+  block-size: var(--eg-touch-min);
   padding: 0;
   border: 1px solid var(--eg-border);
   border-radius: var(--eg-radius-sm);
@@ -507,7 +508,8 @@ h2 {
 
 .grid2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+  grid-template-columns: repeat(auto-fit,
+      minmax(min(100%, calc(var(--eg-size-grid-min) * 1.5)), 1fr));
   gap: var(--eg-space-4);
   align-items: start;
 }

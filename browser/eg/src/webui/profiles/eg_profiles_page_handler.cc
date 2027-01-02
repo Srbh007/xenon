@@ -139,17 +139,27 @@ class EgProfilesPageHandler::MemoryWatcher
  public:
   explicit MemoryWatcher(base::RepeatingClosure on_changed)
       : on_changed_(std::move(on_changed)) {
-    if (eg::memory::EgMemoryPolicy* policy =
-            eg::memory::EgMemoryPolicy::Get()) {
-      observed_ = policy;
-      policy->AddObserver(this);
-    }
+    Attach();
   }
   MemoryWatcher(const MemoryWatcher&) = delete;
   MemoryWatcher& operator=(const MemoryWatcher&) = delete;
   ~MemoryWatcher() override {
     if (observed_ && eg::memory::EgMemoryPolicy::Get() == observed_) {
       observed_->RemoveObserver(this);
+    }
+  }
+
+  // Observes the live policy. Why again later: the page may open before the
+  // policy exists (a restored tab at startup), or the graph may replace it;
+  // a stale policy is never touched (it may be freed).
+  void Attach() {
+    eg::memory::EgMemoryPolicy* policy = eg::memory::EgMemoryPolicy::Get();
+    if (policy == observed_) {
+      return;
+    }
+    observed_ = policy;
+    if (policy) {
+      policy->AddObserver(this);
     }
   }
 
@@ -188,7 +198,8 @@ EgProfilesPageHandler::EgProfilesPageHandler(
   pref_registrar_.Add(eg::pref_names::kLinkRules,
                       base::BindRepeating(&EgProfilesPageHandler::NotifyPage,
                                           base::Unretained(this)));
-  if (GlobalBrowserCollection* windows = GlobalBrowserCollection::GetInstance()) {
+  if (GlobalBrowserCollection* windows =
+          GlobalBrowserCollection::GetInstance()) {
     browser_observation_.Observe(windows);
   }
   // Why Unretained: the watcher is a member, destroyed before this handler.
@@ -292,6 +303,7 @@ void EgProfilesPageHandler::NotifyPage() {
 }
 
 void EgProfilesPageHandler::ScheduleNotify() {
+  memory_watcher_->Attach();
   if (!notify_timer_.IsRunning()) {
     notify_timer_.Start(FROM_HERE, kNotifyDelay, this,
                         &EgProfilesPageHandler::NotifyPage);
@@ -311,6 +323,7 @@ const std::string& EgProfilesPageHandler::AvatarDataUrl(
 }
 
 void EgProfilesPageHandler::GetPageData(GetPageDataCallback callback) {
+  memory_watcher_->Attach();
   std::move(callback).Run(BuildPageData());
 }
 

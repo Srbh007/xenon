@@ -10,7 +10,7 @@
 // call on load, then OnPageDataChanged events (rule W2). Every list has
 // loading, empty and error states (rule W3).
 
-import '/eg-shared/rail/eg_shell.js';
+import '/eg-shared/rail/eg_page_shell.js';
 import '/eg-shared/rail/eg_toast.js';
 
 import type {EgToastElement} from '/eg-shared/rail/eg_toast.js';
@@ -75,7 +75,6 @@ export class EgProfilesAppElement extends CrLitElement {
       groupError_: {type: String},
       rules_: {type: Array},
       rulesDirty_: {type: Boolean},
-      status_: {type: String},
       saving_: {type: Boolean},
       openingAll_: {type: Boolean},
     };
@@ -92,8 +91,6 @@ export class EgProfilesAppElement extends CrLitElement {
   protected accessor groupError_: string = '';
   protected accessor rules_: RuleDraft[] = [];
   protected accessor rulesDirty_: boolean = false;
-  // Read by screen readers through the live region.
-  protected accessor status_: string = '';
   protected accessor saving_: boolean = false;
   protected accessor openingAll_: boolean = false;
 
@@ -138,10 +135,9 @@ export class EgProfilesAppElement extends CrLitElement {
     }
   }
 
-  // Shows `message` in the toast and the live region. Resolves true when
-  // `actionLabel` was clicked.
+  // Shows `message` in the toast (its own role=status region reads it).
+  // Resolves true when `actionLabel` was clicked.
   private say_(message: string, actionLabel?: string): Promise<boolean> {
-    this.status_ = message;
     const toast = this.shadowRoot.querySelector<EgToastElement>('#toast');
     return toast ? toast.show(message, actionLabel) : Promise.resolve(false);
   }
@@ -245,7 +241,7 @@ export class EgProfilesAppElement extends CrLitElement {
       return;
     }
     this.saving_ = true;
-    this.status_ = 'Opening a temporary profile.';
+    this.say_('Opening a temporary profile.');
     const {success} = await this.proxy_.handler.createTemporaryProfile();
     this.saving_ = false;
     this.say_(
@@ -496,6 +492,10 @@ export class EgProfilesAppElement extends CrLitElement {
 
   // ---- Link-rule editor ---------------------------------------------------
 
+  protected maxRules_(): number {
+    return MAX_LINK_RULES;
+  }
+
   protected profiles_(): ProfileInfo[] {
     return this.data_ ? this.data_.profiles : [];
   }
@@ -561,7 +561,7 @@ export class EgProfilesAppElement extends CrLitElement {
     const index = this.ruleIndex_(e);
     this.rules_ = this.rules_.filter((_, i) => i !== index);
     this.rulesDirty_ = true;
-    this.status_ = 'Rule removed. Save rules to keep the change.';
+    this.say_('Rule removed. Save rules to keep the change.');
     this.focusButton_('add-rule');
   }
 
@@ -569,7 +569,7 @@ export class EgProfilesAppElement extends CrLitElement {
     this.rulesDirty_ = false;
     this.rules_ = (this.data_?.linkRules ?? [])
                       .map(rule => ({rule: {...rule}, error: ''}));
-    this.status_ = 'Changes discarded.';
+    this.say_('Changes discarded.');
   }
 
   protected async onSaveRulesClick_() {
@@ -588,7 +588,7 @@ export class EgProfilesAppElement extends CrLitElement {
       return {rule: {...d.rule, pattern}, error};
     });
     if (firstBad >= 0) {
-      this.status_ = 'Some rules need a fix before saving.';
+      this.say_('Some rules need a fix before saving.');
       this.updateComplete.then(() => {
         this.shadowRoot.querySelector<HTMLInputElement>(`#pattern-${firstBad}`)
             ?.focus();

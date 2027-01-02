@@ -53,7 +53,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/profiles/eg_profiles_page_handler.cc
-@@ -0,0 +1,542 @@
+@@ -0,0 +1,555 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -195,17 +195,27 @@
 + public:
 +  explicit MemoryWatcher(base::RepeatingClosure on_changed)
 +      : on_changed_(std::move(on_changed)) {
-+    if (eg::memory::EgMemoryPolicy* policy =
-+            eg::memory::EgMemoryPolicy::Get()) {
-+      observed_ = policy;
-+      policy->AddObserver(this);
-+    }
++    Attach();
 +  }
 +  MemoryWatcher(const MemoryWatcher&) = delete;
 +  MemoryWatcher& operator=(const MemoryWatcher&) = delete;
 +  ~MemoryWatcher() override {
 +    if (observed_ && eg::memory::EgMemoryPolicy::Get() == observed_) {
 +      observed_->RemoveObserver(this);
++    }
++  }
++
++  // Observes the live policy. Why again later: the page may open before the
++  // policy exists (a restored tab at startup), or the graph may replace it;
++  // a stale policy is never touched (it may be freed).
++  void Attach() {
++    eg::memory::EgMemoryPolicy* policy = eg::memory::EgMemoryPolicy::Get();
++    if (policy == observed_) {
++      return;
++    }
++    observed_ = policy;
++    if (policy) {
++      policy->AddObserver(this);
 +    }
 +  }
 +
@@ -244,7 +254,8 @@
 +  pref_registrar_.Add(eg::pref_names::kLinkRules,
 +                      base::BindRepeating(&EgProfilesPageHandler::NotifyPage,
 +                                          base::Unretained(this)));
-+  if (GlobalBrowserCollection* windows = GlobalBrowserCollection::GetInstance()) {
++  if (GlobalBrowserCollection* windows =
++          GlobalBrowserCollection::GetInstance()) {
 +    browser_observation_.Observe(windows);
 +  }
 +  // Why Unretained: the watcher is a member, destroyed before this handler.
@@ -348,6 +359,7 @@
 +}
 +
 +void EgProfilesPageHandler::ScheduleNotify() {
++  memory_watcher_->Attach();
 +  if (!notify_timer_.IsRunning()) {
 +    notify_timer_.Start(FROM_HERE, kNotifyDelay, this,
 +                        &EgProfilesPageHandler::NotifyPage);
@@ -367,6 +379,7 @@
 +}
 +
 +void EgProfilesPageHandler::GetPageData(GetPageDataCallback callback) {
++  memory_watcher_->Attach();
 +  std::move(callback).Run(BuildPageData());
 +}
 +
@@ -609,8 +622,8 @@
 +// and the rules from eg.link_rules; pushes the whole page data again when
 +// any of them changes (rule W2: events, no polling). Build 6 (L16) adds the
 +// Google email and photo, open state and RAM of every profile; window and
-+// memory events are coalesced into one push (at most one per 2 s, build-6
-+// plan "Rules"). One handler per page.
++// memory events that arrive within 500 ms are merged into one push. One
++// handler per page.
 +
 +#ifndef CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_PAGE_HANDLER_H_
 +#define CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_PAGE_HANDLER_H_
@@ -988,7 +1001,7 @@
 +</html>
 --- /dev/null
 +++ b/chrome/browser/eg/webui/profiles/resources/eg_profiles_app.css
-@@ -0,0 +1,577 @@
+@@ -0,0 +1,579 @@
 +/* Copyright 2026 Electro Global. All rights reserved.
 + * Use of this source code is governed by a BSD-style license that can be
 + * found in the LICENSE file. */
@@ -1046,7 +1059,6 @@
 +
 +.lead {
 +  margin: 0;
-+  max-width: 40em;
 +  color: var(--eg-text-muted);
 +  font-size: var(--eg-size-2);
 +}
@@ -1089,7 +1101,7 @@
 +
 +.intro {
 +  display: flex;
-+  flex: 1 1 420px;
++  flex: 1 1 calc(var(--eg-size-grid-min) * 1.5);
 +  flex-direction: column;
 +  gap: var(--eg-space-2);
 +}
@@ -1221,8 +1233,8 @@
 +
 +.search {
 +  position: relative;
-+  flex: 1 1 280px;
-+  max-width: 400px;
++  flex: 1 1 var(--eg-size-grid-min);
++  max-width: calc(var(--eg-size-grid-min) * 1.5);
 +}
 +
 +.search .icon {
@@ -1299,7 +1311,8 @@
 +
 +.cards {
 +  display: grid;
-+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 248px), 1fr));
++  grid-template-columns:
++      repeat(auto-fill, minmax(min(100%, var(--eg-size-grid-min)), 1fr));
 +  gap: var(--eg-space-5);
 +  margin: 0;
 +  padding: 0;
@@ -1425,6 +1438,7 @@
 +
 +.card-actions .btn {
 +  flex: 1;
++  min-height: var(--eg-touch-min);
 +}
 +
 +/* The settings menu: a section of the card, not a card of its own. */
@@ -1479,8 +1493,8 @@
 +}
 +
 +.swatch {
-+  inline-size: var(--eg-control-height);
-+  block-size: var(--eg-control-height-sm);
++  inline-size: var(--eg-touch-min);
++  block-size: var(--eg-touch-min);
 +  padding: 0;
 +  border: 1px solid var(--eg-border);
 +  border-radius: var(--eg-radius-sm);
@@ -1498,7 +1512,8 @@
 +
 +.grid2 {
 +  display: grid;
-+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
++  grid-template-columns: repeat(auto-fit,
++      minmax(min(100%, calc(var(--eg-size-grid-min) * 1.5)), 1fr));
 +  gap: var(--eg-space-4);
 +  align-items: start;
 +}
@@ -1568,7 +1583,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/profiles/resources/eg_profiles_app.html.ts
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,248 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1744,7 +1759,7 @@
 +        <h2 id="rules-title">Link rules</h2>
 +        <button class="btn btn-sm" data-focus="add-rule"
 +            @click="${this.onAddRuleClick_}"
-+            ?disabled="${this.rules_.length >= 200}">Add rule</button>
++            ?disabled="${this.rules_.length >= this.maxRules_()}">Add rule</button>
 +      </div>
 +      <p class="muted">Links open in the right profile, whichever window you
 +        click them in. The most specific site wins.</p>
@@ -1813,7 +1828,6 @@
 +  </div>` : ''}
 +
 +  <eg-toast id="toast"></eg-toast>
-+  <p class="sr-only" role="status" aria-live="polite">${this.status_}</p>
 +</div>
 +</eg-page-shell>`;
 +  // clang-format on
@@ -1833,7 +1847,7 @@
 +// call on load, then OnPageDataChanged events (rule W2). Every list has
 +// loading, empty and error states (rule W3).
 +
-+import '/eg-shared/rail/eg_shell.js';
++import '/eg-shared/rail/eg_page_shell.js';
 +import '/eg-shared/rail/eg_toast.js';
 +
 +import type {EgToastElement} from '/eg-shared/rail/eg_toast.js';
@@ -1898,7 +1912,6 @@
 +      groupError_: {type: String},
 +      rules_: {type: Array},
 +      rulesDirty_: {type: Boolean},
-+      status_: {type: String},
 +      saving_: {type: Boolean},
 +      openingAll_: {type: Boolean},
 +    };
@@ -1915,8 +1928,6 @@
 +  protected accessor groupError_: string = '';
 +  protected accessor rules_: RuleDraft[] = [];
 +  protected accessor rulesDirty_: boolean = false;
-+  // Read by screen readers through the live region.
-+  protected accessor status_: string = '';
 +  protected accessor saving_: boolean = false;
 +  protected accessor openingAll_: boolean = false;
 +
@@ -1961,10 +1972,9 @@
 +    }
 +  }
 +
-+  // Shows `message` in the toast and the live region. Resolves true when
-+  // `actionLabel` was clicked.
++  // Shows `message` in the toast (its own role=status region reads it).
++  // Resolves true when `actionLabel` was clicked.
 +  private say_(message: string, actionLabel?: string): Promise<boolean> {
-+    this.status_ = message;
 +    const toast = this.shadowRoot.querySelector<EgToastElement>('#toast');
 +    return toast ? toast.show(message, actionLabel) : Promise.resolve(false);
 +  }
@@ -2068,7 +2078,7 @@
 +      return;
 +    }
 +    this.saving_ = true;
-+    this.status_ = 'Opening a temporary profile.';
++    this.say_('Opening a temporary profile.');
 +    const {success} = await this.proxy_.handler.createTemporaryProfile();
 +    this.saving_ = false;
 +    this.say_(
@@ -2319,6 +2329,10 @@
 +
 +  // ---- Link-rule editor ---------------------------------------------------
 +
++  protected maxRules_(): number {
++    return MAX_LINK_RULES;
++  }
++
 +  protected profiles_(): ProfileInfo[] {
 +    return this.data_ ? this.data_.profiles : [];
 +  }
@@ -2384,7 +2398,7 @@
 +    const index = this.ruleIndex_(e);
 +    this.rules_ = this.rules_.filter((_, i) => i !== index);
 +    this.rulesDirty_ = true;
-+    this.status_ = 'Rule removed. Save rules to keep the change.';
++    this.say_('Rule removed. Save rules to keep the change.');
 +    this.focusButton_('add-rule');
 +  }
 +
@@ -2392,7 +2406,7 @@
 +    this.rulesDirty_ = false;
 +    this.rules_ = (this.data_?.linkRules ?? [])
 +                      .map(rule => ({rule: {...rule}, error: ''}));
-+    this.status_ = 'Changes discarded.';
++    this.say_('Changes discarded.');
 +  }
 +
 +  protected async onSaveRulesClick_() {
@@ -2411,7 +2425,7 @@
 +      return {rule: {...d.rule, pattern}, error};
 +    });
 +    if (firstBad >= 0) {
-+      this.status_ = 'Some rules need a fix before saving.';
++      this.say_('Some rules need a fix before saving.');
 +      this.updateComplete.then(() => {
 +        this.shadowRoot.querySelector<HTMLInputElement>(`#pattern-${firstBad}`)
 +            ?.focus();

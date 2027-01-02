@@ -173,7 +173,7 @@ export function getHtml(this: EgProfilesAppElement) {
         <h2 id="rules-title">Link rules</h2>
         <button class="btn btn-sm" data-focus="add-rule"
             @click="${this.onAddRuleClick_}"
-            ?disabled="${this.rules_.length >= 200}">Add rule</button>
+            ?disabled="${this.rules_.length >= this.maxRules_()}">Add rule</button>
       </div>
       <p class="muted">Links open in the right profile, whichever window you
         click them in. The most specific site wins.</p>
@@ -242,7 +242,6 @@ export function getHtml(this: EgProfilesAppElement) {
   </div>` : ''}
 
   <eg-toast id="toast"></eg-toast>
-  <p class="sr-only" role="status" aria-live="polite">${this.status_}</p>
 </div>
 </eg-page-shell>`;
   // clang-format on
