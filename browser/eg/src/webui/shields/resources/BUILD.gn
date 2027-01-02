@@ -4,7 +4,7 @@
 
 import("//ui/webui/resources/tools/build_webui.gni")
 
-# chrome://eg-shields page (P3-17, TypeScript + Lit). Outputs chrome/grit/
+# chrome://eg-shields page (P3-17, B6 R7, TypeScript + Lit). Outputs chrome/grit/
 # eg_shields_resources*.h and eg_shields_resources.pak; the grd has a
 # resource_ids.spec entry (webui/eg-webui-host.patch) and the pak is listed
 # in //chrome/browser/eg/webui/eg_webui_paks.gni.
@@ -12,6 +12,8 @@ build_webui("build") {
   grd_prefix = "eg_shields"
 
   static_files = [ "eg_shields.html" ]
+
+  css_files = [ "app.css" ]
 
   ts_files = [
     "app.html.ts",
@@ -24,10 +26,17 @@ build_webui("build") {
   mojo_files = [ "$root_gen_dir/chrome/browser/eg/webui/eg_pages.mojom-webui.ts" ]
 
   ts_deps = [
+    "//chrome/browser/eg/webui/shared/rail:build_ts",
     "//third_party/lit/v3_0:build_ts",
     "//ui/webui/resources/js:build_ts",
     "//ui/webui/resources/mojo:build_ts",
   ]
+
+  # Why: app.ts imports the shared page shell (<eg-page-shell>, B6-D15) by
+  # its served path; tsc finds its types in the rail target's output.
+  ts_path_mappings = [ "/eg-shared/rail/*|" + rebase_path(
+                           "$root_gen_dir/chrome/browser/eg/webui/shared/rail/tsc/*",
+                           target_gen_dir) ]
 
   ts_composite = true
 
