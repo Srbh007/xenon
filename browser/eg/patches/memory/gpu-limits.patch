@@ -1,0 +1,300 @@
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -38,6 +38,7 @@
+ #include "chrome/browser/chrome_browser_main_extra_parts.h"
+ #include "chrome/browser/component_updater/registration.h"
+ #include "chrome/browser/crash_upload_list/helium_crash_reporting.h"
++#include "chrome/browser/eg/memory_startup/eg_gpu_switches.h"
+ #include "chrome/browser/enterprise/browser_management/management_service_factory.h"
+ #include "chrome/browser/enterprise/chrome_browser_main_extra_parts_enterprise.h"
+ #include "chrome/browser/first_run/bookmark_importer.h"
+@@ -1168,6 +1169,12 @@
+   TRACE_EVENT0("startup", "ChromeBrowserMainParts::PreCreateThreads");
+   result_code_ = PreCreateThreadsImpl();
+ 
++  // EG (R5, D13): cap the GPU discardable cache before BrowserMainLoop starts
++  // the GPU process (PostCreateThreadsImpl). Runs after PreCreateThreadsImpl()
++  // so switches from chrome://flags are in; a value the user passed wins.
++  eg::memory_startup::AppendGpuMemorySwitches(
++      base::CommandLine::ForCurrentProcess());
++
+   if (result_code_ == content::RESULT_CODE_NORMAL_EXIT) {
+     // These members must be initialized before exiting this function normally.
+ #if !BUILDFLAG(IS_ANDROID)
+--- /dev/null
++++ b/chrome/browser/eg/memory_startup/BUILD.gn
+@@ -0,0 +1,44 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# Xenon memory at startup (R5, B6-D13). Two small, pure hooks:
++# - AppendGpuMemorySwitches(): ChromeBrowserMainParts::PreCreateThreads()
++#   (//chrome/browser:core) caps the GPU discardable cache before the GPU
++#   process starts.
++# - MaxRestoredTabsToLoad(): the background tab loading policy
++#   (//chrome/browser/performance_manager:impl) loads at most
++#   eg.memory.awake_cap restored tabs; the rest stay unloaded until clicked.
++# Deps stay at //base, //components/prefs, //gpu and the EG pref names, so
++# both Chromium targets can depend on this one without a cycle.
++source_set("memory_startup") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_gpu_switches.cc",
++    "eg_gpu_switches.h",
++    "eg_restore_policy.cc",
++    "eg_restore_policy.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [
++    "//chrome/browser/eg/prefs",
++    "//components/prefs",
++    "//gpu/command_buffer/service",
++  ]
++}
++
++# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
++source_set("unit_tests") {
++  testonly = true
++  sources = [ "eg_memory_startup_unittest.cc" ]
++  deps = [
++    ":memory_startup",
++    "//base",
++    "//chrome/browser/eg/prefs",
++    "//components/prefs",
++    "//components/prefs:test_support",
++    "//gpu/command_buffer/service",
++    "//testing/gtest",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/memory_startup/eg_gpu_switches.cc
+@@ -0,0 +1,25 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon GPU memory limits at startup; see eg_gpu_switches.h.
++
++#include "chrome/browser/eg/memory_startup/eg_gpu_switches.h"
++
++#include "base/command_line.h"
++#include "base/strings/string_number_conversions.h"
++#include "gpu/command_buffer/service/gpu_switches.h"
++
++namespace eg::memory_startup {
++
++void AppendGpuMemorySwitches(base::CommandLine* command_line) {
++  if (!command_line ||
++      command_line->HasSwitch(switches::kForceGpuMemDiscardableLimitMb)) {
++    return;
++  }
++  command_line->AppendSwitchASCII(
++      switches::kForceGpuMemDiscardableLimitMb,
++      base::NumberToString(kGpuDiscardableLimitMb));
++}
++
++}  // namespace eg::memory_startup
+--- /dev/null
++++ b/chrome/browser/eg/memory_startup/eg_gpu_switches.h
+@@ -0,0 +1,31 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon GPU memory limits at startup (R5, B6-D13). The GPU process keeps
++// decoded images for out-of-process raster in its discardable transfer cache
++// (gpu::ServiceTransferCache), 192 MB by default (256 MB on PCs with 4 GB of
++// RAM or more). Xenon caps it at 64 MB.
++
++#ifndef CHROME_BROWSER_EG_MEMORY_STARTUP_EG_GPU_SWITCHES_H_
++#define CHROME_BROWSER_EG_MEMORY_STARTUP_EG_GPU_SWITCHES_H_
++
++namespace base {
++class CommandLine;
++}  // namespace base
++
++namespace eg::memory_startup {
++
++// The GPU discardable cache limit Xenon sets, in MB.
++inline constexpr int kGpuDiscardableLimitMb = 64;
++
++// Appends --force-gpu-mem-discardable-limit-mb=64 to `command_line` unless
++// the switch is already there (a value the user passed wins). Called on the
++// browser command line in ChromeBrowserMainParts::PreCreateThreads(), before
++// BrowserMainLoop starts the GPU process; the browser serialises the value
++// into the GPU process's --gpu-preferences. Does nothing for nullptr.
++void AppendGpuMemorySwitches(base::CommandLine* command_line);
++
++}  // namespace eg::memory_startup
++
++#endif  // CHROME_BROWSER_EG_MEMORY_STARTUP_EG_GPU_SWITCHES_H_
+--- /dev/null
++++ b/chrome/browser/eg/memory_startup/eg_memory_startup_unittest.cc
+@@ -0,0 +1,91 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Unit tests for the pure startup memory rules: the GPU discardable limit
++// switch and the restore cap. No browser is needed.
++
++#include "base/command_line.h"
++#include "chrome/browser/eg/memory_startup/eg_gpu_switches.h"
++#include "chrome/browser/eg/memory_startup/eg_restore_policy.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/pref_registry_simple.h"
++#include "components/prefs/testing_pref_service.h"
++#include "gpu/command_buffer/service/gpu_switches.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace eg::memory_startup {
++namespace {
++
++// The switch is added with 64 MB when it is absent.
++TEST(EgMemoryStartupTest, AppendsGpuDiscardableLimit) {
++  base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
++  AppendGpuMemorySwitches(&command_line);
++  EXPECT_EQ(command_line.GetSwitchValueASCII(
++                switches::kForceGpuMemDiscardableLimitMb),
++            "64");
++  EXPECT_EQ(kGpuDiscardableLimitMb, 64);
++}
++
++// A value the user passed wins.
++TEST(EgMemoryStartupTest, KeepsUserGpuDiscardableLimit) {
++  base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
++  command_line.AppendSwitchASCII(switches::kForceGpuMemDiscardableLimitMb,
++                                 "128");
++  AppendGpuMemorySwitches(&command_line);
++  EXPECT_EQ(command_line.GetSwitchValueASCII(
++                switches::kForceGpuMemDiscardableLimitMb),
++            "128");
++}
++
++// Calling twice adds the switch once with the same value.
++TEST(EgMemoryStartupTest, AppendIsIdempotent) {
++  base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
++  AppendGpuMemorySwitches(&command_line);
++  AppendGpuMemorySwitches(&command_line);
++  EXPECT_EQ(command_line.GetSwitchValueASCII(
++                switches::kForceGpuMemDiscardableLimitMb),
++            "64");
++  EXPECT_EQ(command_line.GetSwitches().size(), 1u);
++}
++
++// nullptr is ignored.
++TEST(EgMemoryStartupTest, NullCommandLineIsIgnored) {
++  AppendGpuMemorySwitches(nullptr);
++}
++
++// The awake cap is clamped to 2..30.
++TEST(EgMemoryStartupTest, ClampsAwakeCap) {
++  EXPECT_EQ(ClampAwakeCap(-5), 2u);
++  EXPECT_EQ(ClampAwakeCap(0), 2u);
++  EXPECT_EQ(ClampAwakeCap(1), 2u);
++  EXPECT_EQ(ClampAwakeCap(2), 2u);
++  EXPECT_EQ(ClampAwakeCap(6), 6u);
++  EXPECT_EQ(ClampAwakeCap(30), 30u);
++  EXPECT_EQ(ClampAwakeCap(31), 30u);
++  EXPECT_EQ(ClampAwakeCap(1000), 30u);
++}
++
++// Without Local State, or without the pref registered, the default applies.
++TEST(EgMemoryStartupTest, DefaultWithoutPref) {
++  EXPECT_EQ(MaxRestoredTabsToLoad(nullptr), 6u);
++  TestingPrefServiceSimple local_state;
++  EXPECT_EQ(MaxRestoredTabsToLoad(&local_state), 6u);
++}
++
++// The registered pref is read and clamped.
++TEST(EgMemoryStartupTest, ReadsAwakeCapPref) {
++  TestingPrefServiceSimple local_state;
++  local_state.registry()->RegisterIntegerPref(
++      pref_names::kMemoryAwakeCap, pref_names::kMemoryAwakeCapDefault);
++  EXPECT_EQ(MaxRestoredTabsToLoad(&local_state), 6u);
++  local_state.SetInteger(pref_names::kMemoryAwakeCap, 12);
++  EXPECT_EQ(MaxRestoredTabsToLoad(&local_state), 12u);
++  local_state.SetInteger(pref_names::kMemoryAwakeCap, 1);
++  EXPECT_EQ(MaxRestoredTabsToLoad(&local_state), 2u);
++  local_state.SetInteger(pref_names::kMemoryAwakeCap, 99);
++  EXPECT_EQ(MaxRestoredTabsToLoad(&local_state), 30u);
++}
++
++}  // namespace
++}  // namespace eg::memory_startup
+--- /dev/null
++++ b/chrome/browser/eg/memory_startup/eg_restore_policy.cc
+@@ -0,0 +1,36 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon restore cap; see eg_restore_policy.h.
++
++#include "chrome/browser/eg/memory_startup/eg_restore_policy.h"
++
++#include <algorithm>
++
++#include "base/values.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/pref_service.h"
++
++namespace eg::memory_startup {
++
++size_t ClampAwakeCap(int awake_cap) {
++  // The clamp keeps the value positive, so the cast cannot wrap.
++  return static_cast<size_t>(std::clamp(awake_cap,
++                                        pref_names::kMemoryAwakeCapMin,
++                                        pref_names::kMemoryAwakeCapMax));
++}
++
++size_t MaxRestoredTabsToLoad(const PrefService* local_state) {
++  if (!local_state) {
++    return ClampAwakeCap(pref_names::kMemoryAwakeCapDefault);
++  }
++  const PrefService::Preference* pref =
++      local_state->FindPreference(pref_names::kMemoryAwakeCap);
++  if (!pref || !pref->GetValue() || !pref->GetValue()->is_int()) {
++    return ClampAwakeCap(pref_names::kMemoryAwakeCapDefault);
++  }
++  return ClampAwakeCap(pref->GetValue()->GetInt());
++}
++
++}  // namespace eg::memory_startup
+--- /dev/null
++++ b/chrome/browser/eg/memory_startup/eg_restore_policy.h
+@@ -0,0 +1,32 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon restore cap (R5, B6-D13): Chromium's background tab loading policy
++// loads at most eg.memory.awake_cap restored tabs (2 to 30, default 6) per
++// browser session, across all profiles (its load counter is never reset);
++// the rest stay unloaded (asleep) until clicked. Visible restored tabs load
++// by themselves and do not wait for this policy. Helium's
++// lazy-session-restore already keeps hidden restored tabs out of the policy,
++// so this cap is a guard for tabs that reach the policy by other paths.
++
++#ifndef CHROME_BROWSER_EG_MEMORY_STARTUP_EG_RESTORE_POLICY_H_
++#define CHROME_BROWSER_EG_MEMORY_STARTUP_EG_RESTORE_POLICY_H_
++
++#include <stddef.h>
++
++class PrefService;
++
++namespace eg::memory_startup {
++
++// Clamps a raw eg.memory.awake_cap value to 2..30. Pure.
++size_t ClampAwakeCap(int awake_cap);
++
++// Returns eg.memory.awake_cap from `local_state`, clamped to 2..30. Returns
++// the default (6) when `local_state` is nullptr or the pref is not
++// registered (unit tests that run without Local State).
++size_t MaxRestoredTabsToLoad(const PrefService* local_state);
++
++}  // namespace eg::memory_startup
++
++#endif  // CHROME_BROWSER_EG_MEMORY_STARTUP_EG_RESTORE_POLICY_H_

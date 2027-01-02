@@ -1,0 +1,44 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon memory at startup (R5, B6-D13). Two small, pure hooks:
+# - AppendGpuMemorySwitches(): ChromeBrowserMainParts::PreCreateThreads()
+#   (//chrome/browser:core) caps the GPU discardable cache before the GPU
+#   process starts.
+# - MaxRestoredTabsToLoad(): the background tab loading policy
+#   (//chrome/browser/performance_manager:impl) loads at most
+#   eg.memory.awake_cap restored tabs; the rest stay unloaded until clicked.
+# Deps stay at //base, //components/prefs, //gpu and the EG pref names, so
+# both Chromium targets can depend on this one without a cycle.
+source_set("memory_startup") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_gpu_switches.cc",
+    "eg_gpu_switches.h",
+    "eg_restore_policy.cc",
+    "eg_restore_policy.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser/eg/prefs",
+    "//components/prefs",
+    "//gpu/command_buffer/service",
+  ]
+}
+
+# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_memory_startup_unittest.cc" ]
+  deps = [
+    ":memory_startup",
+    "//base",
+    "//chrome/browser/eg/prefs",
+    "//components/prefs",
+    "//components/prefs:test_support",
+    "//gpu/command_buffer/service",
+    "//testing/gtest",
+  ]
+}
