@@ -7,20 +7,16 @@
 // radial gradients from the profile colour and the accent), the side rail on
 // the left and the main glass panel holding the page (default slot). The
 // shell owns the page's <main> landmark. Served at
-// /eg-shared/rail/eg_shell.js. eg-welcome (first run) does not use it.
+// /eg-shared/rail/eg_page_shell.js. eg-welcome (first run) does not use it.
 
 import './eg_rail.js';
 
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
 
-import {getCss} from './eg_shell.css.js';
-import {getHtml} from './eg_shell.html.js';
+import {getCss} from './eg_page_shell.css.js';
+import {getHtml} from './eg_page_shell.html.js';
 
-// Why the rule is off here: the file name eg_shell.ts and the tag
-// eg-page-shell are both fixed by the build 6 contract (B6-D15); pages
-// import /eg-shared/rail/eg_shell.js.
-// eslint-disable-next-line @webui-eslint/lit-element-structure
 export class EgPageShellElement extends CrLitElement {
   static get is() {
     return 'eg-page-shell';

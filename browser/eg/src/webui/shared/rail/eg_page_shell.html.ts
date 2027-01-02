@@ -6,7 +6,7 @@
 
 import {html} from '//resources/lit/v3_0/lit.rollup.js';
 
-import type {EgPageShellElement} from './eg_shell.js';
+import type {EgPageShellElement} from './eg_page_shell.js';
 
 export function getHtml(this: EgPageShellElement) {
   // clang-format off

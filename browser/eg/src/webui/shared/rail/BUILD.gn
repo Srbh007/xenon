@@ -11,7 +11,7 @@ import("//ui/webui/resources/tools/build_webui.gni")
 # eg_shared_rail_resources*.h and eg_shared_rail_resources.pak (resource_ids
 # and eg_webui_paks.gni entries: webui/eg-webui-host.patch).
 #
-# A page imports '/eg-shared/rail/eg_shell.js' and adds to its build_webui():
+# A page imports '/eg-shared/rail/eg_page_shell.js' and adds to build_webui():
 #   ts_deps += [ "//chrome/browser/eg/webui/shared/rail:build_ts" ]
 #   ts_path_mappings = [ "/eg-shared/rail/*|" + rebase_path(
 #       "$root_gen_dir/chrome/browser/eg/webui/shared/rail/tsc/*",
@@ -24,18 +24,18 @@ build_webui("build") {
   grd_resource_path_prefix = "eg-shared/rail"
 
   ts_files = [
+    "eg_page_shell.html.ts",
+    "eg_page_shell.ts",
     "eg_rail.html.ts",
     "eg_rail.ts",
     "eg_rail_routes.ts",
-    "eg_shell.html.ts",
-    "eg_shell.ts",
     "eg_toast.html.ts",
     "eg_toast.ts",
   ]
 
   css_files = [
+    "eg_page_shell.css",
     "eg_rail.css",
-    "eg_shell.css",
     "eg_toast.css",
   ]
 

@@ -18,6 +18,7 @@ export interface RailRoute {
 }
 
 // One route per line; the sync test reads these lines.
+// clang-format off
 export const RAIL_ROUTES: readonly RailRoute[] = [
   {id: 'newtab', url: 'chrome://newtab', label: 'Home', icon: 'home'},
   {id: 'profiles', url: 'chrome://eg-profiles', label: 'Profiles', icon: 'users'},
@@ -27,6 +28,7 @@ export const RAIL_ROUTES: readonly RailRoute[] = [
   {id: 'extensions', url: 'chrome://extensions', label: 'Extensions', icon: 'puzzle'},
   {id: 'settings', url: 'chrome://settings', label: 'Settings', icon: 'sliders'},
 ];
+// clang-format on
 
 // SVG path data (24 x 24 view box, stroked) of the approved prototype's icons.
 export const RAIL_ICON_PATHS: Readonly<Record<RailIcon, string>> = {

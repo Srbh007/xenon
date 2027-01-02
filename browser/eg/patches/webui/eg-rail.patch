@@ -14,7 +14,7 @@
 +# eg_shared_rail_resources*.h and eg_shared_rail_resources.pak (resource_ids
 +# and eg_webui_paks.gni entries: webui/eg-webui-host.patch).
 +#
-+# A page imports '/eg-shared/rail/eg_shell.js' and adds to its build_webui():
++# A page imports '/eg-shared/rail/eg_page_shell.js' and adds to build_webui():
 +#   ts_deps += [ "//chrome/browser/eg/webui/shared/rail:build_ts" ]
 +#   ts_path_mappings = [ "/eg-shared/rail/*|" + rebase_path(
 +#       "$root_gen_dir/chrome/browser/eg/webui/shared/rail/tsc/*",
@@ -27,18 +27,18 @@
 +  grd_resource_path_prefix = "eg-shared/rail"
 +
 +  ts_files = [
++    "eg_page_shell.html.ts",
++    "eg_page_shell.ts",
 +    "eg_rail.html.ts",
 +    "eg_rail.ts",
 +    "eg_rail_routes.ts",
-+    "eg_shell.html.ts",
-+    "eg_shell.ts",
 +    "eg_toast.html.ts",
 +    "eg_toast.ts",
 +  ]
 +
 +  css_files = [
++    "eg_page_shell.css",
 +    "eg_rail.css",
-+    "eg_shell.css",
 +    "eg_toast.css",
 +  ]
 +
@@ -49,6 +49,211 @@
 +
 +  webui_context_type = "trusted"
 +}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/rail/eg_page_shell.css
+@@ -0,0 +1,110 @@
++/* Copyright 2026 Electro Global. All rights reserved.
++ * Use of this source code is governed by a BSD-style license that can be
++ * found in the LICENSE file. */
++
++/* #css_wrapper_metadata_start
++ * #type=style-lit
++ * #css_wrapper_metadata_end */
++
++/* <eg-page-shell>: the prototype's body (ambient light, rail, main glass
++   panel with radius 24 and 40 px padding). Tokens only. */
++
++:host {
++  /* Why here: the ambient strengths differ by theme (prototype: dark 40, 28,
++     30, 12 %; light 20, 18, 15, 8 %). */
++  --eg-shell-glow-1: 20%;
++  --eg-shell-glow-2: 18%;
++  --eg-shell-glow-3: 15%;
++  --eg-shell-glow-4: 8%;
++  display: block;
++  position: relative;
++  min-height: 100vh;
++  isolation: isolate;
++  color: var(--eg-text);
++  font-family: var(--eg-font-ui);
++  font-size: var(--eg-size-2);
++  line-height: var(--eg-line-height-2);
++}
++
++.ambient {
++  position: fixed;
++  z-index: -1;
++  inset: 0;
++  background:
++      radial-gradient(760px 520px at 8% -8%,
++          color-mix(in srgb, var(--eg-profile-color, var(--eg-accent))
++              var(--eg-shell-glow-1), transparent),
++          transparent 70%),
++      radial-gradient(680px 560px at 96% 4%,
++          color-mix(in srgb, var(--eg-accent-2) var(--eg-shell-glow-2),
++              transparent),
++          transparent 70%),
++      radial-gradient(960px 640px at 62% 118%,
++          color-mix(in srgb, var(--eg-profile-2) var(--eg-shell-glow-3),
++              transparent),
++          transparent 70%),
++      radial-gradient(560px 420px at 38% 48%,
++          color-mix(in srgb, var(--eg-accent) var(--eg-shell-glow-4),
++              transparent),
++          transparent 72%),
++      var(--eg-bg);
++  pointer-events: none;
++}
++
++.frame {
++  display: flex;
++  gap: var(--eg-space-2);
++  min-height: 100vh;
++  padding: var(--eg-space-2);
++  box-sizing: border-box;
++}
++
++.side {
++  position: sticky;
++  top: var(--eg-space-2);
++  flex: none;
++  align-self: flex-start;
++  height: calc(100vh - 2 * var(--eg-space-2));
++}
++
++.g1 {
++  background: var(--eg-glass-1);
++  border: 1px solid var(--eg-border);
++  /* Why one custom property (B6-D14): design/global.css can set
++     --eg-backdrop: none to drop every page blur in one place. */
++  backdrop-filter: var(--eg-backdrop, blur(var(--eg-blur-1)) saturate(140%));
++}
++
++.main {
++  flex: 1;
++  min-width: 0;
++  padding: calc(var(--eg-space-5) + var(--eg-space-4));
++  border-radius: var(--eg-radius-xl);
++  box-sizing: border-box;
++}
++
++@media (prefers-color-scheme: dark) {
++  :host {
++    --eg-shell-glow-1: 40%;
++    --eg-shell-glow-2: 28%;
++    --eg-shell-glow-3: 30%;
++    --eg-shell-glow-4: 12%;
++  }
++}
++
++/* Narrow windows: the rail becomes a row above the page. */
++@media (max-width: 640px) {
++  .frame {
++    flex-direction: column;
++  }
++
++  .side {
++    position: static;
++    align-self: stretch;
++    height: auto;
++  }
++
++  .main {
++    padding: var(--eg-space-5);
++  }
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/rail/eg_page_shell.html.ts
+@@ -0,0 +1,22 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Markup of <eg-page-shell>: ambient layer, rail and the main glass panel.
++
++import {html} from '//resources/lit/v3_0/lit.rollup.js';
++
++import type {EgPageShellElement} from './eg_page_shell.js';
++
++export function getHtml(this: EgPageShellElement) {
++  // clang-format off
++  return html`
++<div class="ambient" aria-hidden="true"></div>
++<div class="frame">
++  <eg-rail class="side" current="${this.current}"></eg-rail>
++  <main class="main g1">
++    <slot></slot>
++  </main>
++</div>`;
++  // clang-format on
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shared/rail/eg_page_shell.ts
+@@ -0,0 +1,64 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// <eg-page-shell current="memory">: the prototype's page shell for every
++// Xenon page (R7, B6-D15): the ambient light behind the whole page (four
++// radial gradients from the profile colour and the accent), the side rail on
++// the left and the main glass panel holding the page (default slot). The
++// shell owns the page's <main> landmark. Served at
++// /eg-shared/rail/eg_page_shell.js. eg-welcome (first run) does not use it.
++
++import './eg_rail.js';
++
++import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
++import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
++
++import {getCss} from './eg_page_shell.css.js';
++import {getHtml} from './eg_page_shell.html.js';
++
++export class EgPageShellElement extends CrLitElement {
++  static get is() {
++    return 'eg-page-shell';
++  }
++
++  static override get styles() {
++    return getCss();
++  }
++
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  static override get properties() {
++    return {
++      current: {type: String},
++      profileColor: {type: String},
++    };
++  }
++
++  // Route id of the page (eg_rail_routes.ts), e.g. 'memory'.
++  accessor current: string = '';
++  // CSS colour of the current profile for the ambient light; '' uses the
++  // accent.
++  accessor profileColor: string = '';
++
++  override updated(changedProperties: PropertyValues<this>) {
++    super.updated(changedProperties);
++    if (changedProperties.has('profileColor')) {
++      if (this.profileColor) {
++        this.style.setProperty('--eg-profile-color', this.profileColor);
++      } else {
++        this.style.removeProperty('--eg-profile-color');
++      }
++    }
++  }
++}
++
++declare global {
++  interface HTMLElementTagNameMap {
++    'eg-page-shell': EgPageShellElement;
++  }
++}
++
++customElements.define(EgPageShellElement.is, EgPageShellElement);
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shared/rail/eg_rail.css
 @@ -0,0 +1,103 @@
@@ -268,7 +473,7 @@
 +customElements.define(EgRailElement.is, EgRailElement);
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shared/rail/eg_rail_routes.ts
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,48 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -289,6 +494,7 @@
 +}
 +
 +// One route per line; the sync test reads these lines.
++// clang-format off
 +export const RAIL_ROUTES: readonly RailRoute[] = [
 +  {id: 'newtab', url: 'chrome://newtab', label: 'Home', icon: 'home'},
 +  {id: 'profiles', url: 'chrome://eg-profiles', label: 'Profiles', icon: 'users'},
@@ -298,6 +504,7 @@
 +  {id: 'extensions', url: 'chrome://extensions', label: 'Extensions', icon: 'puzzle'},
 +  {id: 'settings', url: 'chrome://settings', label: 'Settings', icon: 'sliders'},
 +];
++// clang-format on
 +
 +// SVG path data (24 x 24 view box, stroked) of the approved prototype's icons.
 +export const RAIL_ICON_PATHS: Readonly<Record<RailIcon, string>> = {
@@ -316,217 +523,8 @@
 +      '16h6',
 +};
 --- /dev/null
-+++ b/chrome/browser/eg/webui/shared/rail/eg_shell.css
-@@ -0,0 +1,110 @@
-+/* Copyright 2026 Electro Global. All rights reserved.
-+ * Use of this source code is governed by a BSD-style license that can be
-+ * found in the LICENSE file. */
-+
-+/* #css_wrapper_metadata_start
-+ * #type=style-lit
-+ * #css_wrapper_metadata_end */
-+
-+/* <eg-page-shell>: the prototype's body (ambient light, rail, main glass
-+   panel with radius 24 and 40 px padding). Tokens only. */
-+
-+:host {
-+  /* Why here: the ambient strengths differ by theme (prototype: dark 40, 28,
-+     30, 12 %; light 20, 18, 15, 8 %). */
-+  --eg-shell-glow-1: 20%;
-+  --eg-shell-glow-2: 18%;
-+  --eg-shell-glow-3: 15%;
-+  --eg-shell-glow-4: 8%;
-+  display: block;
-+  position: relative;
-+  min-height: 100vh;
-+  isolation: isolate;
-+  color: var(--eg-text);
-+  font-family: var(--eg-font-ui);
-+  font-size: var(--eg-size-2);
-+  line-height: var(--eg-line-height-2);
-+}
-+
-+.ambient {
-+  position: fixed;
-+  z-index: -1;
-+  inset: 0;
-+  background:
-+      radial-gradient(760px 520px at 8% -8%,
-+          color-mix(in srgb, var(--eg-profile-color, var(--eg-accent))
-+              var(--eg-shell-glow-1), transparent),
-+          transparent 70%),
-+      radial-gradient(680px 560px at 96% 4%,
-+          color-mix(in srgb, var(--eg-accent-2) var(--eg-shell-glow-2),
-+              transparent),
-+          transparent 70%),
-+      radial-gradient(960px 640px at 62% 118%,
-+          color-mix(in srgb, var(--eg-profile-2) var(--eg-shell-glow-3),
-+              transparent),
-+          transparent 70%),
-+      radial-gradient(560px 420px at 38% 48%,
-+          color-mix(in srgb, var(--eg-accent) var(--eg-shell-glow-4),
-+              transparent),
-+          transparent 72%),
-+      var(--eg-bg);
-+  pointer-events: none;
-+}
-+
-+.frame {
-+  display: flex;
-+  gap: var(--eg-space-2);
-+  min-height: 100vh;
-+  padding: var(--eg-space-2);
-+  box-sizing: border-box;
-+}
-+
-+.side {
-+  position: sticky;
-+  top: var(--eg-space-2);
-+  flex: none;
-+  align-self: flex-start;
-+  height: calc(100vh - 2 * var(--eg-space-2));
-+}
-+
-+.g1 {
-+  background: var(--eg-glass-1);
-+  border: 1px solid var(--eg-border);
-+  /* Why one custom property (B6-D14): design/global.css can set
-+     --eg-backdrop: none to drop every page blur in one place. */
-+  backdrop-filter: var(--eg-backdrop, blur(var(--eg-blur-1)) saturate(140%));
-+}
-+
-+.main {
-+  flex: 1;
-+  min-width: 0;
-+  padding: calc(var(--eg-space-5) + var(--eg-space-4));
-+  border-radius: var(--eg-radius-xl);
-+  box-sizing: border-box;
-+}
-+
-+@media (prefers-color-scheme: dark) {
-+  :host {
-+    --eg-shell-glow-1: 40%;
-+    --eg-shell-glow-2: 28%;
-+    --eg-shell-glow-3: 30%;
-+    --eg-shell-glow-4: 12%;
-+  }
-+}
-+
-+/* Narrow windows: the rail becomes a row above the page. */
-+@media (max-width: 640px) {
-+  .frame {
-+    flex-direction: column;
-+  }
-+
-+  .side {
-+    position: static;
-+    align-self: stretch;
-+    height: auto;
-+  }
-+
-+  .main {
-+    padding: var(--eg-space-5);
-+  }
-+}
---- /dev/null
-+++ b/chrome/browser/eg/webui/shared/rail/eg_shell.html.ts
-@@ -0,0 +1,22 @@
-+// Copyright 2026 Electro Global. All rights reserved.
-+// Use of this source code is governed by a BSD-style license that can be
-+// found in the LICENSE file.
-+
-+// Markup of <eg-page-shell>: ambient layer, rail and the main glass panel.
-+
-+import {html} from '//resources/lit/v3_0/lit.rollup.js';
-+
-+import type {EgPageShellElement} from './eg_shell.js';
-+
-+export function getHtml(this: EgPageShellElement) {
-+  // clang-format off
-+  return html`
-+<div class="ambient" aria-hidden="true"></div>
-+<div class="frame">
-+  <eg-rail class="side" current="${this.current}"></eg-rail>
-+  <main class="main g1">
-+    <slot></slot>
-+  </main>
-+</div>`;
-+  // clang-format on
-+}
---- /dev/null
-+++ b/chrome/browser/eg/webui/shared/rail/eg_shell.ts
-@@ -0,0 +1,68 @@
-+// Copyright 2026 Electro Global. All rights reserved.
-+// Use of this source code is governed by a BSD-style license that can be
-+// found in the LICENSE file.
-+
-+// <eg-page-shell current="memory">: the prototype's page shell for every
-+// Xenon page (R7, B6-D15): the ambient light behind the whole page (four
-+// radial gradients from the profile colour and the accent), the side rail on
-+// the left and the main glass panel holding the page (default slot). The
-+// shell owns the page's <main> landmark. Served at
-+// /eg-shared/rail/eg_shell.js. eg-welcome (first run) does not use it.
-+
-+import './eg_rail.js';
-+
-+import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
-+import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
-+
-+import {getCss} from './eg_shell.css.js';
-+import {getHtml} from './eg_shell.html.js';
-+
-+// Why the rule is off here: the file name eg_shell.ts and the tag
-+// eg-page-shell are both fixed by the build 6 contract (B6-D15); pages
-+// import /eg-shared/rail/eg_shell.js.
-+// eslint-disable-next-line @webui-eslint/lit-element-structure
-+export class EgPageShellElement extends CrLitElement {
-+  static get is() {
-+    return 'eg-page-shell';
-+  }
-+
-+  static override get styles() {
-+    return getCss();
-+  }
-+
-+  override render() {
-+    return getHtml.bind(this)();
-+  }
-+
-+  static override get properties() {
-+    return {
-+      current: {type: String},
-+      profileColor: {type: String},
-+    };
-+  }
-+
-+  // Route id of the page (eg_rail_routes.ts), e.g. 'memory'.
-+  accessor current: string = '';
-+  // CSS colour of the current profile for the ambient light; '' uses the
-+  // accent.
-+  accessor profileColor: string = '';
-+
-+  override updated(changedProperties: PropertyValues<this>) {
-+    super.updated(changedProperties);
-+    if (changedProperties.has('profileColor')) {
-+      if (this.profileColor) {
-+        this.style.setProperty('--eg-profile-color', this.profileColor);
-+      } else {
-+        this.style.removeProperty('--eg-profile-color');
-+      }
-+    }
-+  }
-+}
-+
-+declare global {
-+  interface HTMLElementTagNameMap {
-+    'eg-page-shell': EgPageShellElement;
-+  }
-+}
-+
-+customElements.define(EgPageShellElement.is, EgPageShellElement);
---- /dev/null
 +++ b/chrome/browser/eg/webui/shared/rail/eg_toast.css
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,109 @@
 +/* Copyright 2026 Electro Global. All rights reserved.
 + * Use of this source code is governed by a BSD-style license that can be
 + * found in the LICENSE file. */
@@ -594,7 +592,10 @@
 +
 +.action {
 +  flex: none;
++  /* Why 40 px high, not 44: a secondary control inside a 48 px pill (the
++     prototype's toast); it is at least 44 px wide. */
 +  height: var(--eg-control-height);
++  min-width: var(--eg-touch-min);
 +  margin-inline-end: calc(-1 * var(--eg-space-3));
 +  padding: 0 var(--eg-space-4);
 +  border: 0;
@@ -635,7 +636,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shared/rail/eg_toast.html.ts
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,36 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -652,7 +653,10 @@
 +  return html`
 +<div class="region" role="status">
 +  ${this.open_ ? html`
-+    <div class="toast g3">
++    <div class="toast g3" @mouseenter="${this.onToastMouseenter_}"
++        @mouseleave="${this.onToastMouseleave_}"
++        @focusin="${this.onToastFocusin_}"
++        @focusout="${this.onToastFocusout_}">
 +      <span class="badge" aria-hidden="true">
 +        <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
 +            stroke="currentColor" stroke-width="2.5" stroke-linecap="round"
@@ -671,7 +675,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/shared/rail/eg_toast.ts
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,126 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -723,7 +727,7 @@
 +    this.message_ = message;
 +    this.actionLabel_ = actionLabel || '';
 +    this.open_ = true;
-+    this.timer_ = setTimeout(() => this.finish_(false), TOAST_DURATION_MS);
++    this.startTimer_();
 +    return new Promise<boolean>(resolve => {
 +      this.resolve_ = resolve;
 +    });
@@ -743,11 +747,45 @@
 +    this.finish_(true);
 +  }
 +
-+  private finish_(actionClicked: boolean) {
++  // Why (WCAG 2.2.1): the toast stays while the pointer or keyboard focus is
++  // on it, so "Undo" can't vanish mid-reach; the 6 s restart on leave.
++  protected onToastMouseenter_() {
++    this.stopTimer_();
++  }
++
++  protected onToastMouseleave_() {
++    if (!this.shadowRoot.activeElement) {
++      this.startTimer_();
++    }
++  }
++
++  protected onToastFocusin_() {
++    this.stopTimer_();
++  }
++
++  protected onToastFocusout_() {
++    this.startTimer_();
++  }
++
++  private startTimer_() {
++    this.stopTimer_();
++    if (this.open_) {
++      this.timer_ = setTimeout(() => this.finish_(false), TOAST_DURATION_MS);
++    }
++  }
++
++  private stopTimer_() {
 +    if (this.timer_ !== null) {
 +      clearTimeout(this.timer_);
 +      this.timer_ = null;
 +    }
++  }
++
++  // Why no replay of the entry animation when one toast replaces another:
++  // Lit keeps the pill's DOM and only the text changes, which the status
++  // region announces; that is enough.
++  private finish_(actionClicked: boolean) {
++    this.stopTimer_();
 +    this.open_ = false;
 +    const resolve = this.resolve_;
 +    this.resolve_ = null;

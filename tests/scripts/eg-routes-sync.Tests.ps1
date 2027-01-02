@@ -32,6 +32,13 @@ function Get-RouteSyncProblems([string]$CcText, [string]$TsText) {
     $cc = @(Get-CcMenuRoutes $CcText)
     $ts = @(Get-TsRailRoutes $TsText)
     $problems = @()
+    # Why count: an entry the regexes miss would otherwise be skipped silently.
+    $ccAll = [regex]::Matches($CcText, '\{\s*"').Count
+    $ccParsed = [regex]::Matches($CcText, '\{\s*"([^"]*)",\s*"([^"]*)",\s*"([^"]*)",\s*"([^"]*)",\s*"([^"]*)",\s*(true|false)\s*\}').Count
+    if ($ccAll -ne $ccParsed) { $problems += "eg_routes.cc: $ccAll route entries, $ccParsed parsed" }
+    $tsBlock = [regex]::Match($TsText, '(?s)RAIL_ROUTES[^=]*=\s*\[(.*?)\];').Groups[1].Value
+    $tsAll = [regex]::Matches($tsBlock, '\{\s*id:').Count
+    if ($tsAll -ne $ts.Count) { $problems += "eg_rail_routes.ts: $tsAll RAIL_ROUTES entries, $($ts.Count) parsed" }
     if ($cc.Count -eq 0) { $problems += 'eg_routes.cc: no in_menu routes found' }
     if ($ts.Count -eq 0) { $problems += 'eg_rail_routes.ts: no RAIL_ROUTES entries found' }
     $n = [Math]::Max($cc.Count, $ts.Count)
@@ -66,6 +73,10 @@ Describe 'eg-routes-sync' {
     It 'a route dropped from the menu is reported' {
         $bad = $cc.Replace('"Shields", "Shields", "shield", true', '"Shields", "Shields", "shield", false')
         (@(Get-RouteSyncProblems $bad $ts) -join '; ') | Should Match 'item 3: eg_routes.cc has passwords'
+    }
+    It 'an entry in another format is reported' {
+        $bad = $ts.Replace("{id: 'memory', url:", "{id: 'memory',  url:")
+        (@(Get-RouteSyncProblems $cc $bad) -join '; ') | Should Match 'eg_rail_routes.ts: 7 RAIL_ROUTES entries, 6 parsed'
     }
     It 'an icon without a path is reported' {
         $bad = $ts.Replace("  home: 'M3", "  house: 'M3")

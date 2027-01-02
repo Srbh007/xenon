@@ -359,9 +359,9 @@
 +namespace eg::webui {
 +
 +// Adds eg-shared/tokens.css and eg-shared/global.css to `source`, and every
-+// file of rail/ at eg-shared/rail/<file>.js (eg_shell.js, eg_rail.js,
++// file of rail/ at eg-shared/rail/<file>.js (eg_page_shell.js, eg_rail.js,
 +// eg_toast.js and their modules). A page links both CSS files from its .html
-+// before its own script and imports '/eg-shared/rail/eg_shell.js'.
++// before its own script and imports '/eg-shared/rail/eg_page_shell.js'.
 +void AddSharedResources(content::WebUIDataSource* source);
 +
 +}  // namespace eg::webui

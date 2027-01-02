@@ -49,7 +49,7 @@ export class EgToastElement extends CrLitElement {
     this.message_ = message;
     this.actionLabel_ = actionLabel || '';
     this.open_ = true;
-    this.timer_ = setTimeout(() => this.finish_(false), TOAST_DURATION_MS);
+    this.startTimer_();
     return new Promise<boolean>(resolve => {
       this.resolve_ = resolve;
     });
@@ -69,11 +69,45 @@ export class EgToastElement extends CrLitElement {
     this.finish_(true);
   }
 
-  private finish_(actionClicked: boolean) {
+  // Why (WCAG 2.2.1): the toast stays while the pointer or keyboard focus is
+  // on it, so "Undo" can't vanish mid-reach; the 6 s restart on leave.
+  protected onToastMouseenter_() {
+    this.stopTimer_();
+  }
+
+  protected onToastMouseleave_() {
+    if (!this.shadowRoot.activeElement) {
+      this.startTimer_();
+    }
+  }
+
+  protected onToastFocusin_() {
+    this.stopTimer_();
+  }
+
+  protected onToastFocusout_() {
+    this.startTimer_();
+  }
+
+  private startTimer_() {
+    this.stopTimer_();
+    if (this.open_) {
+      this.timer_ = setTimeout(() => this.finish_(false), TOAST_DURATION_MS);
+    }
+  }
+
+  private stopTimer_() {
     if (this.timer_ !== null) {
       clearTimeout(this.timer_);
       this.timer_ = null;
     }
+  }
+
+  // Why no replay of the entry animation when one toast replaces another:
+  // Lit keeps the pill's DOM and only the text changes, which the status
+  // region announces; that is enough.
+  private finish_(actionClicked: boolean) {
+    this.stopTimer_();
     this.open_ = false;
     const resolve = this.resolve_;
     this.resolve_ = null;
