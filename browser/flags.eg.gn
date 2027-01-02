@@ -1,7 +1,5 @@
-# EG build flags, added to Helium's flags.gn.
-# Takes effect when the ad blocker phase's patch lands.
-enable_eg_adblock=true
-# Takes effect when the sync phase's patch lands.
-enable_eg_sync=true
-# Takes effect when the release/update phase's patch lands.
-eg_channel="stable"
+# EG build flags, appended after Helium's flags.gn by scripts/prepare-build-tree.ps1 (-WithEgFlags).
+# Empty since build 6 (docs/waves/build-6.md B6-D20): no patch declares enable_eg_adblock,
+# enable_eg_sync or eg_channel (the ad blocker and sync are always built), and gn runs with
+# --fail-on-unused-args, so undeclared args only break the build. Add an arg here only in the
+# same change as the patch that declares it. See docs/architecture.md section 6.2.

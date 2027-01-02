@@ -1,6 +1,7 @@
 # Xenon · Product requirements (prd.md)
 Version 1 · 30 Dec 2026 · Owner: Electro Global · Planner: Claude Opus 5.5
 Status: Gate 1 approved 30 Dec 2026 (owner approved the plan)
+Build 6 (2 Jan 2027, docs/waves/build-6.md): code written in lanes, not yet built on GitHub or installed. Status per feature in §3.10.
 
 ## 0. Details that matter (the small things the user feels but doesn't see)
 | ID | Detail | Why the user cares | Acceptance criterion |
@@ -15,7 +16,7 @@ Status: Gate 1 approved 30 Dec 2026 (owner approved the plan)
 | DM8 | Copying a link removes tracking junk (`utm_*`, `fbclid`, `gclid`) | Clean links to share on WhatsApp | The copied URL has no tracking parameters; the page still opens |
 | DM9 | A tab with half-typed text never sleeps | No lost form text | A tab with an edited form field is skipped by the budget |
 | DM10 | Passwords fill only after you click the field (never silently) | Fake look-alike pages can't grab passwords unseen | No fill without a user click or keypress |
-| DM11 | On battery, tabs sleep sooner (5 min instead of 15) | Longer laptop battery | The battery rule applies within 1 minute of unplugging |
+| DM11 | On battery, tabs sleep sooner (2 min instead of 5 from build 6; was 5 instead of 15) | Longer laptop battery | The battery rule applies within 1 minute of unplugging |
 | DM12 | Sleeping tabs show a slightly faded icon (only the icon fades; the title text keeps full contrast) | You can see what's live at a glance | The faded state matches the real sleep state |
 | DM13 | Ctrl+Shift+T also brings back closed windows and slept tabs, with scroll position | Mistakes are cheap | The last 25 closed items restore with their scroll position |
 | DM14 | Viewing saved passwords asks for Windows Hello / PIN first | Someone at your desk can't read them | Show, copy and export all ask Windows Hello first |
@@ -101,7 +102,7 @@ A fast, clean Windows browser for the owner (and the team, if Q1 says so). It ru
 ### 3.6 Memory (RAM)
 | ID | Feature | P |
 |---|---|---|
-| F44 | One RAM budget for all profiles (default 1 GB; can change, 512 MB to 8 GB) | 3 |
+| F44 | One RAM budget for all profiles (default 750 MB from build 6, was 1 GB; can change, 512 MB to 8 GB) | 3 |
 | F45 | Least recently used tab sleeps first, across all profiles | 3 |
 | F46 | Never-sleep rules: pinned, audio, call, form text, and a per-tab "keep awake" (DM4, DM9) | 3 |
 | F47 | Hover-wake (DM1) | 3 |
@@ -136,6 +137,26 @@ A fast, clean Windows browser for the owner (and the team, if Q1 says so). It ru
 | F64 | Our own services replace Helium's servers (updates, extension downloads, filter lists) | 1 |
 | F65 | Chrome Web Store extensions install normally | 1 |
 | F66 | "About" shows the Chromium version and days behind Chrome stable | 1 |
+
+### 3.10 Build 6 status (2 Jan 2027; "written" = code in its lane, checked locally, not yet compiled on GitHub or tried on the owner's PC)
+| Feature | Build 6 change | Status |
+|---|---|---|
+| F7 | Own new tab page `chrome://eg-newtab`: greeting with the Google first name, date and time, fakebox search, Google/Bing switch, Shortcuts row (add, edit, drag, remove; max 12), Most visited row (max 8), Profiles / Memory / Shields cards, Xenon-built bar (Gmail, Images, apps grid, profile photo menu) | written |
+| F10 | Google is the default for new and unchosen profiles, Bing second; the user can still change it (owner: "by default I need Google search engine only") | written |
+| F16 | eg-profiles in the page shell with the rail; Google email and photo per profile; "Open all" per group | written |
+| F37 | Shields pill with this tab's blocked count; blocked counter wired and kept per day (week on the NTP and eg-shields) | written |
+| F44 | Budget default 750 MB, awake cap 6 tabs across all profiles | written |
+| F45 | Checks every 10 s and on each tab switch; unfocused windows sleep after 2 min, hidden tabs after 5 | written |
+| F46 | Active tab of every window never sleeps; never-sleep list unchanged | written |
+| F47 | Unchanged | done (build 5) |
+| F48 | eg-memory shows a "Shared (browser, GPU, network)" line apart from per-profile tabs; awake cap control | written |
+| F57–F59 | Unchanged tokens; native views drop blur (solid colours) | written |
+| F60 | Xenon menu button, Shields pill and commands button in the toolbar | written |
+| F61 | Settings → Xenon: "Use my Google account name and photo" (on by default), search engine segment, Start-up / Privacy / Look and feel cards | written |
+| Profiles (F14, F30) | Google name, email and photo per profile read from the profile's own Google cookies (no Chrome sign-in); imported Chrome profiles bring their email and photo from Chrome's local files | written |
+| RAM target | 5 profiles × 12 tabs under 800 MB (limit 900 MB), private working set of all Xenon processes, synthetic pages, median of 3 | not measured yet (after install) |
+
+Cookies from Chrome cannot be imported (app-bound encryption): log in once per profile; Xenon opens Google sign-in with the email pre-filled.
 
 ## 4. Out of scope (parked, with date)
 - Mac, Linux, Android, iPhone builds: parked 30 Dec 2026, revisit after Phase 5.
