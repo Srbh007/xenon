@@ -1,0 +1,253 @@
+/* Copyright 2026 Electro Global. All rights reserved.
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file. */
+
+/* #css_wrapper_metadata_start
+ * #type=style-lit
+ * #css_wrapper_metadata_end */
+
+/* <eg-google-bar>: tokens only (rule W1); every value is a var(--eg-*) from
+   eg-shared/tokens.css, which the document loads. --eg-profile-color is set
+   on the host from the profile's data (google_bar.ts). */
+
+:host {
+  display: block;
+  color: var(--eg-text);
+  font-family: var(--eg-font-ui);
+  font-size: var(--eg-size-1);
+  line-height: var(--eg-line-height-1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--eg-space-2);
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--eg-touch-min);
+  padding: 0 var(--eg-space-2);
+  border-radius: var(--eg-radius-full);
+  color: var(--eg-text);
+  font-size: var(--eg-size-1);
+  text-decoration: none;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.anchor {
+  position: relative;
+}
+
+.icon-btn,
+.avatar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--eg-touch-min);
+  height: var(--eg-touch-min);
+  padding: 0;
+  border: 0;
+  border-radius: var(--eg-radius-full);
+  background: transparent;
+  color: var(--eg-text-muted);
+  cursor: pointer;
+}
+
+.icon-btn:hover,
+.icon-btn[aria-expanded="true"] {
+  background: var(--eg-fill-2);
+}
+
+.dots {
+  width: var(--eg-space-5);
+  height: var(--eg-space-5);
+  fill: currentcolor;
+}
+
+/* 40 px photo in a 2 px ring of the profile colour, centred in a 44 px
+   click target. */
+.photo,
+.initial {
+  width: var(--eg-control-height);
+  height: var(--eg-control-height);
+  border: var(--eg-focus-ring) solid
+      var(--eg-profile-color, var(--eg-border-strong));
+  border-radius: var(--eg-radius-full);
+}
+
+.photo {
+  display: block;
+  object-fit: cover;
+}
+
+.initial {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--eg-profile-color, var(--eg-border-strong));
+  color: var(--eg-on-accent);
+  font-size: var(--eg-size-2);
+  font-weight: var(--eg-weight-strong);
+}
+
+.link:focus-visible,
+.icon-btn:focus-visible,
+.avatar-btn:focus-visible,
+.tile:focus-visible {
+  outline: var(--eg-focus-ring) solid var(--eg-focus);
+  outline-offset: var(--eg-focus-ring);
+}
+
+/* Glass level 3 popover (prototype .g3 r24). */
+.g3 {
+  background: var(--eg-glass-3);
+  border: 1px solid var(--eg-border);
+  border-radius: var(--eg-radius-xl);
+  box-shadow: var(--eg-shadow-md), var(--eg-shadow-inset);
+  backdrop-filter: blur(var(--eg-blur-2));
+}
+
+.popover {
+  position: absolute;
+  top: calc(100% + var(--eg-space-2));
+  right: 0;
+  z-index: 2;
+  padding: var(--eg-space-4);
+  animation: pop-in var(--eg-motion-fast) var(--eg-ease);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, calc(var(--eg-space-7) + var(--eg-space-5)));
+  gap: var(--eg-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 72 px tile: icon above the name. */
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--eg-space-1);
+  height: calc(var(--eg-space-7) + var(--eg-space-5));
+  border-radius: var(--eg-radius-lg);
+  color: var(--eg-text);
+  text-decoration: none;
+}
+
+.tile:hover {
+  background: var(--eg-fill-2);
+}
+
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--eg-space-6);
+  height: var(--eg-space-6);
+  border-radius: var(--eg-radius-sm);
+}
+
+.favicon {
+  display: block;
+  width: var(--eg-space-6);
+  height: var(--eg-space-6);
+}
+
+/* Letter tile, shown only when the favicon database has no icon. */
+.letter {
+  font-size: var(--eg-size-2);
+  font-weight: var(--eg-weight-strong);
+  line-height: 1;
+}
+
+.c1:has(.letter) {
+  background: var(--eg-profile-1);
+  color: var(--eg-on-accent);
+}
+
+.c2:has(.letter) {
+  background: var(--eg-profile-2);
+  color: var(--eg-on-accent);
+}
+
+.c3:has(.letter) {
+  background: var(--eg-profile-3);
+  color: var(--eg-on-accent);
+}
+
+.c4:has(.letter) {
+  background: var(--eg-profile-4);
+  color: var(--eg-on-accent);
+}
+
+.c5:has(.letter) {
+  background: var(--eg-profile-5);
+  color: var(--eg-on-accent);
+}
+
+.c6:has(.letter) {
+  background: var(--eg-profile-6);
+  color: var(--eg-on-accent);
+}
+
+.c7:has(.letter) {
+  background: var(--eg-profile-7);
+  color: var(--eg-on-accent);
+}
+
+.c8:has(.letter) {
+  background: var(--eg-profile-8);
+  color: var(--eg-on-accent);
+}
+
+.c9:has(.letter) {
+  background: var(--eg-profile-9);
+  color: var(--eg-on-accent);
+}
+
+.c10:has(.letter) {
+  background: var(--eg-profile-10);
+  color: var(--eg-on-accent);
+}
+
+.name {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: var(--eg-size-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--eg-space-1)));
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popover {
+    animation: none;
+  }
+}
