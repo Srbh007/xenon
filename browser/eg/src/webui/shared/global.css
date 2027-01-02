@@ -1,0 +1,112 @@
+/* Xenon shared classes for every EG page (chrome://eg-*).
+   Purpose: one look for all pages (build 5: the owner-approved violet look, light and dark).
+   Uses only variables from tokens.css (design rule 1: tokens only).
+   Why: pages stay consistent, and a token change restyles everything.
+   Load order on a page: chrome://resources/css/eg_fonts.css, tokens.css, then this file. */
+
+/* Base */
+html, body { overflow-x: clip; } /* Why: design rule 3, no sideways scroll */
+body {
+  margin: 0;
+  background: var(--eg-bg);
+  color: var(--eg-text);
+  font-family: var(--eg-font-ui);
+  font-size: var(--eg-size-2);
+  line-height: var(--eg-line-height-2);
+  letter-spacing: var(--eg-tracking-2);
+  -webkit-font-smoothing: antialiased;
+}
+*, *::before, *::after { box-sizing: border-box; }
+h1, h2, h3 { color: var(--eg-text); margin: 0 0 var(--eg-space-3); overflow-wrap: anywhere; }
+/* Why four sizes only: 40 display, 20 section, 16 body, 13 labels (owner decision, 31 Dec 2026) */
+h1 { font-size: var(--eg-size-4); line-height: var(--eg-line-height-4); font-weight: var(--eg-weight-display); letter-spacing: var(--eg-tracking-4); }
+h2 { font-size: var(--eg-size-3); line-height: var(--eg-line-height-3); font-weight: var(--eg-weight-strong); letter-spacing: var(--eg-tracking-3); }
+h3 { font-size: var(--eg-size-2); line-height: var(--eg-line-height-2); font-weight: var(--eg-weight-strong); }
+a { color: var(--eg-accent-text); }
+code, kbd, .eg-mono { font-family: var(--eg-font-mono); letter-spacing: var(--eg-tracking-1); }
+.eg-num { font-variant-numeric: tabular-nums; }
+
+/* Layout: one container width (design rule 8 and 10) */
+.eg-page { max-width: var(--eg-page-max); margin: 0 auto; padding: var(--eg-space-6) var(--eg-space-5); }
+.eg-stack > * + * { margin-top: var(--eg-space-4); }
+.eg-row { display: flex; align-items: center; gap: var(--eg-space-4); min-height: var(--eg-row-height); }
+.eg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--eg-size-grid-min)), 1fr)); gap: var(--eg-space-5); }
+
+/* Panel: the one surface style (no cards inside cards, design rule 13) */
+.eg-panel {
+  background: var(--eg-surface);
+  border: 1px solid var(--eg-border);
+  border-radius: var(--eg-radius-xl);
+  box-shadow: var(--eg-shadow-inset), var(--eg-shadow-sm);
+  padding: var(--eg-space-5);
+}
+.eg-muted { color: var(--eg-text-muted); font-size: var(--eg-size-1); line-height: var(--eg-line-height-1); letter-spacing: var(--eg-tracking-1); }
+
+/* Buttons: pill shape; one primary style (design rule 10); every state (design rule 11) */
+.eg-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--eg-space-2);
+  min-height: var(--eg-control-height); min-width: var(--eg-touch-min);
+  padding: 0 var(--eg-space-5);
+  border: 1px solid var(--eg-border-strong); border-radius: var(--eg-radius-full);
+  background: var(--eg-fill-1); color: var(--eg-text);
+  font: inherit; font-size: var(--eg-size-1); font-weight: var(--eg-weight-strong);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform var(--eg-motion-fast) var(--eg-ease), opacity var(--eg-motion-fast) var(--eg-ease); /* Why: design rule 2, only transform and opacity animate */
+}
+.eg-btn:hover { background: var(--eg-fill-3); }
+.eg-btn:active { transform: scale(.97); }
+.eg-btn--primary {
+  min-height: var(--eg-control-height-lg);
+  border-color: transparent;
+  background: var(--eg-accent-gradient);
+  color: var(--eg-on-accent);
+  font-size: var(--eg-size-2);
+  box-shadow: var(--eg-shadow-sm);
+}
+.eg-btn--primary:hover { background: var(--eg-accent-hover); }
+.eg-btn--danger { color: var(--eg-danger); }
+.eg-btn:disabled, .eg-btn[aria-disabled="true"] { opacity: .5; cursor: not-allowed; transform: none; }
+.eg-btn[aria-busy="true"] { cursor: progress; opacity: .8; }
+
+/* Focus: always visible (design rule 4) */
+:focus-visible { outline: var(--eg-focus-ring) solid var(--eg-focus); outline-offset: var(--eg-focus-ring); }
+
+/* Inputs: labelled; error state */
+.eg-field { display: grid; gap: var(--eg-space-1); }
+.eg-label { font-size: var(--eg-size-1); font-weight: var(--eg-weight-strong); }
+.eg-input {
+  min-height: var(--eg-control-height-lg);
+  padding: 0 var(--eg-space-4);
+  border: 1px solid var(--eg-border-strong); border-radius: var(--eg-radius-full);
+  background: var(--eg-well); color: var(--eg-text); font: inherit;
+}
+.eg-input::placeholder { color: var(--eg-text-subtle); }
+.eg-input:focus-visible { border-color: var(--eg-focus); }
+.eg-input[aria-invalid="true"] { border-color: var(--eg-danger); }
+.eg-error { color: var(--eg-danger); font-size: var(--eg-size-1); }
+
+/* Lists: rows with loading, empty and error states (design.md list rule) */
+.eg-list { list-style: none; margin: 0; padding: 0 var(--eg-space-4); background: var(--eg-surface); border: 1px solid var(--eg-border); border-radius: var(--eg-radius-xl); }
+.eg-list > li { display: flex; align-items: center; gap: var(--eg-space-4); min-height: var(--eg-row-height); padding: var(--eg-space-2) 0; }
+.eg-list > li + li { border-top: 1px solid var(--eg-border); }
+.eg-empty, .eg-loading, .eg-failed { padding: var(--eg-space-6); text-align: center; color: var(--eg-text-muted); }
+.eg-failed { color: var(--eg-danger); }
+
+/* Profile dot: the profile's colour (DM3) */
+.eg-profile-dot { inline-size: var(--eg-size-dot); block-size: var(--eg-size-dot); border-radius: var(--eg-radius-full); background: var(--eg-profile-color, var(--eg-accent)); flex: none; }
+
+/* Sleeping state (DM12): only the icon fades; text keeps full contrast (4.5:1) */
+.eg-sleeping { color: var(--eg-sleeping); }
+.eg-sleeping .eg-icon, .eg-sleeping img { opacity: .6; }
+
+/* Meter: RAM use against budget (DM5) */
+.eg-meter { block-size: var(--eg-size-meter); background: var(--eg-fill-3); border-radius: var(--eg-radius-full); overflow: hidden; }
+.eg-meter > span { display: block; block-size: 100%; background: var(--eg-success); transform-origin: left; transition: transform var(--eg-motion-normal) var(--eg-ease); }
+.eg-meter[data-level="high"] > span { background: var(--eg-warning); }
+.eg-meter[data-level="over"] > span { background: var(--eg-danger); }
+
+/* Reduced motion (design rule 5) */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+}

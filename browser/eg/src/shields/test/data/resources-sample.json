@@ -1,0 +1,8 @@
+[
+  {
+    "name": "set-constant.js",
+    "aliases": ["set.js"],
+    "kind": "template",
+    "content": "d2luZG93LmVnU2V0Q29uc3RhbnQgPSBbJ3t7MX19JywgJ3t7Mn19J107"
+  }
+]

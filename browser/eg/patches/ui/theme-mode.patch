@@ -1,0 +1,466 @@
+--- a/chrome/browser/themes/BUILD.gn
++++ b/chrome/browser/themes/BUILD.gn
+@@ -29,6 +29,7 @@
+   ]
+   deps = [
+     "//chrome/browser:browser_process",
++    "//chrome/browser/eg/ui:theme_mode",
+     "//chrome/browser/infobars",
+     "//chrome/browser/new_tab_page/chrome_colors",
+     "//chrome/browser/search/background",
+--- a/chrome/browser/themes/theme_service.h
++++ b/chrome/browser/themes/theme_service.h
+@@ -444,6 +444,10 @@
+ 
+   raw_ptr<Profile> profile_;
+   PrefChangeRegistrar pref_change_registrar_;
++  // EG: watch Local State eg.theme.mode and the profile pref eg.theme.accent
++  // (eg::WatchThemeMode and eg::WatchThemeAccent in Init()).
++  PrefChangeRegistrar eg_theme_mode_registrar_;
++  PrefChangeRegistrar eg_accent_registrar_;
+ 
+   // Cached values of hot theme preferences to avoid repeated PrefService
+   // lookups on UI color and theme queries. Only populated when
+--- a/chrome/browser/themes/theme_service.cc
++++ b/chrome/browser/themes/theme_service.cc
+@@ -34,6 +34,7 @@
+ #include "base/trace_event/trace_event.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/ui/eg_theme_mode.h"
+ #include "chrome/browser/infobars/browser_infobar_manager.h"
+ #include "chrome/browser/infobars/infobar_features.h"
+ #include "chrome/browser/infobars/infobar_spec.h"
+@@ -408,6 +409,34 @@
+ 
+   InitFromPrefs();
+ 
++  // EG (build 5): Local State eg.theme.mode (light, dark or system = match
++  // Windows) is the one switch for every profile's colour scheme; the Xenon
++  // colour mixer and the WebUI pages follow the scheme set here. Why only on
++  // a difference: SetBrowserColorScheme() always repaints every window.
++  eg::WatchThemeMode(
++      eg_theme_mode_registrar_,
++      base::BindRepeating(
++          [](ThemeService* service, eg::ThemeMode mode) {
++            ThemeService::BrowserColorScheme scheme =
++                ThemeService::BrowserColorScheme::kSystem;
++            if (mode == eg::ThemeMode::kLight) {
++              scheme = ThemeService::BrowserColorScheme::kLight;
++            } else if (mode == eg::ThemeMode::kDark) {
++              scheme = ThemeService::BrowserColorScheme::kDark;
++            }
++            if (service->GetBrowserColorScheme() != scheme) {
++              service->SetBrowserColorScheme(scheme);
++            }
++          },
++          base::Unretained(this)));
++  // The profile's accent (eg.theme.accent) travels in the colour provider key
++  // (GetColorProviderKey below); a change repaints this profile's windows.
++  eg::WatchThemeAccent(
++      eg_accent_registrar_, profile_->GetPrefs(),
++      base::BindRepeating(
++          [](ThemeService* service) { service->NotifyThemeChanged(); },
++          base::Unretained(this)));
++
+   // ThemeObserver should be constructed before calling
+   // OnExtensionServiceReady. Otherwise, the ThemeObserver won't be
+   // constructed in time to observe the corresponding events.
+@@ -472,6 +501,9 @@
+ }
+ 
+ void ThemeService::Shutdown() {
++  // EG: no eg.theme.* change may reach a service that is shutting down.
++  eg_theme_mode_registrar_.RemoveAll();
++  eg_accent_registrar_.RemoveAll();
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+   theme_observer_.reset();
+   theme_syncable_service_.reset();
+@@ -794,6 +826,15 @@
+     profile_->GetPrefs()->SetInteger(prefs::kBrowserColorScheme,
+                                      static_cast<int>(color_scheme));
+   }
++  // EG: Chromium's Appearance page and Customize Chrome land here; the choice
++  // goes to eg.theme.mode so every profile follows it (a no-op when the
++  // change came from eg.theme.mode itself).
++  eg::SaveThemeMode(
++      color_scheme == ThemeService::BrowserColorScheme::kLight
++          ? eg::ThemeMode::kLight
++          : (color_scheme == ThemeService::BrowserColorScheme::kDark
++                 ? eg::ThemeMode::kDark
++                 : eg::ThemeMode::kSystem));
+   NotifyThemeChanged();
+ }
+ 
+@@ -894,6 +935,13 @@
+     key.custom_theme = GetThemeSupplier();
+   }
+ 
++  // EG: the accent the user chose for this profile (eg.theme.accent), for the
++  // Xenon colour ids (eg_color_mixer.cc). Incognito and isolated windows keep
++  // the token accent.
++  if (!is_incognito && !is_isolated) {
++    key.eg_accent = eg::GetThemeAccent(*profile_->GetPrefs());
++  }
++
+   return key;
+ }
+ 
+--- a/ui/color/color_provider_key.h
++++ b/ui/color/color_provider_key.h
+@@ -148,6 +148,9 @@
+       nullptr;  // unowned
+   std::optional<SkColor> app_background_color = std::nullopt;
+   size_t system_theme_version = 0;
++  // EG (Xenon): the profile's accent colour (pref eg.theme.accent), read by
++  // the Xenon colour mixer. Nullopt means the design-token accent.
++  std::optional<SkColor> eg_accent = std::nullopt;
+ 
+   // TODO(crbug.com/537023567): Populate the hash and context from
+   // WindowAndroid.
+--- a/ui/color/color_provider_key.cc
++++ b/ui/color/color_provider_key.cc
+@@ -37,23 +37,25 @@
+   return std::tie(color_mode, contrast_mode, forced_colors, system_theme,
+                   frame_type, frame_style, user_color_source, user_color,
+                   scheme_variant, custom_theme, lhs_app_controller,
+-                  app_background_color, system_theme_version, context_hash) ==
++                  app_background_color, system_theme_version, eg_accent,
++                  context_hash) ==
+          std::tie(other.color_mode, other.contrast_mode, other.forced_colors,
+                   other.system_theme, other.frame_type, other.frame_style,
+                   other.user_color_source, other.user_color,
+                   other.scheme_variant, other.custom_theme, rhs_app_controller,
+                   other.app_background_color, other.system_theme_version,
+-                  other.context_hash);
++                  other.eg_accent, other.context_hash);
+ #else
+   return std::tie(color_mode, contrast_mode, forced_colors, system_theme,
+                   frame_type, frame_style, user_color_source, user_color,
+                   scheme_variant, custom_theme, lhs_app_controller,
+-                  app_background_color, system_theme_version) ==
++                  app_background_color, system_theme_version, eg_accent) ==
+          std::tie(other.color_mode, other.contrast_mode, other.forced_colors,
+                   other.system_theme, other.frame_type, other.frame_style,
+                   other.user_color_source, other.user_color,
+                   other.scheme_variant, other.custom_theme, rhs_app_controller,
+-                  other.app_background_color, other.system_theme_version);
++                  other.app_background_color, other.system_theme_version,
++                  other.eg_accent);
+ #endif
+ }
+ 
+@@ -64,23 +66,25 @@
+   return std::tie(color_mode, contrast_mode, forced_colors, system_theme,
+                   frame_type, frame_style, user_color_source, user_color,
+                   scheme_variant, custom_theme, lhs_app_controller,
+-                  app_background_color, system_theme_version, context_hash) <
++                  app_background_color, system_theme_version, eg_accent,
++                  context_hash) <
+          std::tie(other.color_mode, other.contrast_mode, other.forced_colors,
+                   other.system_theme, other.frame_type, other.frame_style,
+                   other.user_color_source, other.user_color,
+                   other.scheme_variant, other.custom_theme, rhs_app_controller,
+                   other.app_background_color, other.system_theme_version,
+-                  other.context_hash);
++                  other.eg_accent, other.context_hash);
+ #else
+   return std::tie(color_mode, contrast_mode, forced_colors, system_theme,
+                   frame_type, frame_style, user_color_source, user_color,
+                   scheme_variant, custom_theme, lhs_app_controller,
+-                  app_background_color, system_theme_version) <
++                  app_background_color, system_theme_version, eg_accent) <
+          std::tie(other.color_mode, other.contrast_mode, other.forced_colors,
+                   other.system_theme, other.frame_type, other.frame_style,
+                   other.user_color_source, other.user_color,
+                   other.scheme_variant, other.custom_theme, rhs_app_controller,
+-                  other.app_background_color, other.system_theme_version);
++                  other.app_background_color, other.system_theme_version,
++                  other.eg_accent);
+ #endif
+ }
+ 
+--- /dev/null
++++ b/chrome/browser/eg/ui/eg_theme_mode.cc
+@@ -0,0 +1,129 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/ui/eg_theme_mode.h"
++
++#include <cstdint>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/pref_change_registrar.h"
++#include "components/prefs/pref_service.h"
++
++namespace eg {
++
++namespace {
++
++// Why a free function: bound with the Local State pointer, it reads the value
++// at call time, so the callback always gets the newest choice.
++void NotifyThemeMode(PrefService* local_state,
++                     const ThemeModeCallback& on_change) {
++  on_change.Run(
++      ParseThemeMode(local_state->GetString(pref_names::kThemeMode)));
++}
++
++}  // namespace
++
++ThemeMode ParseThemeMode(std::string_view value) {
++  if (value == pref_names::kThemeModeLight) {
++    return ThemeMode::kLight;
++  }
++  if (value == pref_names::kThemeModeDark) {
++    return ThemeMode::kDark;
++  }
++  return ThemeMode::kSystem;
++}
++
++void WatchThemeMode(PrefChangeRegistrar& registrar,
++                    ThemeModeCallback on_change) {
++  PrefService* const local_state =
++      g_browser_process ? g_browser_process->local_state() : nullptr;
++  if (!local_state || !local_state->FindPreference(pref_names::kThemeMode)) {
++    return;
++  }
++  // Why Unretained: Local State outlives every profile's ThemeService, which
++  // owns `registrar`; the registrar drops the observer when it is destroyed.
++  base::RepeatingClosure notify =
++      base::BindRepeating(&NotifyThemeMode, base::Unretained(local_state),
++                          std::move(on_change));
++  if (registrar.IsEmpty()) {
++    registrar.Init(local_state);
++  }
++  registrar.Add(pref_names::kThemeMode, notify);
++  if (local_state->HasPrefPath(pref_names::kThemeMode)) {
++    notify.Run();
++  }
++}
++
++std::string_view ThemeModeToString(ThemeMode mode) {
++  switch (mode) {
++    case ThemeMode::kLight:
++      return pref_names::kThemeModeLight;
++    case ThemeMode::kDark:
++      return pref_names::kThemeModeDark;
++    case ThemeMode::kSystem:
++      return pref_names::kThemeModeSystem;
++  }
++  return pref_names::kThemeModeSystem;
++}
++
++void SaveThemeMode(ThemeMode mode) {
++  PrefService* const local_state =
++      g_browser_process ? g_browser_process->local_state() : nullptr;
++  if (!local_state || !local_state->FindPreference(pref_names::kThemeMode)) {
++    return;
++  }
++  const std::string_view value = ThemeModeToString(mode);
++  // Why compare first: the watchers call SetBrowserColorScheme, which saves
++  // back here; an unchanged value ends that loop and keeps "never chosen"
++  // (no pref path) when the default is echoed.
++  if (local_state->GetString(pref_names::kThemeMode) == value) {
++    return;
++  }
++  local_state->SetString(pref_names::kThemeMode, value);
++}
++
++std::optional<SkColor> ParseAccent(std::string_view hex) {
++  if (hex.size() != 7 || hex[0] != '#') {
++    return std::nullopt;
++  }
++  // Why check each digit: HexStringToUInt also takes a "0x" or "+" prefix.
++  for (char c : hex.substr(1)) {
++    if (!base::IsHexDigit(c)) {
++      return std::nullopt;
++    }
++  }
++  uint32_t rgb = 0;
++  if (!base::HexStringToUInt(hex.substr(1), &rgb)) {
++    return std::nullopt;
++  }
++  return SkColorSetRGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
++}
++
++std::optional<SkColor> GetThemeAccent(const PrefService& profile_prefs) {
++  if (!profile_prefs.FindPreference(pref_names::kThemeAccent) ||
++      !profile_prefs.HasPrefPath(pref_names::kThemeAccent)) {
++    return std::nullopt;
++  }
++  return ParseAccent(profile_prefs.GetString(pref_names::kThemeAccent));
++}
++
++void WatchThemeAccent(PrefChangeRegistrar& registrar,
++                      PrefService* profile_prefs,
++                      base::RepeatingClosure on_change) {
++  if (!profile_prefs ||
++      !profile_prefs->FindPreference(pref_names::kThemeAccent)) {
++    return;
++  }
++  if (registrar.IsEmpty()) {
++    registrar.Init(profile_prefs);
++  }
++  registrar.Add(pref_names::kThemeAccent, std::move(on_change));
++}
++
++}  // namespace eg
+--- /dev/null
++++ b/chrome/browser/eg/ui/eg_theme_mode.h
+@@ -0,0 +1,76 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon light, dark or "Match Windows" switch (Local State eg.theme.mode) and
++// the profile's accent colour (profile pref eg.theme.accent).
++// Purpose: one browser-wide mode drives every profile's colour scheme, and
++// each profile's accent reaches the native colours. ThemeService::Init()
++// subscribes through WatchThemeMode() and WatchThemeAccent(); ThemeService's
++// colour provider key carries the accent (ColorProviderKey::eg_accent) to the
++// colour mixer (eg_color_mixer.cc).
++// Why no ThemeService type here: //chrome/browser/themes depends on this
++// target, so it must not depend back on themes.
++
++#ifndef CHROME_BROWSER_EG_UI_EG_THEME_MODE_H_
++#define CHROME_BROWSER_EG_UI_EG_THEME_MODE_H_
++
++#include <optional>
++#include <string_view>
++
++#include "base/functional/callback.h"
++#include "third_party/skia/include/core/SkColor.h"
++
++class PrefChangeRegistrar;
++class PrefService;
++
++namespace eg {
++
++enum class ThemeMode {
++  kSystem,  // Match Windows (the default, architecture 6.1).
++  kLight,
++  kDark,
++};
++
++// "light" and "dark" map to their modes; anything else, including an empty
++// or unknown value, is kSystem, so a bad pref never locks a theme.
++ThemeMode ParseThemeMode(std::string_view value);
++
++using ThemeModeCallback = base::RepeatingCallback<void(ThemeMode)>;
++
++// Runs `on_change` after every change of eg.theme.mode, for as long as
++// `registrar` lives, and once now when the user has chosen a mode (so a
++// profile that loads later matches the others). Why not when the pref was
++// never set: Chromium's own per-profile scheme then stays as it is. Does
++// nothing when there is no Local State or the pref is not registered (tests).
++void WatchThemeMode(PrefChangeRegistrar& registrar,
++                    ThemeModeCallback on_change);
++
++// The pref value for `mode` ("light", "dark" or "system").
++std::string_view ThemeModeToString(ThemeMode mode);
++
++// Writes `mode` to eg.theme.mode when it differs, so a mode picked in
++// Chromium's own Appearance page or Customize Chrome (both call
++// ThemeService::SetBrowserColorScheme) reaches every other profile. Does
++// nothing when there is no Local State or the pref is not registered.
++void SaveThemeMode(ThemeMode mode);
++
++// "#RRGGBB" (case-insensitive) to a colour; nullopt for anything else.
++std::optional<SkColor> ParseAccent(std::string_view hex);
++
++// The accent the user chose for this profile (eg.theme.accent), or nullopt
++// when they never chose one (the token accent applies; the pref default is
++// not used, so the tokens stay the one source of the default look) or the
++// value is malformed.
++std::optional<SkColor> GetThemeAccent(const PrefService& profile_prefs);
++
++// Runs `on_change` after every change of eg.theme.accent in `profile_prefs`,
++// for as long as `registrar` lives. Does nothing when the pref is not
++// registered (tests).
++void WatchThemeAccent(PrefChangeRegistrar& registrar,
++                      PrefService* profile_prefs,
++                      base::RepeatingClosure on_change);
++
++}  // namespace eg
++
++#endif  // CHROME_BROWSER_EG_UI_EG_THEME_MODE_H_
+--- /dev/null
++++ b/chrome/browser/eg/ui/eg_ui_unittest.cc
+@@ -0,0 +1,70 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Tests for the theme mode and accent parsers and the route table
++// (architecture 5.1).
++
++#include <optional>
++#include <set>
++#include <string_view>
++
++#include "chrome/browser/eg/ui/eg_routes.h"
++#include "chrome/browser/eg/ui/eg_theme_mode.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace eg {
++namespace {
++
++TEST(EgThemeModeTest, ParsesKnownValuesAndFallsBackToSystem) {
++  EXPECT_EQ(ParseThemeMode("light"), ThemeMode::kLight);
++  EXPECT_EQ(ParseThemeMode("dark"), ThemeMode::kDark);
++  EXPECT_EQ(ParseThemeMode("system"), ThemeMode::kSystem);
++  // Why: a hand-edited or future value must never lock the browser in a mode.
++  EXPECT_EQ(ParseThemeMode(""), ThemeMode::kSystem);
++  EXPECT_EQ(ParseThemeMode("Dark"), ThemeMode::kSystem);
++  EXPECT_EQ(ParseThemeMode("sepia"), ThemeMode::kSystem);
++}
++
++TEST(EgThemeModeTest, ModeStringRoundTrips) {
++  for (ThemeMode mode :
++       {ThemeMode::kSystem, ThemeMode::kLight, ThemeMode::kDark}) {
++    EXPECT_EQ(ParseThemeMode(ThemeModeToString(mode)), mode);
++  }
++}
++
++TEST(EgThemeModeTest, ParsesAccentHexOnly) {
++  EXPECT_EQ(ParseAccent("#7C3AED"), SkColorSetRGB(0x7C, 0x3A, 0xED));
++  EXPECT_EQ(ParseAccent("#7c3aed"), SkColorSetRGB(0x7C, 0x3A, 0xED));
++  EXPECT_EQ(ParseAccent(""), std::nullopt);
++  EXPECT_EQ(ParseAccent("7C3AED"), std::nullopt);
++  EXPECT_EQ(ParseAccent("#7C3AE"), std::nullopt);
++  EXPECT_EQ(ParseAccent("#+C3AED"), std::nullopt);
++  EXPECT_EQ(ParseAccent("#0x3AED"), std::nullopt);
++}
++
++TEST(EgRoutesTest, IdsAreUniqueAndEveryRouteIsComplete) {
++  std::set<std::string_view> ids;
++  for (const Route& route : GetRoutes()) {
++    EXPECT_TRUE(ids.insert(route.id).second) << route.id;
++    EXPECT_TRUE(route.url.starts_with("chrome://")) << route.id;
++    EXPECT_FALSE(route.title.empty()) << route.id;
++    EXPECT_FALSE(route.label.empty()) << route.id;
++    EXPECT_FALSE(route.icon.empty()) << route.id;
++  }
++  EXPECT_EQ(ids.size(), 10u);
++}
++
++TEST(EgRoutesTest, FindRoute) {
++  const Route* memory = FindRoute("memory");
++  ASSERT_NE(memory, nullptr);
++  EXPECT_EQ(memory->url, "chrome://eg-memory");
++  EXPECT_TRUE(memory->in_menu);
++  const Route* picker = FindRoute("picker");
++  ASSERT_NE(picker, nullptr);
++  EXPECT_FALSE(picker->in_menu);
++  EXPECT_EQ(FindRoute("nope"), nullptr);
++}
++
++}  // namespace
++}  // namespace eg

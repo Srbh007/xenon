@@ -1,0 +1,155 @@
+--- a/chrome/browser/ui/views/tabs/hovercard/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/hovercard/BUILD.gn
+@@ -76,6 +76,7 @@
+     "//chrome/app:generated_resources",
+     "//chrome/app/vector_icons",
+     "//chrome/browser:browser_process",
++    "//chrome/browser/eg/memory:hover_wake",
+     "//chrome/browser/ui:layout_constants",
+     "//chrome/browser/ui:ui_features",
+     "//chrome/browser/ui/browser_window",
+--- a/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.cc
++++ b/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.cc
+@@ -16,6 +16,7 @@
+ #include "base/time/time.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/memory/eg_hover_wake.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+@@ -322,6 +323,20 @@
+       target_tab_observation_.Observe(anchor_target->GetView());
+     }
+     target_tab_ = anchor_target;
++    // EG P3-12 (DM1): a sleeping tab under the mouse starts waking.
++    content::WebContents* eg_hovered = nullptr;
++    if (anchor_target && browser_window_interface_) {
++      TabStripModel* model = browser_window_interface_->GetTabStripModel();
++      for (int i = 0; model && i < model->count(); ++i) {
++        tabs::TabInterface* tab = model->GetTabAtIndex(i);
++        if (tab && tab_strip_->GetTabAnchorView(tab->GetHandle()) ==
++                       anchor_target->GetView()) {
++          eg_hovered = tab->GetContents();
++          break;
++        }
++      }
++    }
++    eg::memory::OnTabHoverChanged(eg_hovered);
+   }
+ 
+   // If there's nothing to attach to then there's no point in creating a card.
+--- /dev/null
++++ b/chrome/browser/eg/memory/eg_hover_wake.cc
+@@ -0,0 +1,84 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon hover-wake; see eg_hover_wake.h.
++
++#include "chrome/browser/eg/memory/eg_hover_wake.h"
++
++#include "base/functional/bind.h"
++#include "base/memory/weak_ptr.h"
++#include "base/no_destructor.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/memory/eg_memory_budget.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/web_contents.h"
++
++namespace eg::memory {
++
++namespace {
++
++// One hover at a time: the mouse is over one tab in one window.
++struct HoverWakeState {
++  HoverWakeState() = default;
++  ~HoverWakeState() = default;
++
++  base::OneShotTimer timer;
++  base::WeakPtr<content::WebContents> target;
++};
++
++HoverWakeState& State() {
++  static base::NoDestructor<HoverWakeState> state;
++  return *state;
++}
++
++// True for a tab that sleeps (discarded) or was restored without loading.
++bool IsAsleep(content::WebContents* contents) {
++  return contents->WasDiscarded() || contents->GetController().NeedsReload();
++}
++
++// Same steps as TabLifecycleUnit::Load(): ask for a reload, then load.
++void WakeIfStillAsleep() {
++  content::WebContents* contents = State().target.get();
++  State().target.reset();
++  if (!contents || !IsAsleep(contents)) {
++    return;
++  }
++  contents->GetController().SetNeedsReload();
++  contents->GetController().LoadIfNecessary();
++}
++
++int HoverWakeMs() {
++  PrefService* local_state =
++      g_browser_process ? g_browser_process->local_state() : nullptr;
++  if (!local_state) {
++    return pref_names::kMemoryHoverWakeMsDefault;
++  }
++  return ClampHoverWakeMs(
++      local_state->GetInteger(pref_names::kMemoryHoverWakeMs));
++}
++
++}  // namespace
++
++void OnTabHoverChanged(content::WebContents* hovered) {
++  HoverWakeState& state = State();
++  state.timer.Stop();
++  state.target.reset();
++  if (!hovered || !IsAsleep(hovered)) {
++    return;
++  }
++  const int ms = HoverWakeMs();
++  if (ms <= 0) {
++    // 0 turns hover-wake off.
++    return;
++  }
++  state.target = hovered->GetWeakPtr();
++  state.timer.Start(FROM_HERE, base::Milliseconds(ms),
++                    base::BindOnce(&WakeIfStillAsleep));
++}
++
++}  // namespace eg::memory
+--- /dev/null
++++ b/chrome/browser/eg/memory/eg_hover_wake.h
+@@ -0,0 +1,24 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon hover-wake (P3-12, DM1): when the mouse rests on a sleeping tab for
++// eg.memory.hover_wake_ms (300 ms), the tab starts loading, so it is ready
++// by the time it is clicked. Fed by TabHoverCardController. UI thread only.
++
++#ifndef CHROME_BROWSER_EG_MEMORY_EG_HOVER_WAKE_H_
++#define CHROME_BROWSER_EG_MEMORY_EG_HOVER_WAKE_H_
++
++namespace content {
++class WebContents;
++}  // namespace content
++
++namespace eg::memory {
++
++// Called when the tab under the mouse changes; `hovered` is null when the
++// mouse leaves the tabs. A pending wake for another tab is cancelled.
++void OnTabHoverChanged(content::WebContents* hovered);
++
++}  // namespace eg::memory
++
++#endif  // CHROME_BROWSER_EG_MEMORY_EG_HOVER_WAKE_H_

@@ -1,0 +1,54 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon RAM meter (P3-16, DM5, F48). "sampler" measures the private memory of
+# every browser process (no views deps); "button" is the toolbar button and
+# takes "saved by sleeping tabs" from the memory policy
+# (//chrome/browser/eg/memory).
+# Why ":button" depends only on the toolbar_button leaf: the toolbar's :impl
+# depends on this target, so depending on :impl or :toolbar would be a cycle.
+source_set("sampler") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_memory_meter.cc",
+    "eg_memory_meter.h",
+  ]
+  public_deps = [
+    "//base",
+    "//services/resource_coordinator/public/cpp/memory_instrumentation",
+  ]
+  deps = [ "//base:i18n" ]
+}
+
+source_set("button") {
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_ram_meter_button.cc",
+    "eg_ram_meter_button.h",
+    "eg_saved_by_sleep.cc",
+    "eg_saved_by_sleep.h",
+  ]
+  public_deps = [
+    ":sampler",
+    "//chrome/browser/ui/views/toolbar:toolbar_button",
+  ]
+  deps = [
+    "//base",
+    "//chrome/browser/eg/memory",
+    "//ui/base/metadata",
+    "//ui/views",
+  ]
+}
+
+# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_memory_meter_unittest.cc" ]
+  deps = [
+    ":sampler",
+    "//base",
+    "//testing/gtest",
+  ]
+}

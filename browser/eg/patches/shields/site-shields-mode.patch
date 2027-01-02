@@ -1,0 +1,385 @@
+--- /dev/null
++++ b/chrome/browser/eg/shields/net/eg_shields_site_mode.cc
+@@ -0,0 +1,139 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/shields/net/eg_shields_site_mode.h"
++
++#include <utility>
++
++#include "base/json/values_util.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++#include "url/origin.h"
++#include "url/scheme_host_port.h"
++#include "url/url_constants.h"
++
++namespace eg::shields {
++
++namespace pn = ::eg::pref_names;
++
++namespace {
++
++// Word the Shields UI uses for strict; accepted so a page never stores it.
++constexpr char kAggressiveAlias[] = "aggressive";
++
++// Drops the entry with the oldest (or a missing) updated_at, so the dict
++// stays within kMaxShieldsSites.
++void RemoveOldestSite(base::DictValue& sites) {
++  std::optional<std::string> oldest_key;
++  std::optional<base::Time> oldest_time;
++  for (const auto [key, value] : sites) {
++    std::optional<base::Time> time;
++    if (const base::DictValue* entry = value.GetIfDict()) {
++      if (const base::Value* updated = entry->Find(kShieldsSiteUpdatedAtKey)) {
++        time = base::ValueToTime(*updated);
++      }
++    }
++    const base::Time when = time.value_or(base::Time());
++    if (!oldest_time || when < *oldest_time) {
++      oldest_time = when;
++      oldest_key = key;
++    }
++  }
++  if (oldest_key) {
++    sites.Remove(*oldest_key);
++  }
++}
++
++}  // namespace
++
++std::string_view ShieldsModeToString(ShieldsMode mode) {
++  switch (mode) {
++    case ShieldsMode::kOff:
++      return pn::kShieldsModeOff;
++    case ShieldsMode::kStandard:
++      return pn::kShieldsModeStandard;
++    case ShieldsMode::kStrict:
++      return pn::kShieldsModeStrict;
++  }
++  return pn::kShieldsModeStandard;
++}
++
++std::optional<ShieldsMode> ShieldsModeFromString(std::string_view value) {
++  if (value == pn::kShieldsModeOff) {
++    return ShieldsMode::kOff;
++  }
++  if (value == pn::kShieldsModeStandard) {
++    return ShieldsMode::kStandard;
++  }
++  if (value == pn::kShieldsModeStrict || value == kAggressiveAlias) {
++    return ShieldsMode::kStrict;
++  }
++  return std::nullopt;
++}
++
++std::string ShieldsSiteKey(const url::Origin& site) {
++  // Why the precursor: a sandboxed frame's opaque origin still belongs to
++  // the site that made it, and its requests follow that site's choice.
++  const url::SchemeHostPort& tuple = site.GetTupleOrPrecursorTupleIfOpaque();
++  if (!tuple.IsValid() || (tuple.scheme() != url::kHttpsScheme &&
++                           tuple.scheme() != url::kHttpScheme)) {
++    return std::string();
++  }
++  return tuple.Serialize();
++}
++
++ShieldsMode GetSiteShieldsMode(const PrefService& prefs,
++                               const url::Origin& site) {
++  const std::string key = ShieldsSiteKey(site);
++  if (key.empty()) {
++    return ShieldsMode::kStandard;
++  }
++  const base::DictValue* entry =
++      prefs.GetDict(pn::kShieldsSites).FindDict(key);
++  if (!entry) {
++    return ShieldsMode::kStandard;
++  }
++  const std::string* mode = entry->FindString(kShieldsSiteModeKey);
++  if (!mode) {
++    return ShieldsMode::kStandard;
++  }
++  return ShieldsModeFromString(*mode).value_or(ShieldsMode::kStandard);
++}
++
++ShieldsMode GetEffectiveShieldsMode(const PrefService& prefs,
++                                    const url::Origin& site) {
++  if (!prefs.GetBoolean(pn::kShieldsEnabled) || ShieldsSiteKey(site).empty()) {
++    return ShieldsMode::kOff;
++  }
++  return GetSiteShieldsMode(prefs, site);
++}
++
++bool SetSiteShieldsMode(PrefService& prefs,
++                        const url::Origin& site,
++                        ShieldsMode mode) {
++  const std::string key = ShieldsSiteKey(site);
++  if (key.empty()) {
++    return false;
++  }
++  ScopedDictPrefUpdate update(&prefs, pn::kShieldsSites);
++  if (mode == ShieldsMode::kStandard) {
++    update->Remove(key);
++    return true;
++  }
++  // Why a cap: every site choice lives in the profile's Preferences file,
++  // which is read at startup; the oldest choice goes first.
++  while (!update->contains(key) && update->size() >= kMaxShieldsSites) {
++    RemoveOldestSite(update.Get());
++  }
++  base::DictValue entry;
++  entry.Set(kShieldsSiteModeKey, ShieldsModeToString(mode));
++  entry.Set(kShieldsSiteUpdatedAtKey, base::TimeToValue(base::Time::Now()));
++  update->Set(key, std::move(entry));
++  return true;
++}
++
++}  // namespace eg::shields
+--- /dev/null
++++ b/chrome/browser/eg/shields/net/eg_shields_site_mode.h
+@@ -0,0 +1,77 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Per-site Shields mode (P3-07). The profile pref eg.shields.sites holds one
++// ShieldsSiteSetting dict per site, keyed by the top-level origin
++// ("https://news.site.in"): {mode, updated_at}. A site with no entry is
++// standard; eg.shields.enabled = false turns Shields off for every site of
++// the profile. The request proxy (P3-06), the cosmetic filters (P3-08), the
++// Shields button (P5-01) and chrome://eg-shields all read and write the
++// setting through these functions only, so the key and value format stay in
++// one place.
++
++#ifndef CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_SITE_MODE_H_
++#define CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_SITE_MODE_H_
++
++#include <cstddef>
++#include <optional>
++#include <string>
++#include <string_view>
++
++class PrefService;
++
++namespace url {
++class Origin;
++}  // namespace url
++
++namespace eg::shields {
++
++enum class ShieldsMode {
++  // Nothing is blocked, no CSP is added, no cosmetic filter runs.
++  kOff,
++  // Third-party requests are checked; first-party ones only by $important
++  // rules, so a site's own scripts and pages keep working.
++  kStandard,
++  // First- and third-party requests are checked, main frames included.
++  kStrict,
++};
++
++// ShieldsSiteSetting dict keys (architecture section 4).
++inline constexpr char kShieldsSiteModeKey[] = "mode";
++inline constexpr char kShieldsSiteUpdatedAtKey[] = "updated_at";
++// Most sites eg.shields.sites keeps; adding one more drops the oldest.
++inline constexpr size_t kMaxShieldsSites = 5000;
++
++// "off", "standard" or "strict" (the stored values, eg_prefs.h).
++std::string_view ShieldsModeToString(ShieldsMode mode);
++// Parses a stored or page-sent value. "aggressive" is read as strict (the
++// word the Shields UI shows); anything else unknown gives nullopt.
++std::optional<ShieldsMode> ShieldsModeFromString(std::string_view value);
++
++// The eg.shields.sites key for `site`: its serialized origin. Opaque
++// origins use their precursor; a site that is not http(s) gives "" (Shields
++// never acts there and nothing is stored for it).
++std::string ShieldsSiteKey(const url::Origin& site);
++
++// The site's own choice, ignoring the master switch: what the Shields button
++// shows. Standard when the site has no entry or a bad one.
++ShieldsMode GetSiteShieldsMode(const PrefService& prefs,
++                               const url::Origin& site);
++
++// The mode that applies to requests whose top-level site is `site`: off when
++// eg.shields.enabled is false or the site is not http(s), else the site's.
++ShieldsMode GetEffectiveShieldsMode(const PrefService& prefs,
++                                    const url::Origin& site);
++
++// Stores the site's choice with updated_at = now. Standard (the default)
++// removes the entry so the dict holds only real choices; past
++// kMaxShieldsSites entries the oldest is dropped. Returns false and
++// stores nothing for a site that is not http(s).
++bool SetSiteShieldsMode(PrefService& prefs,
++                        const url::Origin& site,
++                        ShieldsMode mode);
++
++}  // namespace eg::shields
++
++#endif  // CHROME_BROWSER_EG_SHIELDS_NET_EG_SHIELDS_SITE_MODE_H_
+--- /dev/null
++++ b/chrome/browser/eg/shields/net/eg_shields_site_mode_unittest.cc
+@@ -0,0 +1,160 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Tests for the per-site Shields mode (P3-07): parsing, the site key, the
++// master switch and how eg.shields.sites is written.
++
++#include "chrome/browser/eg/shields/net/eg_shields_site_mode.h"
++
++#include <optional>
++#include <utility>
++
++#include "base/json/values_util.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/pref_registry_simple.h"
++#include "components/prefs/testing_pref_service.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "url/gurl.h"
++#include "url/origin.h"
++
++namespace eg::shields {
++
++namespace {
++
++namespace pn = ::eg::pref_names;
++
++url::Origin Site(const char* spec) {
++  return url::Origin::Create(GURL(spec));
++}
++
++class EgShieldsSiteModeTest : public testing::Test {
++ protected:
++  EgShieldsSiteModeTest() {
++    // Why register here: the profile registration lives in eg_prefs.cc with
++    // other profile prefs; these two are all this code reads.
++    prefs_.registry()->RegisterBooleanPref(pn::kShieldsEnabled, true);
++    prefs_.registry()->RegisterDictionaryPref(pn::kShieldsSites);
++  }
++
++  TestingPrefServiceSimple prefs_;
++};
++
++}  // namespace
++
++TEST(EgShieldsModeStringTest, RoundTripsAndAliases) {
++  for (ShieldsMode mode :
++       {ShieldsMode::kOff, ShieldsMode::kStandard, ShieldsMode::kStrict}) {
++    EXPECT_EQ(mode, ShieldsModeFromString(ShieldsModeToString(mode)));
++  }
++  EXPECT_EQ(ShieldsMode::kStrict, ShieldsModeFromString("aggressive"));
++  EXPECT_EQ(std::nullopt, ShieldsModeFromString("Strict"));
++  EXPECT_EQ(std::nullopt, ShieldsModeFromString(""));
++}
++
++TEST(EgShieldsSiteKeyTest, OriginOnlyForHttp) {
++  EXPECT_EQ("https://news.site.in",
++            ShieldsSiteKey(Site("https://news.site.in/a?b")));
++  EXPECT_EQ("http://site.in:8080",
++            ShieldsSiteKey(Site("http://site.in:8080/")));
++  EXPECT_EQ("", ShieldsSiteKey(Site("chrome://settings")));
++  EXPECT_EQ("", ShieldsSiteKey(url::Origin()));
++  // A sandboxed frame follows the site that made it.
++  const url::Origin sandboxed =
++      Site("https://site.in/").DeriveNewOpaqueOrigin();
++  EXPECT_EQ("https://site.in", ShieldsSiteKey(sandboxed));
++}
++
++TEST_F(EgShieldsSiteModeTest, DefaultsToStandard) {
++  EXPECT_EQ(ShieldsMode::kStandard,
++            GetSiteShieldsMode(prefs_, Site("https://site.in")));
++  EXPECT_EQ(ShieldsMode::kStandard,
++            GetEffectiveShieldsMode(prefs_, Site("https://site.in")));
++}
++
++TEST_F(EgShieldsSiteModeTest, SetAndReadBack) {
++  const url::Origin site = Site("https://site.in/page");
++  EXPECT_TRUE(SetSiteShieldsMode(prefs_, site, ShieldsMode::kOff));
++  EXPECT_EQ(ShieldsMode::kOff, GetSiteShieldsMode(prefs_, site));
++  EXPECT_EQ(ShieldsMode::kOff, GetEffectiveShieldsMode(prefs_, site));
++
++  const base::DictValue* entry =
++      prefs_.GetDict(pn::kShieldsSites).FindDict("https://site.in");
++  ASSERT_TRUE(entry);
++  EXPECT_EQ("off", *entry->FindString(kShieldsSiteModeKey));
++  EXPECT_TRUE(entry->Find(kShieldsSiteUpdatedAtKey));
++
++  EXPECT_TRUE(SetSiteShieldsMode(prefs_, site, ShieldsMode::kStrict));
++  EXPECT_EQ(ShieldsMode::kStrict, GetSiteShieldsMode(prefs_, site));
++  // Other sites keep the default.
++  EXPECT_EQ(ShieldsMode::kStandard,
++            GetSiteShieldsMode(prefs_, Site("https://other.in")));
++}
++
++TEST_F(EgShieldsSiteModeTest, StandardRemovesTheEntry) {
++  const url::Origin site = Site("https://site.in");
++  SetSiteShieldsMode(prefs_, site, ShieldsMode::kStrict);
++  EXPECT_TRUE(SetSiteShieldsMode(prefs_, site, ShieldsMode::kStandard));
++  EXPECT_TRUE(prefs_.GetDict(pn::kShieldsSites).empty());
++}
++
++TEST_F(EgShieldsSiteModeTest, NonHttpSiteIsNeverStoredAndIsOff) {
++  const url::Origin site = Site("chrome://newtab");
++  EXPECT_FALSE(SetSiteShieldsMode(prefs_, site, ShieldsMode::kStrict));
++  EXPECT_TRUE(prefs_.GetDict(pn::kShieldsSites).empty());
++  EXPECT_EQ(ShieldsMode::kOff, GetEffectiveShieldsMode(prefs_, site));
++}
++
++TEST_F(EgShieldsSiteModeTest, MasterSwitchTurnsEverySiteOff) {
++  const url::Origin site = Site("https://site.in");
++  SetSiteShieldsMode(prefs_, site, ShieldsMode::kStrict);
++  prefs_.SetBoolean(pn::kShieldsEnabled, false);
++  EXPECT_EQ(ShieldsMode::kOff, GetEffectiveShieldsMode(prefs_, site));
++  // The button still shows the site's own choice.
++  EXPECT_EQ(ShieldsMode::kStrict, GetSiteShieldsMode(prefs_, site));
++}
++
++TEST_F(EgShieldsSiteModeTest, BadEntriesReadAsStandard) {
++  base::DictValue sites;
++  sites.Set("https://a.in", "strict");  // not a dict
++  base::DictValue bad_mode;
++  bad_mode.Set(kShieldsSiteModeKey, "loud");
++  sites.Set("https://b.in", std::move(bad_mode));
++  prefs_.SetDict(pn::kShieldsSites, std::move(sites));
++  EXPECT_EQ(ShieldsMode::kStandard,
++            GetSiteShieldsMode(prefs_, Site("https://a.in")));
++  EXPECT_EQ(ShieldsMode::kStandard,
++            GetSiteShieldsMode(prefs_, Site("https://b.in")));
++}
++
++TEST_F(EgShieldsSiteModeTest, CapDropsTheOldestSite) {
++  base::DictValue sites;
++  for (size_t i = 0; i < kMaxShieldsSites; ++i) {
++    base::DictValue entry;
++    entry.Set(kShieldsSiteModeKey, "off");
++    entry.Set(kShieldsSiteUpdatedAtKey,
++              base::TimeToValue(base::Time::FromSecondsSinceUnixEpoch(
++                  1000000 + static_cast<double>(i))));
++    sites.Set("https://s" + base::NumberToString(i) + ".in", std::move(entry));
++  }
++  prefs_.SetDict(pn::kShieldsSites, std::move(sites));
++
++  EXPECT_TRUE(SetSiteShieldsMode(prefs_, Site("https://new.in"),
++                                 ShieldsMode::kStrict));
++  const base::DictValue& stored = prefs_.GetDict(pn::kShieldsSites);
++  EXPECT_EQ(kMaxShieldsSites, stored.size());
++  EXPECT_FALSE(stored.contains("https://s0.in"));
++  EXPECT_TRUE(stored.contains("https://s1.in"));
++  EXPECT_TRUE(stored.contains("https://new.in"));
++
++  // Changing a site already stored drops nothing.
++  EXPECT_TRUE(SetSiteShieldsMode(prefs_, Site("https://s1.in"),
++                                 ShieldsMode::kStrict));
++  EXPECT_EQ(kMaxShieldsSites, prefs_.GetDict(pn::kShieldsSites).size());
++  EXPECT_TRUE(prefs_.GetDict(pn::kShieldsSites).contains("https://s2.in"));
++}
++
++}  // namespace eg::shields

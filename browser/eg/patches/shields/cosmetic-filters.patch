@@ -1,0 +1,1597 @@
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1493,6 +1493,10 @@
+     "//ui/webui/tracked_element",
+   ]
+ 
++  # Xenon (P3-08): the cosmetic filter host, bound in
++  # chrome_browser_interface_binders.cc.
++  deps += [ "//chrome/browser/eg/shields/cosmetic:browser" ]
++
+   if (enable_webui_ntp) {
+     deps += [
+       "//chrome/browser/new_tab_page",
+--- a/chrome/browser/chrome_browser_interface_binders.cc
++++ b/chrome/browser/chrome_browser_interface_binders.cc
+@@ -14,6 +14,7 @@
+ #include "chrome/browser/accessibility/accessibility_labels_service_factory.h"
+ #include "chrome/browser/actor/actor_script_tool_receiver.h"
+ #include "chrome/browser/buildflags.h"
++#include "chrome/browser/eg/shields/cosmetic/eg_cosmetic_filters_host.h"
+ #include "chrome/browser/glic/host/glic_page_handler.h"
+ #include "chrome/browser/glic/host/guest_util.h"
+ #include "chrome/browser/glic/public/features.h"
+@@ -468,6 +469,10 @@
+   }
+   map->Add<image_annotation::mojom::Annotator>(&BindImageAnnotator);
+ 
++  // Xenon (P3-08): cosmetic filters and scriptlets for the frame's document.
++  map->Add<eg::mojom::EgCosmeticFilters>(
++      &eg::shields::EgCosmeticFiltersHost::Bind);
++
+   map->Add<blink::mojom::ScriptToolHost>(
+       &actor::ActorScriptToolReceiver::Create);
+ 
+--- a/chrome/browser/chrome_content_browser_client_binder_policies.cc
++++ b/chrome/browser/chrome_content_browser_client_binder_policies.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/chrome_content_browser_client_binder_policies.h"
+ 
++#include "chrome/browser/eg/shields/cosmetic/eg_cosmetic_filters.mojom.h"
+ #include "chrome/browser/ui/webui/bluetooth_internals/bluetooth_internals.mojom.h"
+ #include "components/autofill/content/common/mojom/autofill_driver.mojom.h"
+ #include "components/page_load_metrics/common/page_load_metrics.mojom.h"
+@@ -27,6 +28,12 @@
+   // policy for interfaces registered by WebUI.
+   policy_map.SetNonAssociatedPolicy<::mojom::BluetoothInternalsHandler>(
+       content::MojoBinderNonAssociatedPolicy::kUnexpected);
++
++  // Xenon (P3-08): the cosmetic agent calls this interface synchronously
++  // while a document is created, so deferring it would hang a prerendered
++  // page. It only reads ad-block rules, so it is safe to grant.
++  policy_map.SetNonAssociatedPolicy<eg::mojom::EgCosmeticFilters>(
++      content::MojoBinderNonAssociatedPolicy::kGrant);
+ }
+ 
+ // Registers policies for channel-associated interfaces registered in
+--- a/chrome/renderer/BUILD.gn
++++ b/chrome/renderer/BUILD.gn
+@@ -138,6 +138,9 @@
+     "//chrome/common/request_header_integrity:buildflags",
+     "//chrome/common/search:mojo_bindings",
+     "//chrome/renderer/actor",
++
++    # Xenon (P3-08): cosmetic filters and scriptlets agent.
++    "//chrome/browser/eg/shields/cosmetic:renderer",
+     "//chrome/services/speech/buildflags",
+     "//components/actor/core:features",
+     "//components/actor/core:task_id",
+--- a/chrome/renderer/chrome_content_renderer_client.cc
++++ b/chrome/renderer/chrome_content_renderer_client.cc
+@@ -32,6 +32,7 @@
+ #include "base/values.h"
+ #include "build/branding_buildflags.h"
+ #include "build/build_config.h"
++#include "chrome/browser/eg/shields/cosmetic/eg_cosmetic_filters_agent.h"
+ #include "chrome/common/buildflags.h"
+ #include "chrome/common/channel_info.h"
+ #include "chrome/common/chrome_content_client.h"
+@@ -656,6 +657,8 @@
+   service_manager::BinderRegistry* registry = render_frame_observer->registry();
+ 
+   new prerender::NoStatePrefetchRenderFrameObserver(render_frame);
++  // Xenon (P3-08): cosmetic filters and scriptlets; owned by `render_frame`.
++  new eg::shields::EgCosmeticFiltersAgent(render_frame);
+ 
+   auto content_settings_delegate =
+       std::make_unique<ChromeContentSettingsAgentDelegate>(render_frame);
+--- /dev/null
++++ b/chrome/browser/eg/shields/cosmetic/BUILD.gn
+@@ -0,0 +1,94 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# Xenon cosmetic filters and scriptlets (P3-08). "browser" answers from the
++# browser-wide EgAdblockService (bound in chrome_browser_interface_binders.cc);
++# "renderer" is the frame agent ChromeContentRendererClient creates. Why
++# renderer code under chrome/browser/eg: every EG source ships from
++# browser/eg/src into chrome/browser/eg (tests/scripts/eg-src-sync.Tests.ps1).
++
++import("//mojo/public/tools/bindings/mojom.gni")
++
++mojom("mojom") {
++  sources = [ "eg_cosmetic_filters.mojom" ]
++}
++
++# Pure logic (JSON, CSS, site mode), so the unit test needs no browser.
++source_set("resources") {
++  visibility = [ ":*" ]
++  sources = [
++    "eg_cosmetic_resources.cc",
++    "eg_cosmetic_resources.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [ "//url" ]
++}
++
++source_set("browser") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_cosmetic_filters_host.cc",
++    "eg_cosmetic_filters_host.h",
++  ]
++  public_deps = [
++    ":mojom",
++    "//content/public/browser",
++    "//mojo/public/cpp/bindings",
++  ]
++  deps = [
++    ":resources",
++    "//base",
++    "//chrome/browser/eg/prefs",
++    "//chrome/browser/eg/shields:service",
++    "//components/prefs",
++    "//components/user_prefs",
++    "//url",
++  ]
++}
++
++source_set("renderer") {
++  # Why: only chrome/renderer creates the agent.
++  visibility = [ "//chrome/renderer/*" ]
++  sources = [
++    "eg_cosmetic_filters_agent.cc",
++    "eg_cosmetic_filters_agent.h",
++  ]
++  public_deps = [
++    ":mojom",
++    "//base",
++    "//content/public/renderer",
++    "//mojo/public/cpp/bindings",
++  ]
++  deps = [
++    ":resources",
++
++    # Why: chrome_isolated_world_ids.h (the DOM-change observer's world).
++    "//chrome/common",
++    "//third_party/blink/public:blink",
++    "//url",
++  ]
++}
++
++# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
++source_set("unit_tests") {
++  testonly = true
++  sources = [ "eg_cosmetic_resources_unittest.cc" ]
++  deps = [
++    ":resources",
++    "//base",
++    "//testing/gtest",
++    "//url",
++  ]
++}
++
++# Why: names every EG Shields test target, so gn loads shields/test/BUILD.gn
++# and quick-check compiles the tests with the rest of //chrome/browser/eg.
++group("all_unit_tests") {
++  testonly = true
++  deps = [
++    ":unit_tests",
++    "//chrome/browser/eg/shields/test:unit_tests",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/shields/cosmetic/eg_cosmetic_filters.mojom
+@@ -0,0 +1,32 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon cosmetic filters (P3-08): the renderer agent asks the browser-wide
++// ad-block engine (EgAdblockService) what to hide and which scriptlets to
++// run for its document. Document-scoped (a content::DocumentService bound
++// through the frame's BrowserInterfaceBroker in
++// chrome_browser_interface_binders.cc). The browser uses its own committed
++// URL of the document and of the top frame, never a URL from the renderer.
++
++module eg.mojom;
++
++interface EgCosmeticFilters {
++  // Cosmetic resources for this document: adblock-rust's
++  // UrlSpecificResources as JSON. Empty when Shields are off for the top
++  // site, or at once (without waiting) while the engine is loading or
++  // rebuilding. Why [Sync]: scriptlets must run before the page's own
++  // scripts, so the agent waits for this answer when the document element
++  // is created (as Brave's cosmetic filters do); the browser never makes it
++  // wait behind a list compile.
++  [Sync]
++  GetCosmeticResources() => (string resources_json);
++
++  // Generic hide selectors for a batch of the page's classes and ids, minus
++  // the page's exceptions (kept in the browser). Asynchronous: generic rules
++  // apply after the DOM exists. At most 1000 classes and 1000 ids of at most
++  // 256 bytes each, 64 KB in all, and one batch at a time; the browser drops
++  // what is past these limits and answers an overlapping batch with nothing.
++  GetHiddenClassIdSelectors(array<string> classes, array<string> ids)
++      => (array<string> selectors);
++};
+--- /dev/null
++++ b/chrome/browser/eg/shields/cosmetic/eg_cosmetic_resources.h
+@@ -0,0 +1,102 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon cosmetic filters (P3-08), pure logic shared by the browser host, the
++// renderer agent and the unit tests: reads adblock-rust's
++// UrlSpecificResources JSON, turns hide selectors into one user stylesheet,
++// caps the class and id batches a page sends, and reads the per-site Shields
++// mode (ShieldsSiteSetting, architecture section 4.1). No browser, renderer
++// or Rust dependency.
++
++#ifndef CHROME_BROWSER_EG_SHIELDS_COSMETIC_EG_COSMETIC_RESOURCES_H_
++#define CHROME_BROWSER_EG_SHIELDS_COSMETIC_EG_COSMETIC_RESOURCES_H_
++
++#include <deque>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/values.h"
++
++class GURL;
++
++namespace eg::shields {
++
++// Caps so a huge list or page cannot stall the renderer or the browser. Why
++// these numbers: EasyList + uBO give a few thousand selectors for the
++// busiest sites; real class and id names are far below 256 bytes; a page
++// walk over more than 5000 elements finds no new ad classes.
++inline constexpr size_t kMaxHideSelectors = 20000;
++inline constexpr size_t kMaxClassIdQueryElements = 5000;
++// One GetHiddenClassIdSelectors() batch: at most 1000 classes and 1000 ids,
++// each at most 256 bytes, at most 64 KB in all.
++inline constexpr size_t kMaxClassIdBatch = 1000;
++inline constexpr size_t kMaxClassIdNameBytes = 256;
++inline constexpr size_t kMaxClassIdBatchBytes = 64 * 1024;
++
++// The cosmetic work for one document.
++struct EgCosmeticResources {
++  EgCosmeticResources();
++  EgCosmeticResources(const EgCosmeticResources&);
++  EgCosmeticResources& operator=(const EgCosmeticResources&);
++  EgCosmeticResources(EgCosmeticResources&&);
++  EgCosmeticResources& operator=(EgCosmeticResources&&);
++  ~EgCosmeticResources();
++
++  // Selectors to hide (##selector).
++  std::vector<std::string> hide_selectors;
++  // Full CSS rules from procedural filters that are plain CSS
++  // (##selector:style(...) and ##selector:remove()).
++  std::vector<std::string> style_rules;
++  // Generic selectors the page excepts (#@#selector). Used by the browser
++  // host only; the renderer never sends them back.
++  std::vector<std::string> exceptions;
++  // Scriptlets (##+js(...)) as one script for the page's main world.
++  std::string injected_script;
++  // $generichide: skip the generic class and id rules.
++  bool generichide = false;
++};
++
++// Parses the engine's UrlCosmeticResources() JSON. Returns nullopt for an
++// empty or malformed string. Procedural filters that need script (for
++// example :has-text) are skipped; plain-CSS ones become `style_rules`, with
++// !important on every declaration of a style().
++std::optional<EgCosmeticResources> ParseCosmeticResources(
++    std::string_view json);
++
++// True for a selector that is safe to paste into a stylesheet: no braces or
++// semicolon, no comment start, no trailing backslash, and balanced
++// parentheses, brackets and quotes.
++bool IsSafeSelector(std::string_view selector);
++
++// One CSS rule per selector, so one selector Blink cannot parse does not
++// drop the rest. Unsafe selectors are skipped. Empty when nothing to hide.
++std::string BuildHideStylesheet(const std::vector<std::string>& selectors,
++                                const std::vector<std::string>& style_rules);
++
++// Takes the next batch from the front of `classes` and `ids` (queues of
++// names not sent before): names that are empty or longer than
++// kMaxClassIdNameBytes are dropped; at most kMaxClassIdBatch of each and
++// kMaxClassIdBatchBytes in all are taken; the rest stay queued.
++void TakeClassIdBatch(std::deque<std::string>& classes,
++                      std::deque<std::string>& ids,
++                      std::vector<std::string>& out_classes,
++                      std::vector<std::string>& out_ids);
++
++// The browser's check of one batch from a renderer: the same limits as
++// TakeClassIdBatch(); anything past them is dropped.
++void CapClassIdBatch(std::vector<std::string>& classes,
++                     std::vector<std::string>& ids);
++
++// True when cosmetic filtering should run for a document whose top-level
++// site is `top_url`: Shields `enabled` and the site's mode in `sites`
++// (eg.shields.sites, keyed by serialized origin) is not "off".
++bool ShouldFilterSite(bool enabled,
++                      const base::DictValue& sites,
++                      const GURL& top_url);
++
++}  // namespace eg::shields
++
++#endif  // CHROME_BROWSER_EG_SHIELDS_COSMETIC_EG_COSMETIC_RESOURCES_H_
+--- /dev/null
++++ b/chrome/browser/eg/shields/cosmetic/eg_cosmetic_resources.cc
+@@ -0,0 +1,326 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/shields/cosmetic/eg_cosmetic_resources.h"
++
++#include <utility>
++
++#include "base/json/json_reader.h"
++#include "base/strings/string_util.h"
++#include "url/gurl.h"
++#include "url/origin.h"
++
++namespace eg::shields {
++
++namespace {
++
++// Keys of adblock-rust's UrlSpecificResources (cosmetic_filter_cache.rs).
++constexpr char kHideSelectorsKey[] = "hide_selectors";
++constexpr char kProceduralActionsKey[] = "procedural_actions";
++constexpr char kExceptionsKey[] = "exceptions";
++constexpr char kInjectedScriptKey[] = "injected_script";
++constexpr char kGenerichideKey[] = "generichide";
++
++// ShieldsSiteSetting (architecture section 4.1).
++constexpr char kSiteModeKey[] = "mode";
++constexpr char kSiteModeOff[] = "off";
++
++constexpr char kImportant[] = "!important";
++
++// Why one scanner for selectors and declarations: both are pasted into our
++// stylesheet, so a comment start, a trailing backslash or an unbalanced
++// bracket or quote could swallow or break the rules after it.
++// `forbidden` lists characters not allowed outside quotes.
++bool IsBalancedCss(std::string_view text, std::string_view forbidden) {
++  if (text.empty() || text.find("/*") != std::string_view::npos) {
++    return false;
++  }
++  char quote = 0;
++  int parens = 0;
++  int brackets = 0;
++  for (size_t i = 0; i < text.size(); ++i) {
++    const char c = text[i];
++    if (c == '\\') {
++      if (i + 1 == text.size()) {
++        return false;  // Trailing backslash escapes what we append.
++      }
++      ++i;
++      continue;
++    }
++    if (quote) {
++      if (c == quote) {
++        quote = 0;
++      }
++      continue;
++    }
++    if (c == '"' || c == '\'') {
++      quote = c;
++    } else if (c == '(') {
++      ++parens;
++    } else if (c == ')') {
++      if (--parens < 0) {
++        return false;
++      }
++    } else if (c == '[') {
++      ++brackets;
++    } else if (c == ']') {
++      if (--brackets < 0) {
++        return false;
++      }
++    } else if (forbidden.find(c) != std::string_view::npos) {
++      return false;
++    }
++  }
++  return !quote && parens == 0 && brackets == 0;
++}
++
++// Adds !important to each declaration of a style() argument, so the page's
++// own !important rules cannot undo it. Splits on ';' outside quotes and
++// parentheses. Returns "" when the text is unsafe.
++std::string ImportantDeclarations(std::string_view style) {
++  if (!IsBalancedCss(style, "{}")) {
++    return std::string();
++  }
++  std::vector<std::string_view> parts;
++  char quote = 0;
++  int parens = 0;
++  size_t start = 0;
++  for (size_t i = 0; i < style.size(); ++i) {
++    const char c = style[i];
++    if (c == '\\') {
++      ++i;
++    } else if (quote) {
++      quote = c == quote ? 0 : quote;
++    } else if (c == '"' || c == '\'') {
++      quote = c;
++    } else if (c == '(') {
++      ++parens;
++    } else if (c == ')') {
++      --parens;
++    } else if (c == ';' && parens == 0) {
++      parts.push_back(style.substr(start, i - start));
++      start = i + 1;
++    }
++  }
++  parts.push_back(style.substr(start));
++  std::string out;
++  for (std::string_view part : parts) {
++    const std::string_view decl =
++        base::TrimWhitespaceASCII(part, base::TRIM_ALL);
++    if (decl.empty()) {
++      continue;
++    }
++    if (!out.empty()) {
++      out += ";";
++    }
++    out += decl;
++    if (!base::EndsWith(decl, kImportant,
++                        base::CompareCase::INSENSITIVE_ASCII)) {
++      out += " ";
++      out += kImportant;
++    }
++  }
++  return out;
++}
++
++void AppendStrings(const base::ListValue* list,
++                   size_t cap,
++                   std::vector<std::string>& out) {
++  if (!list) {
++    return;
++  }
++  for (const base::Value& value : *list) {
++    if (out.size() >= cap) {
++      return;
++    }
++    const std::string* text = value.GetIfString();
++    if (text && !text->empty()) {
++      out.push_back(*text);
++    }
++  }
++}
++
++// Turns one procedural filter (adblock-rust ProceduralOrActionFilter as
++// JSON) into a CSS rule when it is plain CSS: a single css-selector step and
++// no action, style() or remove(). Returns "" for anything that needs script.
++std::string ProceduralToCssRule(std::string_view json) {
++  std::optional<base::DictValue> filter =
++      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
++  if (!filter) {
++    return std::string();
++  }
++  const base::ListValue* steps = filter->FindList("selector");
++  if (!steps || steps->size() != 1 || !steps->front().is_dict()) {
++    return std::string();
++  }
++  const base::DictValue& step = steps->front().GetDict();
++  const std::string* type = step.FindString("type");
++  const std::string* selector = step.FindString("arg");
++  if (!type || *type != "css-selector" || !selector ||
++      !IsSafeSelector(*selector)) {
++    return std::string();
++  }
++  const base::DictValue* action = filter->FindDict("action");
++  if (!action) {
++    return *selector + "{display:none !important}";
++  }
++  const std::string* action_type = action->FindString("type");
++  if (!action_type) {
++    return std::string();
++  }
++  if (*action_type == "remove") {
++    // Why display:none: removing the node needs script; hiding it is what
++    // the user sees and is safe to do from CSS.
++    return *selector + "{display:none !important}";
++  }
++  if (*action_type == "style") {
++    const std::string* style = action->FindString("arg");
++    if (style) {
++      const std::string declarations = ImportantDeclarations(*style);
++      if (!declarations.empty()) {
++        return *selector + "{" + declarations + "}";
++      }
++    }
++  }
++  return std::string();
++}
++
++bool IsUsableName(const std::string& name) {
++  return !name.empty() && name.size() <= kMaxClassIdNameBytes;
++}
++
++// Moves usable names from `queue` to `out` within the count and byte caps.
++void TakeNames(std::deque<std::string>& queue,
++               std::vector<std::string>& out,
++               size_t& bytes) {
++  while (!queue.empty() && out.size() < kMaxClassIdBatch) {
++    if (!IsUsableName(queue.front())) {
++      queue.pop_front();
++      continue;
++    }
++    if (bytes + queue.front().size() > kMaxClassIdBatchBytes) {
++      return;  // Stays queued for the next batch.
++    }
++    bytes += queue.front().size();
++    out.push_back(std::move(queue.front()));
++    queue.pop_front();
++  }
++}
++
++void CapNames(std::vector<std::string>& names, size_t& bytes) {
++  std::vector<std::string> kept;
++  for (std::string& name : names) {
++    if (kept.size() >= kMaxClassIdBatch) {
++      break;
++    }
++    if (!IsUsableName(name) || bytes + name.size() > kMaxClassIdBatchBytes) {
++      continue;
++    }
++    bytes += name.size();
++    kept.push_back(std::move(name));
++  }
++  names = std::move(kept);
++}
++
++}  // namespace
++
++EgCosmeticResources::EgCosmeticResources() = default;
++EgCosmeticResources::EgCosmeticResources(const EgCosmeticResources&) = default;
++EgCosmeticResources& EgCosmeticResources::operator=(
++    const EgCosmeticResources&) = default;
++EgCosmeticResources::EgCosmeticResources(EgCosmeticResources&&) = default;
++EgCosmeticResources& EgCosmeticResources::operator=(EgCosmeticResources&&) =
++    default;
++EgCosmeticResources::~EgCosmeticResources() = default;
++
++std::optional<EgCosmeticResources> ParseCosmeticResources(
++    std::string_view json) {
++  if (json.empty()) {
++    return std::nullopt;
++  }
++  std::optional<base::DictValue> dict =
++      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
++  if (!dict) {
++    return std::nullopt;
++  }
++  EgCosmeticResources resources;
++  AppendStrings(dict->FindList(kHideSelectorsKey), kMaxHideSelectors,
++                resources.hide_selectors);
++  AppendStrings(dict->FindList(kExceptionsKey), kMaxHideSelectors,
++                resources.exceptions);
++  if (const base::ListValue* actions = dict->FindList(kProceduralActionsKey)) {
++    for (const base::Value& action : *actions) {
++      if (resources.style_rules.size() >= kMaxHideSelectors) {
++        break;
++      }
++      const std::string* text = action.GetIfString();
++      if (!text) {
++        continue;
++      }
++      std::string rule = ProceduralToCssRule(*text);
++      if (!rule.empty()) {
++        resources.style_rules.push_back(std::move(rule));
++      }
++    }
++  }
++  if (const std::string* script = dict->FindString(kInjectedScriptKey)) {
++    resources.injected_script = *script;
++  }
++  resources.generichide = dict->FindBool(kGenerichideKey).value_or(false);
++  return resources;
++}
++
++bool IsSafeSelector(std::string_view selector) {
++  return IsBalancedCss(selector, "{};");
++}
++
++std::string BuildHideStylesheet(const std::vector<std::string>& selectors,
++                                const std::vector<std::string>& style_rules) {
++  std::string css;
++  for (const std::string& selector : selectors) {
++    if (IsSafeSelector(selector)) {
++      css += selector;
++      css += "{display:none !important}\n";
++    }
++  }
++  // Why no check here: ProceduralToCssRule() only builds checked rules.
++  for (const std::string& rule : style_rules) {
++    css += rule;
++    css += "\n";
++  }
++  return css;
++}
++
++void TakeClassIdBatch(std::deque<std::string>& classes,
++                      std::deque<std::string>& ids,
++                      std::vector<std::string>& out_classes,
++                      std::vector<std::string>& out_ids) {
++  size_t bytes = 0;
++  TakeNames(classes, out_classes, bytes);
++  TakeNames(ids, out_ids, bytes);
++}
++
++void CapClassIdBatch(std::vector<std::string>& classes,
++                     std::vector<std::string>& ids) {
++  size_t bytes = 0;
++  CapNames(classes, bytes);
++  CapNames(ids, bytes);
++}
++
++bool ShouldFilterSite(bool enabled,
++                      const base::DictValue& sites,
++                      const GURL& top_url) {
++  if (!enabled || !top_url.is_valid() || !top_url.SchemeIsHTTPOrHTTPS()) {
++    return false;
++  }
++  const base::DictValue* site =
++      sites.FindDict(url::Origin::Create(top_url).Serialize());
++  if (!site) {
++    return true;
++  }
++  const std::string* mode = site->FindString(kSiteModeKey);
++  return !mode || *mode != kSiteModeOff;
++}
++
++}  // namespace eg::shields
+--- /dev/null
++++ b/chrome/browser/eg/shields/cosmetic/eg_cosmetic_filters_host.h
+@@ -0,0 +1,85 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon cosmetic filters (P3-08), browser side: one host per document (a
++// content::DocumentService, so it dies with the document and never answers
++// for the next one). It answers the renderer agent from the browser-wide
++// EgAdblockService using the browser's own committed URL of the document
++// and of the top frame, and checks the profile's Shields switch and the top
++// site's mode (eg.shields.enabled, eg.shields.sites) on every call. The
++// page's generic exceptions stay here; the renderer only sends names.
++
++#ifndef CHROME_BROWSER_EG_SHIELDS_COSMETIC_EG_COSMETIC_FILTERS_HOST_H_
++#define CHROME_BROWSER_EG_SHIELDS_COSMETIC_EG_COSMETIC_FILTERS_HOST_H_
++
++#include <string>
++#include <vector>
++
++#include "base/memory/self_deleting.h"
++#include "base/memory/weak_ptr.h"
++#include "chrome/browser/eg/shields/cosmetic/eg_cosmetic_filters.mojom.h"
++#include "content/public/browser/document_service.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++
++namespace content {
++class RenderFrameHost;
++}  // namespace content
++
++namespace eg::shields {
++
++class EgCosmeticFiltersHost
++    : public content::DocumentService<eg::mojom::EgCosmeticFilters> {
++ public:
++  // Frame binder for PopulateChromeFrameBinders().
++  static void Bind(
++      content::RenderFrameHost* render_frame_host,
++      mojo::PendingReceiver<eg::mojom::EgCosmeticFilters> receiver);
++
++  // Use Bind(); the pass key keeps construction to base::MakeSelfDeleting().
++  EgCosmeticFiltersHost(
++      content::RenderFrameHost& render_frame_host,
++      mojo::PendingReceiver<eg::mojom::EgCosmeticFilters> receiver,
++      base::SelfDeletingPassKey key);
++  EgCosmeticFiltersHost(const EgCosmeticFiltersHost&) = delete;
++  EgCosmeticFiltersHost& operator=(const EgCosmeticFiltersHost&) = delete;
++
++  // eg::mojom::EgCosmeticFilters:
++  void GetCosmeticResources(GetCosmeticResourcesCallback callback) override;
++  void GetHiddenClassIdSelectors(
++      const std::vector<std::string>& classes,
++      const std::vector<std::string>& ids,
++      GetHiddenClassIdSelectorsCallback callback) override;
++
++ private:
++  // Why private: DocumentService deletes itself.
++  ~EgCosmeticFiltersHost() override;
++
++  bool ShouldFilter() const;
++  void OnResources(GetCosmeticResourcesCallback callback, std::string json);
++  void OnExceptionsParsed(std::vector<std::string> exceptions);
++  void StartGenericQuery(std::vector<std::string> classes,
++                         std::vector<std::string> ids,
++                         GetHiddenClassIdSelectorsCallback callback);
++  void OnGenericSelectors(GetHiddenClassIdSelectorsCallback callback,
++                          std::vector<std::string> selectors);
++
++  // Cosmetic resources were sent for this document (generic queries are
++  // answered only then).
++  bool resources_sent_ = false;
++  // The page's #@# exceptions, parsed off the UI thread.
++  bool exceptions_ready_ = false;
++  std::vector<std::string> exceptions_;
++  // Why one at a time: a busy page must not flood the engine sequence.
++  bool generic_in_flight_ = false;
++  // A batch that arrived before the exceptions were parsed.
++  std::vector<std::string> waiting_classes_;
++  std::vector<std::string> waiting_ids_;
++  GetHiddenClassIdSelectorsCallback waiting_callback_;
++
++  base::WeakPtrFactory<EgCosmeticFiltersHost> weak_ptr_factory_{this};
++};
++
++}  // namespace eg::shields
++
++#endif  // CHROME_BROWSER_EG_SHIELDS_COSMETIC_EG_COSMETIC_FILTERS_HOST_H_
+--- /dev/null
++++ b/chrome/browser/eg/shields/cosmetic/eg_cosmetic_filters_host.cc
+@@ -0,0 +1,152 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/shields/cosmetic/eg_cosmetic_filters_host.h"
++
++#include <optional>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/task/thread_pool.h"
++#include "base/values.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/eg/shields/cosmetic/eg_cosmetic_resources.h"
++#include "chrome/browser/eg/shields/eg_adblock_service.h"
++#include "components/prefs/pref_service.h"
++#include "components/user_prefs/user_prefs.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/render_frame_host.h"
++#include "url/gurl.h"
++
++namespace eg::shields {
++
++namespace {
++
++// Runs on the thread pool: the JSON can hold a large scriptlet bundle.
++std::vector<std::string> ParseExceptions(const std::string& json) {
++  std::optional<EgCosmeticResources> resources = ParseCosmeticResources(json);
++  return resources ? std::move(resources->exceptions)
++                   : std::vector<std::string>();
++}
++
++}  // namespace
++
++// static
++void EgCosmeticFiltersHost::Bind(
++    content::RenderFrameHost* render_frame_host,
++    mojo::PendingReceiver<eg::mojom::EgCosmeticFilters> receiver) {
++  base::MakeSelfDeleting<EgCosmeticFiltersHost>(*render_frame_host,
++                                                std::move(receiver));
++}
++
++EgCosmeticFiltersHost::EgCosmeticFiltersHost(
++    content::RenderFrameHost& render_frame_host,
++    mojo::PendingReceiver<eg::mojom::EgCosmeticFilters> receiver,
++    base::SelfDeletingPassKey key)
++    : DocumentService(render_frame_host, std::move(receiver), key) {}
++
++EgCosmeticFiltersHost::~EgCosmeticFiltersHost() = default;
++
++void EgCosmeticFiltersHost::GetCosmeticResources(
++    GetCosmeticResourcesCallback callback) {
++  EgAdblockService* service = EgAdblockService::Get();
++  // Why the browser's URL: a compromised renderer must not choose which
++  // site's rules (or Shields decision) it gets.
++  const GURL& url = render_frame_host().GetLastCommittedURL();
++  if (resources_sent_ || !service || !ShouldFilter()) {
++    std::move(callback).Run(std::string());
++    return;
++  }
++  resources_sent_ = true;
++  // The service answers "" at once while the engine is loading, so this
++  // synchronous call never waits behind a list compile.
++  service->GetUrlCosmeticResources(
++      url, base::BindOnce(&EgCosmeticFiltersHost::OnResources,
++                          weak_ptr_factory_.GetWeakPtr(), std::move(callback)));
++}
++
++void EgCosmeticFiltersHost::OnResources(GetCosmeticResourcesCallback callback,
++                                        std::string json) {
++  std::move(callback).Run(json);
++  if (json.empty()) {
++    OnExceptionsParsed({});
++    return;
++  }
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE, {base::TaskPriority::USER_VISIBLE},
++      base::BindOnce(&ParseExceptions, std::move(json)),
++      base::BindOnce(&EgCosmeticFiltersHost::OnExceptionsParsed,
++                     weak_ptr_factory_.GetWeakPtr()));
++}
++
++void EgCosmeticFiltersHost::OnExceptionsParsed(
++    std::vector<std::string> exceptions) {
++  exceptions_ = std::move(exceptions);
++  exceptions_ready_ = true;
++  if (waiting_callback_) {
++    StartGenericQuery(std::move(waiting_classes_), std::move(waiting_ids_),
++                      std::move(waiting_callback_));
++  }
++}
++
++void EgCosmeticFiltersHost::GetHiddenClassIdSelectors(
++    const std::vector<std::string>& classes,
++    const std::vector<std::string>& ids,
++    GetHiddenClassIdSelectorsCallback callback) {
++  // Why: one batch at a time per document; an overlapping batch (which our
++  // agent never sends) gets nothing.
++  if (!resources_sent_ || generic_in_flight_ || waiting_callback_) {
++    std::move(callback).Run(std::vector<std::string>());
++    return;
++  }
++  std::vector<std::string> capped_classes = classes;
++  std::vector<std::string> capped_ids = ids;
++  CapClassIdBatch(capped_classes, capped_ids);
++  if (!exceptions_ready_) {
++    waiting_classes_ = std::move(capped_classes);
++    waiting_ids_ = std::move(capped_ids);
++    waiting_callback_ = std::move(callback);
++    return;
++  }
++  StartGenericQuery(std::move(capped_classes), std::move(capped_ids),
++                    std::move(callback));
++}
++
++void EgCosmeticFiltersHost::StartGenericQuery(
++    std::vector<std::string> classes,
++    std::vector<std::string> ids,
++    GetHiddenClassIdSelectorsCallback callback) {
++  EgAdblockService* service = EgAdblockService::Get();
++  if (!service || !ShouldFilter() || (classes.empty() && ids.empty())) {
++    std::move(callback).Run(std::vector<std::string>());
++    return;
++  }
++  generic_in_flight_ = true;
++  service->GetHiddenClassIdSelectors(
++      std::move(classes), std::move(ids), exceptions_,
++      base::BindOnce(&EgCosmeticFiltersHost::OnGenericSelectors,
++                     weak_ptr_factory_.GetWeakPtr(), std::move(callback)));
++}
++
++void EgCosmeticFiltersHost::OnGenericSelectors(
++    GetHiddenClassIdSelectorsCallback callback,
++    std::vector<std::string> selectors) {
++  generic_in_flight_ = false;
++  std::move(callback).Run(selectors);
++}
++
++bool EgCosmeticFiltersHost::ShouldFilter() const {
++  content::RenderFrameHost& frame = render_frame_host();
++  PrefService* prefs = user_prefs::UserPrefs::Get(frame.GetBrowserContext());
++  if (!prefs) {
++    return false;
++  }
++  // Why the outermost main frame: Shields modes are per top-level site, and
++  // its committed URL is the browser's own.
++  const GURL& top_url = frame.GetOutermostMainFrame()->GetLastCommittedURL();
++  return ShouldFilterSite(prefs->GetBoolean(pref_names::kShieldsEnabled),
++                          prefs->GetDict(pref_names::kShieldsSites), top_url);
++}
++
++}  // namespace eg::shields
+--- /dev/null
++++ b/chrome/browser/eg/shields/cosmetic/eg_cosmetic_filters_agent.h
+@@ -0,0 +1,105 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon cosmetic filters (P3-08), renderer side: one agent per frame
++// (created in ChromeContentRendererClient::RenderFrameCreated). When a
++// document element is created it asks the browser for the document's
++// cosmetic resources, runs the scriptlets in the main world before any page
++// script (YouTube ads) and inserts the hide rules as a user stylesheet.
++// After DOMContentLoaded and load it sends the page's classes and ids (one
++// batch at a time, each name once) and hides what the generic rules name.
++// Ads added later (YouTube, news sites) are caught by a MutationObserver in
++// an isolated world that the agent reads at most once a second while the
++// page is visible, for up to 30 minutes or 10000 new names per document.
++
++#ifndef CHROME_BROWSER_EG_SHIELDS_COSMETIC_EG_COSMETIC_FILTERS_AGENT_H_
++#define CHROME_BROWSER_EG_SHIELDS_COSMETIC_EG_COSMETIC_FILTERS_AGENT_H_
++
++#include <deque>
++#include <optional>
++#include <set>
++#include <string>
++#include <vector>
++
++#include "base/memory/weak_ptr.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "base/values.h"
++#include "chrome/browser/eg/shields/cosmetic/eg_cosmetic_filters.mojom.h"
++#include "content/public/renderer/render_frame_observer.h"
++#include "mojo/public/cpp/bindings/remote.h"
++#include "third_party/blink/public/platform/web_string.h"
++
++namespace eg::shields {
++
++class EgCosmeticFiltersAgent : public content::RenderFrameObserver {
++ public:
++  // Owned by `render_frame`; deletes itself in OnDestruct().
++  explicit EgCosmeticFiltersAgent(content::RenderFrame* render_frame);
++  EgCosmeticFiltersAgent(const EgCosmeticFiltersAgent&) = delete;
++  EgCosmeticFiltersAgent& operator=(const EgCosmeticFiltersAgent&) = delete;
++  ~EgCosmeticFiltersAgent() override;
++
++  // content::RenderFrameObserver:
++  void DidCreateDocumentElement() override;
++  void DidDispatchDOMContentLoadedEvent() override;
++  void DidFinishLoad() override;
++  void WasHidden() override;
++  void WasShown() override;
++  void OnDestruct() override;
++
++ private:
++  void ResetForNewDocument();
++  // Scans the whole document and queues the classes and ids not seen yet.
++  void ScanDocument();
++  // Queues names not seen before for this document; returns how many.
++  size_t QueueUnseen(const std::vector<std::string>& classes,
++                     const std::vector<std::string>& ids);
++  // Sends the next queued batch unless one is in flight.
++  void SendNextBatch();
++  void OnGenericSelectors(const std::vector<std::string>& selectors);
++
++  // DOM-change scan: starts the isolated-world observer and the 1 s timer.
++  void StartMutationScan();
++  void ResumeMutationTimer();
++  // Timer tick: asks the observer for the names it collected.
++  void TakeMutations();
++  void OnMutationsTaken(std::optional<base::Value> result,
++                        base::TimeTicks start_time);
++  void StopMutationScan();
++
++  // Why one remote per document: the browser binds the interface per
++  // document, so the previous document's pipe is closed.
++  mojo::Remote<eg::mojom::EgCosmeticFilters> filters_;
++  // Cosmetic filtering runs for the current document.
++  bool active_ = false;
++  bool generichide_ = false;
++
++  // Names already queued or sent for this document, and the queue.
++  std::set<std::string> seen_classes_;
++  std::set<std::string> seen_ids_;
++  std::deque<std::string> queued_classes_;
++  std::deque<std::string> queued_ids_;
++  bool batch_in_flight_ = false;
++
++  // Generic hide selectors found so far, as one style sheet replaced in
++  // place under one key.
++  std::vector<std::string> generic_selectors_;
++  std::optional<blink::WebString> generic_sheet_key_;
++
++  // DOM-change scan state.
++  bool mutation_scan_on_ = false;
++  bool page_hidden_ = false;
++  bool take_pending_ = false;
++  size_t mutation_items_ = 0;
++  base::TimeTicks mutation_scan_started_;
++  base::RepeatingTimer mutation_timer_;
++
++  // Why: replies for an older document must not touch the new one.
++  base::WeakPtrFactory<EgCosmeticFiltersAgent> weak_ptr_factory_{this};
++};
++
++}  // namespace eg::shields
++
++#endif  // CHROME_BROWSER_EG_SHIELDS_COSMETIC_EG_COSMETIC_FILTERS_AGENT_H_
+--- /dev/null
++++ b/chrome/browser/eg/shields/cosmetic/eg_cosmetic_filters_agent.cc
+@@ -0,0 +1,438 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/shields/cosmetic/eg_cosmetic_filters_agent.h"
++
++#include <string_view>
++#include <utility>
++
++#include "base/containers/span.h"
++#include "base/functional/bind.h"
++#include "base/strings/string_split.h"
++#include "base/task/single_thread_task_runner.h"
++#include "chrome/browser/eg/shields/cosmetic/eg_cosmetic_resources.h"
++#include "chrome/common/chrome_isolated_world_ids.h"
++#include "content/public/renderer/render_frame.h"
++#include "third_party/blink/public/mojom/script/script_evaluation_params.mojom-shared.h"
++#include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
++#include "third_party/blink/public/platform/task_type.h"
++#include "third_party/blink/public/platform/web_url.h"
++#include "third_party/blink/public/web/web_css_origin.h"
++#include "third_party/blink/public/web/web_document.h"
++#include "third_party/blink/public/web/web_element.h"
++#include "third_party/blink/public/web/web_local_frame.h"
++#include "third_party/blink/public/web/web_script_source.h"
++#include "url/gurl.h"
++
++namespace eg::shields {
++
++namespace {
++
++// DOM-change scan limits (P3-08): one read a second while visible, 30
++// minutes a page, 10000 new classes and ids a page.
++constexpr base::TimeDelta kMutationScanInterval = base::Seconds(1);
++constexpr base::TimeDelta kMutationScanMaxAge = base::Minutes(30);
++constexpr size_t kMaxMutationItems = 10000;
++
++// Why an isolated world: the page cannot see or break the observer, and the
++// observer sees the same DOM. Why the Chrome-internal world: embedder world
++// ids are a fixed list; this one is Chrome's own, and the state lives under
++// one unique name in it. The observer only queues added subtrees (at most
++// 2000); take() walks them with a budget of 3000 elements a read, keeps an
++// unfinished walk for the next read, and hands over at most 1000 classes
++// and 1000 ids of at most 256 characters.
++constexpr char kObserverScript[] = R"JS((() => {
++  if (window.__egCosmetic) return;
++  const MAX = 10000, MAX_ROOTS = 2000, WALK = 3000, BATCH = 1000;
++  const MAX_NAME = 256;
++  const seenC = new Set(), seenI = new Set();
++  const st = {c: [], i: [], roots: [], cur: null, n: 0, done: false};
++  let obs = null;
++  const stop = () => {
++    st.done = true; st.roots.length = 0; st.cur = null;
++    if (obs) obs.disconnect();
++  };
++  const add = (el) => {
++    if (st.done) return;
++    const id = el.id;
++    if (typeof id === 'string' && id && id.length <= MAX_NAME &&
++        !seenI.has(id)) {
++      seenI.add(id); st.i.push(id); st.n++;
++    }
++    if (el.classList) {
++      for (const c of el.classList) {
++        if (c.length <= MAX_NAME && !seenC.has(c)) {
++          seenC.add(c); st.c.push(c); st.n++;
++        }
++      }
++    }
++    if (st.n >= MAX) stop();
++  };
++  obs = new MutationObserver((records) => {
++    for (const r of records) {
++      if (st.done) return;
++      if (r.type === 'attributes') {
++        if (r.target.nodeType === 1) add(r.target);
++        continue;
++      }
++      for (const node of r.addedNodes) {
++        if (node.nodeType === 1 && st.roots.length < MAX_ROOTS) {
++          st.roots.push(node);
++        }
++      }
++    }
++  });
++  obs.observe(document.documentElement, {childList: true, subtree: true,
++      attributes: true, attributeFilter: ['class', 'id']});
++  window.__egCosmetic = {
++    take() {
++      let budget = WALK;
++      while (budget > 0 && !st.done) {
++        if (!st.cur) {
++          const root = st.roots.shift();
++          if (!root) break;
++          if (!root.isConnected) continue;
++          st.cur = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
++          add(st.cur.currentNode);
++          budget--;
++        }
++        let el = null;
++        while (budget > 0 && !st.done && (el = st.cur.nextNode())) {
++          add(el);
++          budget--;
++        }
++        if (budget > 0) st.cur = null;
++      }
++      return {c: st.c.splice(0, BATCH), i: st.i.splice(0, BATCH),
++              done: st.done && !st.c.length && !st.i.length};
++    },
++    stop,
++  };
++})();)JS";
++
++constexpr char kTakeScript[] =
++    "window.__egCosmetic ? window.__egCosmetic.take() : null";
++constexpr char kStopScript[] =
++    "window.__egCosmetic && window.__egCosmetic.stop()";
++
++void AppendStringList(const base::DictValue& dict,
++                      std::string_view key,
++                      std::vector<std::string>& out) {
++  const base::ListValue* list = dict.FindList(key);
++  if (!list) {
++    return;
++  }
++  for (const base::Value& value : *list) {
++    if (value.is_string()) {
++      out.push_back(value.GetString());
++    }
++  }
++}
++
++}  // namespace
++
++EgCosmeticFiltersAgent::EgCosmeticFiltersAgent(
++    content::RenderFrame* render_frame)
++    : content::RenderFrameObserver(render_frame) {}
++
++EgCosmeticFiltersAgent::~EgCosmeticFiltersAgent() = default;
++
++void EgCosmeticFiltersAgent::ResetForNewDocument() {
++  weak_ptr_factory_.InvalidateWeakPtrs();
++  filters_.reset();
++  active_ = false;
++  generichide_ = false;
++  seen_classes_.clear();
++  seen_ids_.clear();
++  queued_classes_.clear();
++  queued_ids_.clear();
++  batch_in_flight_ = false;
++  generic_selectors_.clear();
++  generic_sheet_key_.reset();
++  mutation_timer_.Stop();
++  mutation_scan_on_ = false;
++  take_pending_ = false;
++  mutation_items_ = 0;
++}
++
++void EgCosmeticFiltersAgent::DidCreateDocumentElement() {
++  // A new document: forget the previous one and its pending replies.
++  ResetForNewDocument();
++
++  blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
++  if (!frame) {
++    return;
++  }
++  // Why http(s) only: about:blank, data: and chrome:// pages carry no ads
++  // the lists target, and Shields modes are keyed by web origins. The
++  // browser decides from its own URL; this check only saves the call.
++  const GURL url = frame->GetDocument().Url();
++  if (!url.SchemeIsHTTPOrHTTPS()) {
++    return;
++  }
++  render_frame()->GetBrowserInterfaceBroker().GetInterface(
++      filters_.BindNewPipeAndPassReceiver());
++
++  // Why a sync call: scriptlets must be in place before the parser runs the
++  // page's first script. The browser answers "" at once while its engine is
++  // loading, so this never waits behind a list compile.
++  std::string json;
++  if (!filters_->GetCosmeticResources(&json) || json.empty()) {
++    filters_.reset();
++    return;
++  }
++  std::optional<EgCosmeticResources> resources = ParseCosmeticResources(json);
++  if (!resources) {
++    filters_.reset();
++    return;
++  }
++  active_ = true;
++  generichide_ = resources->generichide;
++
++  if (!resources->injected_script.empty()) {
++    // Main world: the scriptlets change what page scripts see (for example
++    // ytInitialPlayerResponse). Script run through this call is not subject
++    // to the page's CSP.
++    frame->ExecuteScript(blink::WebScriptSource(
++        blink::WebString::FromUtf8(resources->injected_script)));
++  }
++  const std::string css = BuildHideStylesheet(resources->hide_selectors,
++                                              resources->style_rules);
++  if (!css.empty()) {
++    // Why user origin: user !important rules beat the page's own
++    // !important rules, so a page cannot undo a hide rule.
++    frame->GetDocument().InsertStyleSheet(blink::WebString::FromUtf8(css),
++                                          /*key=*/nullptr,
++                                          blink::WebCssOrigin::kUser);
++  }
++}
++
++void EgCosmeticFiltersAgent::DidDispatchDOMContentLoadedEvent() {
++  ScanDocument();
++  StartMutationScan();
++}
++
++void EgCosmeticFiltersAgent::DidFinishLoad() {
++  // Why again at load: scripts add many ad containers after
++  // DOMContentLoaded; only names not seen before are queued.
++  ScanDocument();
++}
++
++void EgCosmeticFiltersAgent::WasHidden() {
++  page_hidden_ = true;
++  mutation_timer_.Stop();
++}
++
++void EgCosmeticFiltersAgent::WasShown() {
++  page_hidden_ = false;
++  ResumeMutationTimer();
++}
++
++void EgCosmeticFiltersAgent::OnDestruct() {
++  delete this;
++}
++
++void EgCosmeticFiltersAgent::ScanDocument() {
++  if (!active_ || generichide_ || !filters_.is_bound()) {
++    return;
++  }
++  blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
++  if (!frame) {
++    return;
++  }
++  std::vector<std::string> classes;
++  std::vector<std::string> ids;
++  const std::vector<blink::WebElement> elements =
++      frame->GetDocument().QuerySelectorAll(
++          blink::WebString::FromUtf8("[class],[id]"));
++  size_t seen = 0;
++  for (const blink::WebElement& element : elements) {
++    if (++seen > kMaxClassIdQueryElements) {
++      break;
++    }
++    std::string id = element.GetIdAttribute().Utf8();
++    if (!id.empty()) {
++      ids.push_back(std::move(id));
++    }
++    const std::string class_attr =
++        element.GetAttribute(blink::WebString::FromUtf8("class")).Utf8();
++    for (std::string_view name :
++         base::SplitStringPiece(class_attr, " \t\n\r\f", base::TRIM_WHITESPACE,
++                                base::SPLIT_WANT_NONEMPTY)) {
++      classes.emplace_back(name);
++    }
++  }
++  QueueUnseen(classes, ids);
++  SendNextBatch();
++}
++
++size_t EgCosmeticFiltersAgent::QueueUnseen(
++    const std::vector<std::string>& classes,
++    const std::vector<std::string>& ids) {
++  size_t added = 0;
++  // Why drop long names here too: they can never match a rule and would
++  // only fill the batch the browser caps anyway.
++  for (const std::string& name : classes) {
++    if (!name.empty() && name.size() <= kMaxClassIdNameBytes &&
++        seen_classes_.insert(name).second) {
++      queued_classes_.push_back(name);
++      ++added;
++    }
++  }
++  for (const std::string& id : ids) {
++    if (!id.empty() && id.size() <= kMaxClassIdNameBytes &&
++        seen_ids_.insert(id).second) {
++      queued_ids_.push_back(id);
++      ++added;
++    }
++  }
++  return added;
++}
++
++void EgCosmeticFiltersAgent::SendNextBatch() {
++  if (!active_ || batch_in_flight_ || !filters_.is_bound()) {
++    return;
++  }
++  std::vector<std::string> classes;
++  std::vector<std::string> ids;
++  // Names past the batch limits stay queued for the next batch.
++  TakeClassIdBatch(queued_classes_, queued_ids_, classes, ids);
++  if (classes.empty() && ids.empty()) {
++    return;
++  }
++  batch_in_flight_ = true;
++  filters_->GetHiddenClassIdSelectors(
++      classes, ids,
++      base::BindOnce(&EgCosmeticFiltersAgent::OnGenericSelectors,
++                     weak_ptr_factory_.GetWeakPtr()));
++}
++
++void EgCosmeticFiltersAgent::OnGenericSelectors(
++    const std::vector<std::string>& selectors) {
++  batch_in_flight_ = false;
++  blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
++  if (frame && !selectors.empty() &&
++      generic_selectors_.size() < kMaxHideSelectors) {
++    for (const std::string& selector : selectors) {
++      if (generic_selectors_.size() >= kMaxHideSelectors) {
++        break;
++      }
++      generic_selectors_.push_back(selector);
++    }
++    blink::WebDocument document = frame->GetDocument();
++    const blink::WebString css = blink::WebString::FromUtf8(
++        BuildHideStylesheet(generic_selectors_, /*style_rules=*/{}));
++    // Why one key: the generic sheet is replaced in place, so a long-lived
++    // page keeps one style sheet instead of one per batch.
++    if (generic_sheet_key_) {
++      document.RemoveInsertedStyleSheet(*generic_sheet_key_,
++                                        blink::WebCssOrigin::kUser);
++      document.InsertStyleSheet(css, &*generic_sheet_key_,
++                                blink::WebCssOrigin::kUser);
++    } else {
++      generic_sheet_key_ = document.InsertStyleSheet(
++          css, /*key=*/nullptr, blink::WebCssOrigin::kUser);
++    }
++  }
++  SendNextBatch();
++}
++
++void EgCosmeticFiltersAgent::StartMutationScan() {
++  // Why the same gate as the first scan: no generic rules, no observer;
++  // non-http(s) frames never become active.
++  if (!active_ || generichide_ || !filters_.is_bound() || mutation_scan_on_) {
++    return;
++  }
++  blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
++  if (!frame) {
++    return;
++  }
++  frame->ExecuteScriptInIsolatedWorld(
++      ISOLATED_WORLD_ID_CHROME_INTERNAL,
++      blink::WebScriptSource(blink::WebString::FromUtf8(kObserverScript)),
++      blink::BackForwardCacheAware::kAllow);
++  mutation_scan_on_ = true;
++  mutation_scan_started_ = base::TimeTicks::Now();
++  // Why the frame's task runner: it pauses while the page is frozen or in
++  // the back-forward cache.
++  mutation_timer_.SetTaskRunner(
++      render_frame()->GetTaskRunner(blink::TaskType::kInternalDefault));
++  ResumeMutationTimer();
++}
++
++void EgCosmeticFiltersAgent::ResumeMutationTimer() {
++  // Why not while hidden: a background tab needs no new hide rules until
++  // it is shown; the observer keeps collecting meanwhile.
++  if (!mutation_scan_on_ || page_hidden_ || mutation_timer_.IsRunning()) {
++    return;
++  }
++  mutation_timer_.Start(FROM_HERE, kMutationScanInterval, this,
++                        &EgCosmeticFiltersAgent::TakeMutations);
++}
++
++void EgCosmeticFiltersAgent::TakeMutations() {
++  if (base::TimeTicks::Now() - mutation_scan_started_ > kMutationScanMaxAge ||
++      mutation_items_ >= kMaxMutationItems) {
++    StopMutationScan();
++    return;
++  }
++  // Why: one read at a time, and none while a batch is still queued; a
++  // slow page must not pile up work.
++  if (take_pending_ || !queued_classes_.empty() || !queued_ids_.empty()) {
++    return;
++  }
++  blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
++  if (!frame) {
++    return;
++  }
++  take_pending_ = true;
++  const blink::WebScriptSource source(blink::WebString::FromUtf8(kTakeScript));
++  frame->RequestExecuteScript(
++      ISOLATED_WORLD_ID_CHROME_INTERNAL, base::span_from_ref(source),
++      blink::mojom::UserActivationOption::kDoNotActivate,
++      blink::mojom::EvaluationTiming::kAsynchronous,
++      blink::mojom::LoadEventBlockingOption::kDoNotBlock,
++      base::BindOnce(&EgCosmeticFiltersAgent::OnMutationsTaken,
++                     weak_ptr_factory_.GetWeakPtr()),
++      blink::BackForwardCacheAware::kAllow,
++      blink::mojom::WantResultOption::kWantResult,
++      blink::mojom::PromiseResultOption::kDoNotWait, blink::WebString());
++}
++
++void EgCosmeticFiltersAgent::OnMutationsTaken(
++    std::optional<base::Value> result,
++    base::TimeTicks /*start_time*/) {
++  take_pending_ = false;
++  if (!result || !result->is_dict()) {
++    return;
++  }
++  const base::DictValue& dict = result->GetDict();
++  std::vector<std::string> classes;
++  std::vector<std::string> ids;
++  AppendStringList(dict, "c", classes);
++  AppendStringList(dict, "i", ids);
++  mutation_items_ += QueueUnseen(classes, ids);
++  SendNextBatch();
++  if (dict.FindBool("done").value_or(false)) {
++    StopMutationScan();
++  }
++}
++
++void EgCosmeticFiltersAgent::StopMutationScan() {
++  mutation_timer_.Stop();
++  if (!mutation_scan_on_) {
++    return;
++  }
++  mutation_scan_on_ = false;
++  blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
++  if (!frame) {
++    return;
++  }
++  frame->ExecuteScriptInIsolatedWorld(
++      ISOLATED_WORLD_ID_CHROME_INTERNAL,
++      blink::WebScriptSource(blink::WebString::FromUtf8(kStopScript)),
++      blink::BackForwardCacheAware::kAllow);
++}
++
++}  // namespace eg::shields
+--- /dev/null
++++ b/chrome/browser/eg/shields/cosmetic/eg_cosmetic_resources_unittest.cc
+@@ -0,0 +1,148 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Unit tests for the cosmetic filter logic (P3-08): the engine's JSON, the
++// stylesheet and the per-site Shields mode.
++
++#include "chrome/browser/eg/shields/cosmetic/eg_cosmetic_resources.h"
++
++#include <optional>
++#include <string>
++#include <deque>
++#include <utility>
++#include <vector>
++
++#include "base/values.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "url/gurl.h"
++
++namespace eg::shields {
++
++TEST(EgCosmeticResourcesTest, ParsesEngineJson) {
++  const std::optional<EgCosmeticResources> resources = ParseCosmeticResources(
++      R"({"hide_selectors":[".ad-banner","#ad-top"],)"
++      R"("procedural_actions":[)"
++      R"("{\"selector\":[{\"type\":\"css-selector\",\"arg\":\".promo\"}],)"
++      R"(\"action\":{\"type\":\"style\",\"arg\":\"opacity: 0; )"
++      R"(height: 1px !important\"}}",)"
++      R"("{\"selector\":[{\"type\":\"css-selector\",\"arg\":\".gone\"}],)"
++      R"(\"action\":{\"type\":\"remove\"}}",)"
++      R"("{\"selector\":[{\"type\":\"css-selector\",\"arg\":\"div\"},)"
++      R"({\"type\":\"has-text\",\"arg\":\"Sponsored\"}]}"],)"
++      R"("exceptions":[".keep"],"injected_script":"window.x=1;",)"
++      R"("generichide":true})");
++  ASSERT_TRUE(resources);
++  EXPECT_EQ((std::vector<std::string>{".ad-banner", "#ad-top"}),
++            resources->hide_selectors);
++  // The has-text filter needs script and is skipped.
++  EXPECT_EQ((std::vector<std::string>{
++                ".promo{opacity: 0 !important;height: 1px !important}",
++                ".gone{display:none !important}"}),
++            resources->style_rules);
++  EXPECT_EQ((std::vector<std::string>{".keep"}), resources->exceptions);
++  EXPECT_EQ("window.x=1;", resources->injected_script);
++  EXPECT_TRUE(resources->generichide);
++}
++
++TEST(EgCosmeticResourcesTest, RejectsEmptyAndBadJson) {
++  EXPECT_FALSE(ParseCosmeticResources(""));
++  EXPECT_FALSE(ParseCosmeticResources("not json"));
++  EXPECT_FALSE(ParseCosmeticResources("[1,2]"));
++  const std::optional<EgCosmeticResources> empty =
++      ParseCosmeticResources("{}");
++  ASSERT_TRUE(empty);
++  EXPECT_TRUE(empty->hide_selectors.empty());
++  EXPECT_FALSE(empty->generichide);
++}
++
++TEST(EgCosmeticResourcesTest, StylesheetHasOneRulePerSafeSelector) {
++  EXPECT_EQ("", BuildHideStylesheet({}, {}));
++  EXPECT_EQ(
++      ".a{display:none !important}\n#b{display:none !important}\n"
++      ".c{color: red}\n",
++      BuildHideStylesheet({".a", "#b", "x{}y", "z;", ""}, {".c{color: red}"}));
++}
++
++TEST(EgCosmeticResourcesTest, StyleWithBracesIsDropped) {
++  const std::optional<EgCosmeticResources> resources = ParseCosmeticResources(
++      R"({"procedural_actions":[)"
++      R"("{\"selector\":[{\"type\":\"css-selector\",\"arg\":\".x\"}],)"
++      R"(\"action\":{\"type\":\"style\",\"arg\":\"} body{display:none\"}}"]})");
++  ASSERT_TRUE(resources);
++  EXPECT_TRUE(resources->style_rules.empty());
++}
++
++TEST(EgCosmeticResourcesTest, SiteModeOffStopsFiltering) {
++  base::DictValue sites;
++  base::DictValue off;
++  off.Set("mode", "off");
++  sites.Set("https://news.site.test", std::move(off));
++  base::DictValue strict;
++  strict.Set("mode", "strict");
++  sites.Set("https://shop.site.test", std::move(strict));
++
++  EXPECT_FALSE(
++      ShouldFilterSite(true, sites, GURL("https://news.site.test/a?b")));
++  EXPECT_TRUE(ShouldFilterSite(true, sites, GURL("https://shop.site.test/")));
++  EXPECT_TRUE(ShouldFilterSite(true, sites, GURL("https://other.site.test/")));
++  EXPECT_FALSE(
++      ShouldFilterSite(false, sites, GURL("https://other.site.test/")));
++  EXPECT_FALSE(ShouldFilterSite(true, sites, GURL("chrome://settings")));
++  EXPECT_FALSE(ShouldFilterSite(true, sites, GURL()));
++}
++
++TEST(EgCosmeticResourcesTest, UnsafeSelectorsAreRejected) {
++  EXPECT_TRUE(IsSafeSelector("div.ad > a[href^=\"x(\"]"));
++  EXPECT_TRUE(IsSafeSelector(":is(.a, .b)"));
++  EXPECT_TRUE(IsSafeSelector(".a\\:b"));
++  EXPECT_FALSE(IsSafeSelector(""));
++  EXPECT_FALSE(IsSafeSelector(".a /* x"));
++  EXPECT_FALSE(IsSafeSelector(".a\\"));
++  EXPECT_FALSE(IsSafeSelector(":is(.a"));
++  EXPECT_FALSE(IsSafeSelector(".a)"));
++  EXPECT_FALSE(IsSafeSelector("[title=\"x]"));
++  EXPECT_FALSE(IsSafeSelector("a[b"));
++  EXPECT_FALSE(IsSafeSelector(".a{"));
++  EXPECT_FALSE(IsSafeSelector(".a;"));
++}
++
++TEST(EgCosmeticResourcesTest, BatchKeepsTheRestQueued) {
++  std::deque<std::string> classes;
++  for (size_t i = 0; i < kMaxClassIdBatch + 5; ++i) {
++    classes.push_back("c" + std::to_string(i));
++  }
++  classes.push_front(std::string(kMaxClassIdNameBytes + 1, 'x'));
++  std::deque<std::string> ids = {"", "main"};
++  std::vector<std::string> out_classes;
++  std::vector<std::string> out_ids;
++  TakeClassIdBatch(classes, ids, out_classes, out_ids);
++  EXPECT_EQ(kMaxClassIdBatch, out_classes.size());
++  EXPECT_EQ("c0", out_classes.front());
++  EXPECT_EQ(5u, classes.size());
++  EXPECT_EQ((std::vector<std::string>{"main"}), out_ids);
++
++  // The byte cap stops a batch before the count cap.
++  std::deque<std::string> big;
++  for (int i = 0; i < 300; ++i) {
++    big.push_back(std::string(250, static_cast<char>('a' + i % 26)));
++  }
++  std::deque<std::string> none;
++  out_classes.clear();
++  out_ids.clear();
++  TakeClassIdBatch(big, none, out_classes, out_ids);
++  EXPECT_EQ(kMaxClassIdBatchBytes / 250, out_classes.size());
++  EXPECT_FALSE(big.empty());
++}
++
++TEST(EgCosmeticResourcesTest, BrowserCapDropsOversizedNames) {
++  std::vector<std::string> classes = {"ok",
++                                      std::string(kMaxClassIdNameBytes + 1,
++                                                  'y')};
++  std::vector<std::string> ids(kMaxClassIdBatch + 10, "id");
++  CapClassIdBatch(classes, ids);
++  EXPECT_EQ((std::vector<std::string>{"ok"}), classes);
++  EXPECT_EQ(kMaxClassIdBatch, ids.size());
++}
++
++}  // namespace eg::shields

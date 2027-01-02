@@ -1,0 +1,5 @@
+# The vendored Argon2id (sync/argon2.patch) and BoringSSL's XChaCha20-Poly1305.
+include_rules = [
+  "+third_party/argon2/include",
+  "+third_party/boringssl/src/include",
+]

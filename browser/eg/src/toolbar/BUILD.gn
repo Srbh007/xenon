@@ -1,0 +1,32 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon toolbar layout (P5-09, F60): which optional toolbar buttons show,
+# read from the profile pref eg.toolbar.buttons. No views deps, so the
+# toolbar, the location bar (Shields button) and Settings can all use it
+# without a dependency cycle.
+source_set("toolbar") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_toolbar_buttons.cc",
+    "eg_toolbar_buttons.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser/eg/prefs",
+    "//components/prefs",
+  ]
+}
+
+# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_toolbar_buttons_unittest.cc" ]
+  deps = [
+    ":toolbar",
+    "//base",
+    "//testing/gtest",
+  ]
+}

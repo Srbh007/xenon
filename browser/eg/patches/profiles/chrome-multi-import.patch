@@ -1,0 +1,1861 @@
+--- a/chrome/browser/importer/BUILD.gn
++++ b/chrome/browser/importer/BUILD.gn
+@@ -144,3 +144,11 @@
+     "//testing/gtest",
+   ]
+ }
++
++# Xenon (P2-12): loads //chrome/browser/eg/importer so every build compiles
++# it. Why a group here and not a dep of :impl: the import job depends on
++# profiles and autofill targets, and an edge from :impl could close a cycle.
++# The pages that call it (eg-welcome, eg-profiles) link it into the browser.
++group("eg_chrome_import") {
++  deps = [ "//chrome/browser/eg/importer" ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/importer/BUILD.gn
+@@ -0,0 +1,92 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# Xenon Chrome import (P2-12, F30). "readers" holds the blocking file readers
++# and row converters (no browser services) so its unit test runs without a
++# browser; "importer" is the job the welcome and profiles pages start.
++source_set("readers") {
++  visibility = [ ":*" ]
++  sources = [
++    "eg_chrome_addresses.cc",
++    "eg_chrome_addresses.h",
++    "eg_chrome_import_meta.cc",
++    "eg_chrome_import_meta.h",
++    "eg_chrome_passwords.cc",
++    "eg_chrome_passwords.h",
++    "eg_chrome_sources.cc",
++    "eg_chrome_sources.h",
++  ]
++  public_deps = [
++    "//base",
++    "//components/autofill/core/browser",
++    "//components/password_manager/core/browser:password_form",
++  ]
++  deps = [
++    "//chrome/common/importer",
++    "//components/password_manager/core/browser:password_string",
++    "//components/password_manager/core/browser/import:csv",
++    "//components/password_manager/core/common",
++    "//components/user_data_importer/common",
++    "//extensions/buildflags",
++    "//sql",
++    "//url",
++  ]
++}
++
++source_set("importer") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_chrome_import.cc",
++    "eg_chrome_import.h",
++  ]
++  public_deps = [
++    ":readers",
++    "//base",
++  ]
++  deps = [
++    "//chrome/browser:browser_process",
++    "//chrome/browser/autofill",
++    "//chrome/browser/bookmarks",
++    "//chrome/browser/eg/prefs",
++    "//chrome/browser/history",
++    "//chrome/browser/importer",
++    "//chrome/browser/password_manager/factories",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/profiles:profile_util",
++    "//chrome/browser/profiles/keep_alive",
++    "//chrome/common/importer",
++    "//components/autofill/core/browser",
++    "//components/bookmarks/browser",
++    "//components/history/core/browser",
++    "//components/keyed_service/core",
++    "//components/password_manager/core/browser:password_form",
++    "//components/password_manager/core/browser/import:csv",
++    "//components/password_manager/core/browser/password_store:password_store_interface",
++    "//components/password_manager/core/common",
++    "//components/password_manager/services/csv_password:service",
++    "//components/prefs",
++    "//components/user_data_importer/common",
++    "//content/public/browser",
++    "//extensions/buildflags",
++    "//mojo/public/cpp/bindings",
++  ]
++}
++
++# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
++source_set("unit_tests") {
++  testonly = true
++  sources = [ "eg_chrome_import_unittest.cc" ]
++  deps = [
++    ":readers",
++    "//base",
++    "//components/autofill/core/browser",
++    "//components/password_manager/core/browser:password_form",
++    "//components/password_manager/core/browser/import:csv",
++    "//sql",
++    "//testing/gtest",
++    "//url",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/importer/eg_chrome_addresses.cc
+@@ -0,0 +1,148 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/importer/eg_chrome_addresses.h"
++
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/logging.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/threading/scoped_blocking_call.h"
++#include "base/uuid.h"
++#include "chrome/common/importer/scoped_copy_file.h"
++#include "components/autofill/core/browser/country_type.h"
++#include "components/autofill/core/browser/data_model/addresses/autofill_structured_address_component.h"
++#include "components/autofill/core/browser/field_types.h"
++#include "sql/database.h"
++#include "sql/statement.h"
++
++namespace eg::importer {
++
++namespace {
++
++using autofill::AutofillProfile;
++
++// One address_type_tokens row that passed validation.
++struct TypeToken {
++  autofill::FieldType type;
++  std::u16string value;
++  autofill::VerificationStatus status;
++};
++
++// Reads the valid type tokens of one address. Why validate: the values come
++// from another program's file, and an unknown or deprecated type must not
++// reach AutofillProfile (same rule as Chromium's AddressAutofillTable).
++std::vector<TypeToken> ReadTypeTokens(sql::Database& db,
++                                      const std::string& guid) {
++  std::vector<TypeToken> tokens;
++  sql::Statement s(db.GetUniqueStatement(
++      "SELECT type, value, verification_status FROM address_type_tokens "
++      "WHERE guid = ? LIMIT 100"));
++  s.BindString(0, guid);
++  while (s.Step()) {
++    std::optional<autofill::FieldType> type =
++        autofill::ToSafeFieldType(s.ColumnInt(0));
++    if (!type || !AutofillProfile::kDatabaseStoredTypes.contains(*type)) {
++      continue;
++    }
++    std::u16string value = s.ColumnString16(1);
++    if (value.size() > kMaxAddressValueLength) {
++      continue;
++    }
++    std::optional<autofill::VerificationStatus> status =
++        autofill::ToSafeVerificationStatus(s.ColumnInt(2));
++    tokens.push_back(
++        {*type, std::move(value),
++         status.value_or(autofill::VerificationStatus::kNoStatus)});
++  }
++  return tokens;
++}
++
++// True for the record types that are real addresses the user saved.
++bool IsImportableRecordType(int raw_record_type) {
++  return raw_record_type ==
++             static_cast<int>(AutofillProfile::RecordType::kLocalOrSyncable) ||
++         raw_record_type ==
++             static_cast<int>(AutofillProfile::RecordType::kAccount) ||
++         raw_record_type ==
++             static_cast<int>(AutofillProfile::RecordType::kAccountHome) ||
++         raw_record_type ==
++             static_cast<int>(AutofillProfile::RecordType::kAccountWork);
++}
++
++}  // namespace
++
++std::vector<AutofillProfile> ReadChromeAddresses(
++    const base::FilePath& web_data_path) {
++  base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
++                                                base::BlockingType::MAY_BLOCK);
++  std::vector<AutofillProfile> addresses;
++  if (!base::PathExists(web_data_path)) {
++    return addresses;
++  }
++  // Why a copy: Chrome keeps its open databases locked.
++  ScopedCopyFile copy(web_data_path);
++  if (!copy.copy_success()) {
++    LOG(WARNING) << "EG Chrome import: could not copy Web Data";
++    return addresses;
++  }
++  // Why read-only: nothing is written to the copy, and SQLite then never
++  // makes a -journal file next to it (ScopedCopyFile deletes only the copy).
++  sql::Database db(sql::DatabaseOptions().set_read_only(true),
++                   sql::Database::Tag("Web"));
++  // Why: a damaged or foreign file is an expected case here (another
++  // program's file), not a bug; reads then fail and nothing is imported.
++  db.set_error_callback(
++      base::BindRepeating([](int error, sql::Statement* statement) {
++        LOG(WARNING) << "EG Chrome import: Web Data read error " << error;
++      }));
++  if (!db.Open(copy.copied_file_path())) {
++    LOG(WARNING) << "EG Chrome import: could not open Web Data";
++    return addresses;
++  }
++  // Why check: an older Chrome keeps addresses in other tables; then there
++  // is nothing we can read safely, and the import goes on without them.
++  if (!db.DoesTableExist("addresses") ||
++      !db.DoesTableExist("address_type_tokens")) {
++    return addresses;
++  }
++
++  sql::Statement s(db.GetUniqueStatement(
++      "SELECT guid, record_type FROM addresses LIMIT 5000"));
++  while (s.Step() && addresses.size() < kMaxImportedAddresses) {
++    if (!IsImportableRecordType(s.ColumnInt(1))) {
++      continue;
++    }
++    std::vector<TypeToken> tokens = ReadTypeTokens(db, s.ColumnString(0));
++    if (tokens.empty()) {
++      continue;
++    }
++    std::u16string country;
++    for (const TypeToken& token : tokens) {
++      if (token.type == autofill::ADDRESS_HOME_COUNTRY) {
++        country = token.value;
++      }
++    }
++    AutofillProfile profile(
++        base::Uuid::GenerateRandomV4().AsLowercaseString(),
++        AutofillProfile::RecordType::kLocalOrSyncable,
++        autofill::AddressCountryCode(base::UTF16ToUTF8(country)));
++    for (const TypeToken& token : tokens) {
++      profile.SetRawInfoWithVerificationStatus(token.type, token.value,
++                                               token.status);
++    }
++    // Why: completes the structured name and address trees, as Chromium does
++    // after reading a profile from its own database.
++    profile.FinalizeAfterImport();
++    addresses.push_back(std::move(profile));
++  }
++  return addresses;
++}
++
++}  // namespace eg::importer
+--- /dev/null
++++ b/chrome/browser/eg/importer/eg_chrome_addresses.h
+@@ -0,0 +1,44 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) Chrome import (P2-12, F30): reads the saved addresses from a
++// Chrome profile's "Web Data" database. Why our own reader: Helium's Brave
++// importer brings bookmarks and history only, and Chromium's importer has no
++// address type. Addresses are plain text in Web Data (unlike passwords), in
++// the same `addresses` + `address_type_tokens` tables Chromium 159 writes.
++
++#ifndef CHROME_BROWSER_EG_IMPORTER_EG_CHROME_ADDRESSES_H_
++#define CHROME_BROWSER_EG_IMPORTER_EG_CHROME_ADDRESSES_H_
++
++#include <stddef.h>
++
++#include <vector>
++
++#include "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
++
++namespace base {
++class FilePath;
++}  // namespace base
++
++namespace eg::importer {
++
++// Most addresses taken from one Chrome profile; the rest are dropped. Why:
++// a cap on what another program's file can make us allocate and write.
++inline constexpr size_t kMaxImportedAddresses = 1000;
++// Longest field value kept (UTF-16 units); longer values are dropped. The SQL
++// also reads at most 5000 address rows and 100 fields per address.
++inline constexpr size_t kMaxAddressValueLength = 1024;
++
++// Reads the addresses in the SQLite file at `web_data_path`. Works on a
++// temporary copy, so Chrome may stay open. Each address gets a new guid and
++// becomes a local address (kLocalOrSyncable): Chrome's account addresses
++// belong to a Google account Xenon does not use. Chrome's synthetic
++// name-and-email entry (kAccountNameEmail) is skipped. Empty on any error.
++// Blocking: call on a MayBlock sequence.
++std::vector<autofill::AutofillProfile> ReadChromeAddresses(
++    const base::FilePath& web_data_path);
++
++}  // namespace eg::importer
++
++#endif  // CHROME_BROWSER_EG_IMPORTER_EG_CHROME_ADDRESSES_H_
+--- /dev/null
++++ b/chrome/browser/eg/importer/eg_chrome_import.cc
+@@ -0,0 +1,738 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/importer/eg_chrome_import.h"
++
++#include <stdint.h>
++
++#include <algorithm>
++#include <memory>
++#include <optional>
++#include <set>
++#include <string_view>
++#include <utility>
++
++#include "base/check.h"
++#include "base/containers/circular_deque.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/logging.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/cancelable_task_tracker.h"
++#include "base/task/single_thread_task_runner.h"
++#include "base/task/thread_pool.h"
++#include "base/threading/scoped_blocking_call.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "chrome/browser/autofill/personal_data_manager_factory.h"
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/importer/eg_chrome_addresses.h"
++#include "chrome/browser/eg/importer/eg_chrome_import_meta.h"
++#include "chrome/browser/eg/importer/eg_chrome_passwords.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/history/history_service_factory.h"
++#include "chrome/browser/importer/brave_external_process_importer_host.h"
++#include "chrome/browser/importer/importer_progress_observer.h"
++#include "chrome/browser/importer/profile_writer.h"
++#include "chrome/browser/password_manager/factories/profile_password_store_factory.h"
++#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
++#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
++#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/common/importer/importer_constants.h"
++#include "components/autofill/core/browser/data_manager/addresses/address_data_manager.h"
++#include "components/autofill/core/browser/data_manager/personal_data_manager.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "components/history/core/browser/history_service.h"
++#include "components/history/core/browser/history_types.h"
++#include "components/keyed_service/core/service_access_type.h"
++#include "components/password_manager/core/browser/import/csv_password.h"
++#include "components/password_manager/core/browser/password_form.h"
++#include "components/password_manager/core/browser/password_store/password_store_backend_error.h"
++#include "components/password_manager/core/browser/password_store/password_store_consumer.h"
++#include "components/password_manager/core/browser/password_store/password_store_interface.h"
++#include "components/password_manager/core/browser/password_store/stored_credential.h"
++#include "components/password_manager/core/common/password_manager_constants.h"
++#include "components/password_manager/core/common/password_manager_pref_names.h"
++#include "components/password_manager/services/csv_password/csv_password_parser_service.h"
++#include "components/password_manager/services/csv_password/public/mojom/csv_password_parser.mojom.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++#include "components/user_data_importer/common/importer_data_types.h"
++#include "components/user_data_importer/common/importer_type.h"
++#include "content/public/browser/browser_thread.h"
++#include "mojo/public/cpp/bindings/callback_helpers.h"
++#include "mojo/public/cpp/bindings/remote.h"
++
++namespace eg {
++
++namespace {
++
++// Why a flag and not a registry: one import at a time keeps one importer
++// process and one set of writes, and both pages share it.
++bool g_import_running = false;
++
++constexpr base::TaskTraits kBlockingTraits = {
++    base::MayBlock(), base::TaskPriority::USER_VISIBLE,
++    base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN};
++
++// Reads a password CSV of at most kMaxPasswordsCsvBytes. Blocking.
++std::optional<std::string> ReadPasswordsCsv(const base::FilePath& path) {
++  base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
++                                                base::BlockingType::MAY_BLOCK);
++  std::string data;
++  // Why the max-size read: one call that never loads more than the cap,
++  // whatever the file grows to between a size check and the read.
++  if (!base::ReadFileToStringWithMaxSize(
++          path, &data, static_cast<size_t>(importer::kMaxPasswordsCsvBytes))) {
++    return std::nullopt;
++  }
++  return data;
++}
++
++// Longest wait for Helium's importer to report ImportEnded(); then the
++// import of that profile is cancelled and reported as failed.
++constexpr base::TimeDelta kImporterWatchdog = base::Minutes(10);
++
++// One queued Chrome profile.
++struct Work {
++  importer::ChromeProfileSource source;
++  base::FilePath passwords_csv;
++  // False when the requested id was not found on disk.
++  bool found = false;
++};
++
++// Imports the queued Chrome profiles one by one. Owns itself: deleted after
++// `on_done_` runs. Every method runs on the UI thread.
++class ChromeImportJob : public ::importer::ImporterProgressObserver,
++                        public password_manager::PasswordStoreConsumer {
++ public:
++  // `requests` empty with `import_all` true: every profile found.
++  ChromeImportJob(std::vector<ChromeImportRequest> requests,
++                  bool import_all,
++                  ChromeImportProgressCallback on_progress,
++                  ChromeImportResultCallback on_result,
++                  base::OnceClosure on_done)
++      : requests_(std::move(requests)),
++        import_all_(import_all),
++        on_progress_(std::move(on_progress)),
++        on_result_(std::move(on_result)),
++        on_done_(std::move(on_done)) {}
++
++  ChromeImportJob(const ChromeImportJob&) = delete;
++  ChromeImportJob& operator=(const ChromeImportJob&) = delete;
++
++  void Start() {
++    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, kBlockingTraits,
++        base::BindOnce(&importer::FindChromeProfilesOnDisk),
++        base::BindOnce(&ChromeImportJob::OnSourcesFound,
++                       weak_factory_.GetWeakPtr()));
++  }
++
++ private:
++  ~ChromeImportJob() override = default;
++
++  // ::importer::ImporterProgressObserver:
++  void ImportStarted() override {}
++  void ImportItemStarted(user_data_importer::ImportItem item) override {}
++  void ImportItemEnded(user_data_importer::ImportItem item) override {
++    ++browser_items_ended_;
++    // Why record it: a later merge must not bring the same bookmarks or
++    // visits a second time.
++    if (item == user_data_importer::FAVORITES) {
++      SetMetaFlag(importer::kBookmarksImportedKey);
++    } else if (item == user_data_importer::HISTORY) {
++      SetMetaFlag(importer::kHistoryImportedKey);
++    }
++    ReportProgress(browser_items_ended_ * 100 /
++                   std::max(browser_items_total_, 1));
++  }
++  void ImportEnded() override {
++    importer_watchdog_.Stop();
++    importer_host_ = nullptr;
++    // Why post: the host calls this from inside NotifyImportEnded() and
++    // deletes itself right after; the next step must not run inside it.
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(&ChromeImportJob::OnBrowserDataImported,
++                                  weak_factory_.GetWeakPtr()));
++  }
++
++  // password_manager::PasswordStoreConsumer (the first-run check only):
++  void OnGetPasswordStoreResultsOrErrorFrom(
++      password_manager::PasswordStoreInterface* store,
++      base::expected<std::vector<password_manager::StoredCredential>,
++                     password_manager::PasswordStoreBackendError>
++          results_or_error) override {
++    if (!results_or_error.has_value() || !results_or_error->empty()) {
++      first_run_empty_ = false;
++    }
++    FirstRunCheckDone();
++  }
++
++  void OnSourcesFound(std::vector<importer::ChromeProfileSource> sources) {
++    if (import_all_) {
++      for (importer::ChromeProfileSource& source : sources) {
++        queue_.push_back({std::move(source), base::FilePath(), true});
++      }
++    } else {
++      std::set<std::string> seen;
++      // Why match against what is on disk: the ids come from a page, and
++      // only a folder Chrome's Local State names may be read.
++      for (ChromeImportRequest& request : requests_) {
++        // Why: the same Chrome profile twice would import it twice.
++        if (!seen.insert(request.source_id).second) {
++          continue;
++        }
++        Work work;
++        work.source.source_id = request.source_id;
++        work.passwords_csv = std::move(request.passwords_csv);
++        auto it = std::ranges::find(sources, request.source_id,
++                                    &importer::ChromeProfileSource::source_id);
++        if (it != sources.end()) {
++          work.source = *it;
++          work.found = true;
++        }
++        queue_.push_back(std::move(work));
++      }
++    }
++    NextProfile();
++  }
++
++  // Which browser items still have to come over for `current_`: those on
++  // disk, minus those an earlier import already brought to the target
++  // profile (`eg_profile_id` empty: none yet). Also sets the step count.
++  void CountSteps(const std::string& eg_profile_id) {
++    const base::DictValue& meta =
++        g_browser_process->local_state()->GetDict(pref_names::kProfiles);
++    import_bookmarks_ =
++        current_.source.has_bookmarks &&
++        !importer::GetMetaFlag(meta, eg_profile_id,
++                               importer::kBookmarksImportedKey);
++    import_history_ =
++        current_.source.has_history &&
++        !importer::GetMetaFlag(meta, eg_profile_id,
++                               importer::kHistoryImportedKey);
++    browser_items_total_ = (import_bookmarks_ ? 1 : 0) +
++                           (import_history_ ? 1 : 0);
++    // Steps: the profile, browser data, passwords, addresses.
++    steps_total_ = 1 + (browser_items_total_ > 0 ? 1 : 0) +
++                   (current_.passwords_csv.empty() ? 0 : 1) +
++                   (current_.source.has_addresses ? 1 : 0);
++  }
++
++  void NextProfile() {
++    if (queue_.empty() || g_browser_process->IsShuttingDown()) {
++      g_import_running = false;
++      std::move(on_done_).Run();
++      delete this;
++      return;
++    }
++    current_ = std::move(queue_.front());
++    queue_.pop_front();
++    result_ = ChromeImportResult();
++    result_.source_id = current_.source.source_id;
++    browser_items_ended_ = 0;
++    steps_done_ = 0;
++    ProfileManager* profile_manager = g_browser_process->profile_manager();
++    PrefService* local_state = g_browser_process->local_state();
++    if (!current_.found || !profile_manager || !local_state) {
++      LOG(WARNING) << "EG Chrome import: unknown source id or no profiles";
++      steps_total_ = 1;
++      Finish(/*success=*/false);
++      return;
++    }
++    CountSteps(std::string());
++    ReportProgress(0);
++    ProfileAttributesStorage& storage =
++        profile_manager->GetProfileAttributesStorage();
++    const base::DictValue& meta = local_state->GetDict(pref_names::kProfiles);
++
++    // 1. A re-run: merge into the profile this Chrome profile went to before.
++    std::vector<std::string> live_ids;
++    for (ProfileAttributesEntry* entry : storage.GetAllProfilesAttributes()) {
++      if (!IsProfileDirectoryMarkedForDeletion(entry->GetPath())) {
++        live_ids.push_back(entry->GetEgProfileId());
++      }
++    }
++    const std::string merge_id = importer::FindProfileImportedFrom(
++        meta, current_.source.source_id, live_ids);
++    base::FilePath merge_path;
++    for (ProfileAttributesEntry* entry : storage.GetAllProfilesAttributes()) {
++      if (!merge_id.empty() && entry->GetEgProfileId() == merge_id) {
++        merge_path = entry->GetPath();
++      }
++    }
++    if (!merge_path.empty()) {
++      result_.merged = true;
++      // Loads the profile if it isn't loaded; it exists, so nothing is made.
++      profile_manager->CreateProfileAsync(
++          merge_path, base::BindOnce(&ChromeImportJob::OnProfileReady,
++                                     weak_factory_.GetWeakPtr()));
++      return;
++    }
++
++    // 2. The first import on a fresh install: the empty first-run profile
++    // is used, so no unused extra profile is left behind.
++    if (Profile* candidate = FindFirstRunCandidate(storage, meta)) {
++      CheckFirstRunProfileIsEmpty(candidate);
++      return;
++    }
++    CreateNewProfile();
++  }
++
++  // 3. A new profile, unless the cap is reached.
++  void CreateNewProfile() {
++    ProfileAttributesStorage& storage =
++        g_browser_process->profile_manager()->GetProfileAttributesStorage();
++    if (storage.GetNumberOfProfiles() >= importer::kMaxProfiles) {
++      LOG(WARNING) << "EG Chrome import: profile cap reached, skipped";
++      result_.skipped_profile_cap = true;
++      Finish(/*success=*/false);
++      return;
++    }
++    ProfileManager::CreateMultiProfileAsync(
++        base::UTF8ToUTF16(current_.source.name),
++        storage.ChooseAvatarIconIndexForNewProfile(),
++        /*is_hidden=*/false,
++        base::BindOnce(&ChromeImportJob::OnProfileReady,
++                       weak_factory_.GetWeakPtr()));
++  }
++
++  // Returns the only profile when it may be the untouched first-run one:
++  // made in this browser session (IsNewProfile), still on its default name,
++  // never imported into, and with no bookmarks. History and passwords are
++  // checked next (async). Why so strict: a profile the user already uses
++  // must never be renamed.
++  static Profile* FindFirstRunCandidate(ProfileAttributesStorage& storage,
++                                        const base::DictValue& meta) {
++    std::vector<ProfileAttributesEntry*> entries =
++        storage.GetAllProfilesAttributes();
++    if (entries.size() != 1) {
++      return nullptr;
++    }
++    ProfileAttributesEntry* entry = entries[0];
++    if (!entry->IsUsingDefaultName() ||
++        importer::WasImported(meta, entry->GetEgProfileId())) {
++      return nullptr;
++    }
++    Profile* profile =
++        g_browser_process->profile_manager()->GetProfileByPath(
++            entry->GetPath());
++    if (!profile || !profile->IsNewProfile()) {
++      return nullptr;
++    }
++    bookmarks::BookmarkModel* bookmarks =
++        BookmarkModelFactory::GetForBrowserContext(profile);
++    if (!bookmarks || !bookmarks->loaded() || bookmarks->HasBookmarks()) {
++      return nullptr;
++    }
++    return profile;
++  }
++
++  // Asks history and the password store whether `profile` is empty; then
++  // FirstRunCheckDone() uses it or makes a new profile.
++  void CheckFirstRunProfileIsEmpty(Profile* profile) {
++    history::HistoryService* history = HistoryServiceFactory::GetForProfile(
++        profile, ServiceAccessType::EXPLICIT_ACCESS);
++    scoped_refptr<password_manager::PasswordStoreInterface> store =
++        ProfilePasswordStoreFactory::GetForProfile(
++            profile, ServiceAccessType::EXPLICIT_ACCESS);
++    if (!history || !store) {
++      CreateNewProfile();
++      return;
++    }
++    first_run_candidate_ = profile;
++    keep_alive_ = std::make_unique<ScopedProfileKeepAlive>(
++        profile, ProfileKeepAliveOrigin::kProfileCreationFlow);
++    first_run_empty_ = true;
++    first_run_checks_left_ = 2;
++    history->GetHistoryCount(
++        base::Time(), base::Time::Max(),
++        history::VisitQuery404sPolicy::kInclude404s,
++        base::BindOnce(&ChromeImportJob::OnFirstRunHistoryCount,
++                       weak_factory_.GetWeakPtr()),
++        &history_tracker_);
++    store->GetAllLogins(weak_factory_.GetWeakPtr());
++  }
++
++  void OnFirstRunHistoryCount(history::HistoryCountResult result) {
++    if (!result.success || result.count > 0) {
++      first_run_empty_ = false;
++    }
++    FirstRunCheckDone();
++  }
++
++  void FirstRunCheckDone() {
++    if (--first_run_checks_left_ > 0) {
++      return;
++    }
++    Profile* profile = first_run_candidate_;
++    first_run_candidate_ = nullptr;
++    if (!first_run_empty_) {
++      keep_alive_.reset();
++      CreateNewProfile();
++      return;
++    }
++    ProfileAttributesEntry* entry =
++        g_browser_process->profile_manager()
++            ->GetProfileAttributesStorage()
++            .GetProfileAttributesWithPath(profile->GetPath());
++    if (!entry) {
++      keep_alive_.reset();
++      CreateNewProfile();
++      return;
++    }
++    entry->SetLocalProfileName(base::UTF8ToUTF16(current_.source.name),
++                               /*is_default_name=*/false);
++    result_.reused_first_run_profile = true;
++    OnProfileReady(profile);
++  }
++
++  void OnProfileReady(Profile* profile) {
++    if (!profile) {
++      LOG(WARNING) << "EG Chrome import: no profile to import into";
++      Finish(/*success=*/false);
++      return;
++    }
++    profile_ = profile;
++    result_.profile_path = profile->GetPath();
++    ProfileAttributesEntry* entry =
++        g_browser_process->profile_manager()
++            ->GetProfileAttributesStorage()
++            .GetProfileAttributesWithPath(profile->GetPath());
++    if (entry) {
++      result_.eg_profile_id = entry->GetEgProfileId();
++    }
++    // Why an error: without the id the import can't be recorded, and a
++    // re-run would make a second profile.
++    if (result_.eg_profile_id.empty()) {
++      LOG(WARNING) << "EG Chrome import: profile has no eg_profile_id";
++      Finish(/*success=*/false);
++      return;
++    }
++    // Why: a new profile has no window; without this it would be unloaded
++    // while its data is still being written.
++    keep_alive_ = std::make_unique<ScopedProfileKeepAlive>(
++        profile, ProfileKeepAliveOrigin::kProfileCreationFlow);
++    writer_ = base::MakeRefCounted<ProfileWriter>(profile);
++    // Why now, before the data: if the import stops half way, a re-run
++    // still merges into this profile instead of making another.
++    {
++      ScopedDictPrefUpdate update(g_browser_process->local_state(),
++                                  pref_names::kProfiles);
++      update->EnsureDict(result_.eg_profile_id)
++          ->Set(importer::kImportedFromKey, current_.source.source_id);
++    }
++    CountSteps(result_.eg_profile_id);
++    StepDone();
++    StartBrowserDataImport();
++  }
++
++  // Sets the bool `key` in the target profile's EgProfileMeta.
++  void SetMetaFlag(const char* key) {
++    if (result_.eg_profile_id.empty()) {
++      return;
++    }
++    ScopedDictPrefUpdate update(g_browser_process->local_state(),
++                                pref_names::kProfiles);
++    update->EnsureDict(result_.eg_profile_id)->Set(key, true);
++  }
++
++  // Bookmarks and history through Helium's Brave importer, which reads the
++  // Chrome files in a utility process and writes through `writer_`.
++  void StartBrowserDataImport() {
++    uint16_t items = user_data_importer::NONE;
++    if (import_bookmarks_) {
++      items |= user_data_importer::FAVORITES;
++    }
++    if (import_history_) {
++      items |= user_data_importer::HISTORY;
++    }
++    if (items == user_data_importer::NONE) {
++      StartPasswordsImport();
++      return;
++    }
++    user_data_importer::SourceProfile source_profile;
++    source_profile.importer_name = base::UTF8ToUTF16(std::string_view(kGoogleChromeBrowser));
++    source_profile.importer_type = user_data_importer::TYPE_CHROME;
++    source_profile.source_path = current_.source.path;
++    source_profile.services_supported = items;
++    source_profile.profile = base::UTF8ToUTF16(current_.source.name);
++    source_profile.locale = g_browser_process->GetApplicationLocale();
++
++    // The host deletes itself right after calling ImportEnded().
++    importer_host_ = new BraveExternalProcessImporterHost();
++    // Why headless: no lock dialog over the welcome page; a locked source
++    // ends the import of that item instead.
++    importer_host_->set_headless();
++    importer_host_->set_observer(this);
++    // Why a watchdog: if the utility process hangs, ImportEnded() never
++    // comes and the one-at-a-time import would stay blocked for good.
++    importer_watchdog_.Start(FROM_HERE, kImporterWatchdog,
++                             base::BindOnce(&ChromeImportJob::OnImporterHung,
++                                            base::Unretained(this)));
++    // Why a local: ImportEnded() may run inside StartImportSettings() (a
++    // cancel there) and clear `importer_host_`.
++    BraveExternalProcessImporterHost* host = importer_host_;
++    host->StartImportSettings(source_profile, profile_, items, writer_.get());
++  }
++
++  // The importer did not finish in time: cancel it (the host then calls
++  // ImportEnded() and deletes itself) and mark the profile as failed.
++  void OnImporterHung() {
++    LOG(WARNING) << "EG Chrome import: importer timed out, cancelled";
++    browser_data_failed_ = true;
++    if (importer_host_) {
++      BraveExternalProcessImporterHost* host = importer_host_;
++      host->Cancel();
++    }
++  }
++
++  void OnBrowserDataImported() {
++    if (browser_items_ended_ == 0) {
++      // Why keep going: the passwords and addresses may still come over;
++      // the result says the profile failed so the page can tell the user.
++      browser_data_failed_ = true;
++    }
++    StepDone();
++    StartPasswordsImport();
++  }
++
++  void StartPasswordsImport() {
++    if (current_.passwords_csv.empty()) {
++      StartAddressesImport();
++      return;
++    }
++    // Why: only a Chrome password export is read, never any other file a
++    // page names.
++    if (!current_.passwords_csv.MatchesExtension(FILE_PATH_LITERAL(".csv"))) {
++      LOG(WARNING) << "EG Chrome import: password file is not a .csv";
++      StepDone();
++      StartAddressesImport();
++      return;
++    }
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, kBlockingTraits,
++        base::BindOnce(&ReadPasswordsCsv, current_.passwords_csv),
++        base::BindOnce(&ChromeImportJob::OnPasswordsCsvRead,
++                       weak_factory_.GetWeakPtr()));
++  }
++
++  void OnPasswordsCsvRead(std::optional<std::string> csv) {
++    if (!csv) {
++      LOG(WARNING) << "EG Chrome import: password CSV missing or too big";
++      StepDone();
++      StartAddressesImport();
++      return;
++    }
++    // Why the sandboxed parser: the CSV is untrusted input, and Chromium
++    // parses it in a utility process, never in the browser process.
++    csv_parser_ = password_manager::LaunchCSVPasswordParser();
++    csv_parser_->ParseCSV(
++        std::move(*csv),
++        mojo::WrapCallbackWithDefaultInvokeIfNotRun(
++            base::BindOnce(&ChromeImportJob::OnPasswordsParsed,
++                           weak_factory_.GetWeakPtr()),
++            password_manager::mojom::CSVPasswordSequencePtr()));
++  }
++
++  void OnPasswordsParsed(password_manager::mojom::CSVPasswordSequencePtr seq) {
++    csv_parser_.reset();
++    // Why check the pref: ProfileWriter drops passwords silently when
++    // saving passwords is off, and the count must not claim them.
++    const bool saving_enabled = profile_->GetPrefs()->GetBoolean(
++        password_manager::prefs::kCredentialsEnableService);
++    if (!seq) {
++      LOG(WARNING) << "EG Chrome import: password CSV could not be parsed";
++    } else if (seq->csv_passwords.size() >
++               static_cast<size_t>(
++                   password_manager::constants::kMaxPasswordsPerCSVFile)) {
++      LOG(WARNING) << "EG Chrome import: password CSV has too many rows";
++    } else if (saving_enabled) {
++      for (const password_manager::CSVPassword& row : seq->csv_passwords) {
++        std::optional<password_manager::PasswordForm> form =
++            importer::ToImportedPasswordForm(row);
++        if (!form) {
++          continue;
++        }
++        writer_->AddPasswordForm(*form);
++        ++result_.passwords_imported;
++      }
++    }
++    StepDone();
++    StartAddressesImport();
++  }
++
++  void StartAddressesImport() {
++    if (!current_.source.has_addresses) {
++      Finish(/*success=*/!browser_data_failed_);
++      return;
++    }
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, kBlockingTraits,
++        base::BindOnce(
++            &importer::ReadChromeAddresses,
++            current_.source.path.Append(importer::kChromeWebDataFile)),
++        base::BindOnce(&ChromeImportJob::OnAddressesRead,
++                       weak_factory_.GetWeakPtr()));
++  }
++
++  void OnAddressesRead(std::vector<autofill::AutofillProfile> addresses) {
++    autofill::PersonalDataManager* pdm =
++        autofill::PersonalDataManagerFactory::GetForBrowserContext(profile_);
++    if (pdm && pdm->address_data_manager().IsAutofillProfileEnabled()) {
++      autofill::AddressDataManager& adm = pdm->address_data_manager();
++      // Why: on a merge the saved list is needed to skip addresses already
++      // there; until it has loaded they can't be compared, so none are added
++      // (a later re-run adds them).
++      if (result_.merged && !adm.has_initial_load_finished()) {
++        LOG(WARNING) << "EG Chrome import: addresses not loaded, skipped";
++        addresses.clear();
++      }
++      std::vector<const autofill::AutofillProfile*> saved = adm.GetProfiles();
++      const std::string& locale = g_browser_process->GetApplicationLocale();
++      for (const autofill::AutofillProfile& address : addresses) {
++        // Why: AddProfile() drops an empty address; count only real ones.
++        if (address.IsEmpty(locale) ||
++            std::ranges::any_of(saved,
++                                [&address](const autofill::AutofillProfile* p) {
++                                  return p->Compare(address) == 0;
++                                })) {
++          continue;
++        }
++        adm.AddProfile(address);
++        ++result_.addresses_imported;
++      }
++    }
++    StepDone();
++    Finish(/*success=*/!browser_data_failed_);
++  }
++
++  // Ends the current profile and moves on to the next one.
++  void Finish(bool success) {
++    result_.success = success;
++    if (success) {
++      ReportProgress(100);
++    }
++    on_result_.Run(result_);
++    writer_.reset();
++    keep_alive_.reset();
++    profile_ = nullptr;
++    browser_data_failed_ = false;
++    import_bookmarks_ = false;
++    import_history_ = false;
++    NextProfile();
++  }
++
++  void StepDone() {
++    ++steps_done_;
++    ReportProgress(0);
++  }
++
++  // `step_percent` is how far the current step is (0 to 100).
++  void ReportProgress(int step_percent) {
++    const int total = std::max(steps_total_, 1);
++    const int percent =
++        std::clamp((steps_done_ * 100 + step_percent) / total, 0, 100);
++    on_progress_.Run(current_.source.source_id, percent);
++  }
++
++  std::vector<ChromeImportRequest> requests_;
++  const bool import_all_;
++  ChromeImportProgressCallback on_progress_;
++  ChromeImportResultCallback on_result_;
++  base::OnceClosure on_done_;
++
++  base::circular_deque<Work> queue_;
++  Work current_;
++  ChromeImportResult result_;
++  int steps_total_ = 0;
++  int steps_done_ = 0;
++  int browser_items_total_ = 0;
++  int browser_items_ended_ = 0;
++  bool browser_data_failed_ = false;
++  bool import_bookmarks_ = false;
++  bool import_history_ = false;
++
++  // The first-run check (CheckFirstRunProfileIsEmpty()).
++  raw_ptr<Profile> first_run_candidate_ = nullptr;
++  bool first_run_empty_ = false;
++  int first_run_checks_left_ = 0;
++  base::CancelableTaskTracker history_tracker_;
++
++  raw_ptr<Profile> profile_ = nullptr;
++  std::unique_ptr<ScopedProfileKeepAlive> keep_alive_;
++  scoped_refptr<ProfileWriter> writer_;
++  mojo::Remote<password_manager::mojom::CSVPasswordParser> csv_parser_;
++  // Owned by itself; set only between StartImportSettings() and
++  // ImportEnded().
++  raw_ptr<BraveExternalProcessImporterHost> importer_host_ = nullptr;
++  base::OneShotTimer importer_watchdog_;
++
++  base::WeakPtrFactory<ChromeImportJob> weak_factory_{this};
++};
++
++bool StartJob(std::vector<ChromeImportRequest> requests,
++              bool import_all,
++              ChromeImportProgressCallback on_progress,
++              ChromeImportResultCallback on_result,
++              base::OnceClosure on_done) {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  if (g_import_running) {
++    return false;
++  }
++  g_import_running = true;
++  // Owns itself; see ChromeImportJob.
++  (new ChromeImportJob(std::move(requests), import_all,
++                       std::move(on_progress), std::move(on_result),
++                       std::move(on_done)))
++      ->Start();
++  return true;
++}
++
++}  // namespace
++
++ChromeImportResult::ChromeImportResult() = default;
++ChromeImportResult::ChromeImportResult(const ChromeImportResult&) = default;
++ChromeImportResult& ChromeImportResult::operator=(const ChromeImportResult&) =
++    default;
++ChromeImportResult::~ChromeImportResult() = default;
++
++void FindChromeProfiles(FindChromeProfilesCallback callback) {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE, kBlockingTraits,
++      base::BindOnce(&importer::FindChromeProfilesOnDisk), std::move(callback));
++}
++
++bool ImportChromeProfiles(std::vector<ChromeImportRequest> requests,
++                          ChromeImportProgressCallback on_progress,
++                          ChromeImportResultCallback on_result,
++                          base::OnceClosure on_done) {
++  return StartJob(std::move(requests), /*import_all=*/false,
++                  std::move(on_progress), std::move(on_result),
++                  std::move(on_done));
++}
++
++bool ImportAllChromeProfiles(ChromeImportProgressCallback on_progress,
++                             ChromeImportResultCallback on_result,
++                             base::OnceClosure on_done) {
++  return StartJob({}, /*import_all=*/true, std::move(on_progress),
++                  std::move(on_result), std::move(on_done));
++}
++
++bool IsChromeImportRunning() {
++  return g_import_running;
++}
++
++}  // namespace eg
+--- /dev/null
++++ b/chrome/browser/eg/importer/eg_chrome_import.h
+@@ -0,0 +1,101 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) Chrome import (P2-12, F30): imports every Google Chrome profile
++// on this PC in one go. For each Chrome profile in Chrome's Local State a
++// Xenon profile with the same name is used: the one it was imported into
++// before (EgProfileMeta imported_from, so a re-run merges), else the untouched
++// first-run profile for the first import, else a new one (own eg_profile_id;
++// none past the 50-profile cap). Then bookmarks and history come over
++// through Helium's Brave importer (utility process), passwords from the
++// profile's CSV export when the caller gives one, and saved addresses from
++// Chrome's Web Data. On a merge, bookmarks land in a "Google Chrome" folder
++// (Chromium's ProfileWriter), history and passwords dedupe, and addresses
++// already saved are not added again.
++// Profiles are imported one after another, so only one importer process runs
++// at a time. The one entry point for chrome://eg-welcome (lane P2-15) and
++// chrome://eg-profiles (P2-14). UI thread only.
++
++#ifndef CHROME_BROWSER_EG_IMPORTER_EG_CHROME_IMPORT_H_
++#define CHROME_BROWSER_EG_IMPORTER_EG_CHROME_IMPORT_H_
++
++#include <stddef.h>
++
++#include <string>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/functional/callback.h"
++#include "chrome/browser/eg/importer/eg_chrome_sources.h"
++
++namespace eg {
++
++// One Chrome profile to import.
++struct ChromeImportRequest {
++  // ChromeProfileSource::source_id from FindChromeProfiles().
++  std::string source_id;
++  // Optional: the profile's password CSV export. Empty: no passwords.
++  base::FilePath passwords_csv;
++};
++
++// What happened to one Chrome profile.
++struct ChromeImportResult {
++  ChromeImportResult();
++  ChromeImportResult(const ChromeImportResult&);
++  ChromeImportResult& operator=(const ChromeImportResult&);
++  ~ChromeImportResult();
++
++  std::string source_id;
++  // False when the Xenon profile could not be created (or the 50-profile cap
++  // was reached), the source id was not found, or the importer process
++  // brought nothing back. Passwords and
++  // addresses that fail do not make it false; their counts stay 0.
++  bool success = false;
++  // The new Xenon profile (empty when it was not created).
++  std::string eg_profile_id;
++  base::FilePath profile_path;
++  size_t passwords_imported = 0;
++  size_t addresses_imported = 0;
++  // True when the data went into the profile an earlier import made.
++  bool merged = false;
++  // True when the untouched first-run profile was renamed and used.
++  bool reused_first_run_profile = false;
++  // True when this Chrome profile was skipped: 50 Xenon profiles exist.
++  bool skipped_profile_cap = false;
++};
++
++using FindChromeProfilesCallback =
++    base::OnceCallback<void(std::vector<importer::ChromeProfileSource>)>;
++// `percent` is 0 to 100 for `source_id` (eg.mojom OnImportProgress).
++using ChromeImportProgressCallback =
++    base::RepeatingCallback<void(const std::string& source_id, int percent)>;
++// Runs once per requested profile, in request order (OnImportFinished).
++using ChromeImportResultCallback =
++    base::RepeatingCallback<void(const ChromeImportResult& result)>;
++
++// Lists the Chrome profiles that have something to import. The disk is read
++// on the thread pool; `callback` runs on the UI thread.
++void FindChromeProfiles(FindChromeProfilesCallback callback);
++
++// Imports the chosen Chrome profiles, each into a new Xenon profile.
++// `on_progress` and `on_result` may run many times; `on_done` runs once
++// after the last profile. Returns false, running nothing, when an import is
++// already in progress (one at a time).
++bool ImportChromeProfiles(std::vector<ChromeImportRequest> requests,
++                          ChromeImportProgressCallback on_progress,
++                          ChromeImportResultCallback on_result,
++                          base::OnceClosure on_done);
++
++// ImportChromeProfiles() for every profile FindChromeProfiles() finds,
++// without passwords (they need a CSV per profile).
++bool ImportAllChromeProfiles(ChromeImportProgressCallback on_progress,
++                             ChromeImportResultCallback on_result,
++                             base::OnceClosure on_done);
++
++// True while an import runs (the pages disable their import button).
++bool IsChromeImportRunning();
++
++}  // namespace eg
++
++#endif  // CHROME_BROWSER_EG_IMPORTER_EG_CHROME_IMPORT_H_
+--- /dev/null
++++ b/chrome/browser/eg/importer/eg_chrome_import_meta.cc
+@@ -0,0 +1,41 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/importer/eg_chrome_import_meta.h"
++
++namespace eg::importer {
++
++std::string FindProfileImportedFrom(const base::DictValue& profiles_meta,
++                                    std::string_view source_id,
++                                    const std::vector<std::string>& live_ids) {
++  if (source_id.empty()) {
++    return std::string();
++  }
++  for (const std::string& id : live_ids) {
++    const base::DictValue* meta = profiles_meta.FindDict(id);
++    if (!meta) {
++      continue;
++    }
++    const std::string* imported_from = meta->FindString(kImportedFromKey);
++    if (imported_from && *imported_from == source_id) {
++      return id;
++    }
++  }
++  return std::string();
++}
++
++bool WasImported(const base::DictValue& profiles_meta,
++                 std::string_view eg_profile_id) {
++  const base::DictValue* meta = profiles_meta.FindDict(eg_profile_id);
++  return meta && meta->FindString(kImportedFromKey);
++}
++
++bool GetMetaFlag(const base::DictValue& profiles_meta,
++                 std::string_view eg_profile_id,
++                 std::string_view key) {
++  const base::DictValue* meta = profiles_meta.FindDict(eg_profile_id);
++  return meta && meta->FindBool(key).value_or(false);
++}
++
++}  // namespace eg::importer
+--- /dev/null
++++ b/chrome/browser/eg/importer/eg_chrome_import_meta.h
+@@ -0,0 +1,54 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) Chrome import (P2-12): which Xenon profile a Chrome profile was
++// imported into. Kept as "imported_from" (the Chrome source_id) in the
++// profile's EgProfileMeta dict (Local State eg.profiles.<eg_profile_id>,
++// architecture section 4.1), so importing again merges into that profile
++// instead of making a second one. Pure logic, no browser services.
++
++#ifndef CHROME_BROWSER_EG_IMPORTER_EG_CHROME_IMPORT_META_H_
++#define CHROME_BROWSER_EG_IMPORTER_EG_CHROME_IMPORT_META_H_
++
++#include <stddef.h>
++
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/values.h"
++
++namespace eg::importer {
++
++// EgProfileMeta key: the Chrome source_id this profile was imported from.
++inline constexpr char kImportedFromKey[] = "imported_from";
++// EgProfileMeta keys (bool): set once the Chrome bookmarks / history reached
++// this profile. A merge skips them then, because Chromium's importer would
++// add a second "Google Chrome" folder and the visits again.
++inline constexpr char kBookmarksImportedKey[] = "bookmarks_imported";
++inline constexpr char kHistoryImportedKey[] = "history_imported";
++
++// Architecture section 4.1 soft cap: the import creates no profile past it.
++inline constexpr size_t kMaxProfiles = 50;
++
++// Returns the eg_profile_id among `live_ids` (profiles that exist now) whose
++// EgProfileMeta in `profiles_meta` (the eg.profiles dict) has
++// imported_from == `source_id`, or an empty string. Why `live_ids`: the meta
++// of a deleted profile may linger and must not catch the import.
++std::string FindProfileImportedFrom(const base::DictValue& profiles_meta,
++                                    std::string_view source_id,
++                                    const std::vector<std::string>& live_ids);
++
++// True if the EgProfileMeta of `eg_profile_id` has any imported_from.
++bool WasImported(const base::DictValue& profiles_meta,
++                 std::string_view eg_profile_id);
++
++// The bool `key` of the EgProfileMeta of `eg_profile_id`; false if missing.
++bool GetMetaFlag(const base::DictValue& profiles_meta,
++                 std::string_view eg_profile_id,
++                 std::string_view key);
++
++}  // namespace eg::importer
++
++#endif  // CHROME_BROWSER_EG_IMPORTER_EG_CHROME_IMPORT_META_H_
+--- /dev/null
++++ b/chrome/browser/eg/importer/eg_chrome_import_unittest.cc
+@@ -0,0 +1,257 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Tests for the Chrome import readers (P2-12). Fixtures only: every Chrome
++// folder, Local State and Web Data here is written into a temp folder by the
++// test; nothing reads a real Chrome profile.
++
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/files/scoped_temp_dir.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/values.h"
++#include "chrome/browser/eg/importer/eg_chrome_addresses.h"
++#include "chrome/browser/eg/importer/eg_chrome_import_meta.h"
++#include "chrome/browser/eg/importer/eg_chrome_passwords.h"
++#include "chrome/browser/eg/importer/eg_chrome_sources.h"
++#include "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
++#include "components/autofill/core/browser/field_types.h"
++#include "components/password_manager/core/browser/import/csv_password.h"
++#include "components/password_manager/core/browser/password_form.h"
++#include "sql/database.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "url/gurl.h"
++
++namespace eg::importer {
++
++namespace {
++
++using password_manager::CSVPassword;
++
++// A fake Chrome user data folder: Local State names four profiles, of which
++// two have files to import and one is a path-escape attempt.
++constexpr char kLocalStateJson[] = R"({
++  "profile": {
++    "info_cache": {
++      "Default": {"name": "Work"},
++      "Profile 1": {"name": "Home"},
++      "Profile 2": {"name": "Nothing here"},
++      "..": {"name": "Escape"}
++    }
++  }
++})";
++
++bool WriteText(const base::FilePath& path, const std::string& text) {
++  return base::CreateDirectory(path.DirName()) && base::WriteFile(path, text);
++}
++
++// Writes a Web Data file with the two address tables Chromium 159 uses.
++bool WriteWebData(const base::FilePath& path) {
++  sql::Database db(sql::Database::Tag("Test"));
++  if (!base::CreateDirectory(path.DirName()) || !db.Open(path)) {
++    return false;
++  }
++  auto token = [](const char* guid, autofill::FieldType type,
++                  const char* value) {
++    return std::string("INSERT INTO address_type_tokens VALUES ('") + guid +
++           "', " + base::NumberToString(static_cast<int>(type)) + ", '" +
++           value + "', 0, NULL)";
++  };
++  const std::string local = "11111111-1111-4111-8111-111111111111";
++  const std::string name_email = "22222222-2222-4222-8222-222222222222";
++  const std::string unknown = "33333333-3333-4333-8333-333333333333";
++  const std::vector<std::string> statements = {
++      "CREATE TABLE addresses (guid VARCHAR PRIMARY KEY, record_type INTEGER,"
++      " use_count INTEGER, use_date INTEGER, date_modified INTEGER,"
++      " language_code VARCHAR, label VARCHAR, initial_creator_id INTEGER)",
++      "CREATE TABLE address_type_tokens (guid VARCHAR, type INTEGER,"
++      " value VARCHAR, verification_status INTEGER, observations BLOB,"
++      " PRIMARY KEY (guid, type))",
++      "INSERT INTO addresses VALUES ('" + local + "', 0, 1, 0, 0, '', '', 0)",
++      "INSERT INTO addresses VALUES ('" + name_email +
++          "', 4, 1, 0, 0, '', '', 0)",
++      "INSERT INTO addresses VALUES ('" + unknown + "', 1, 1, 0, 0, '', '', 0)",
++      token(local.c_str(), autofill::NAME_FULL, "Test Person"),
++      token(local.c_str(), autofill::ADDRESS_HOME_CITY, "Testville"),
++      token(local.c_str(), autofill::ADDRESS_HOME_COUNTRY, "IN"),
++      token(name_email.c_str(), autofill::NAME_FULL, "Account Person"),
++      // A type number no Chromium knows: the row must be dropped.
++      "INSERT INTO address_type_tokens VALUES ('" + unknown +
++          "', 99999, 'x', 0, NULL)",
++  };
++  for (const std::string& statement : statements) {
++    if (!db.Execute(statement)) {
++      return false;
++    }
++  }
++  return true;
++}
++
++}  // namespace
++
++TEST(EgChromeSourcesTest, SafeProfileDirNames) {
++  EXPECT_TRUE(IsSafeProfileDirName("Default"));
++  EXPECT_TRUE(IsSafeProfileDirName("Profile 12"));
++  EXPECT_FALSE(IsSafeProfileDirName(""));
++  EXPECT_FALSE(IsSafeProfileDirName("."));
++  EXPECT_FALSE(IsSafeProfileDirName(".."));
++  EXPECT_FALSE(IsSafeProfileDirName("../Other"));
++  EXPECT_FALSE(IsSafeProfileDirName("a\\b"));
++  EXPECT_FALSE(IsSafeProfileDirName("C:x"));
++  EXPECT_FALSE(IsSafeProfileDirName("Default."));
++  EXPECT_FALSE(IsSafeProfileDirName("Default "));
++  EXPECT_FALSE(IsSafeProfileDirName("Pro\tfile"));
++  EXPECT_FALSE(IsSafeProfileDirName("a*b"));
++  EXPECT_FALSE(IsSafeProfileDirName("CON"));
++  EXPECT_FALSE(IsSafeProfileDirName("nul.txt"));
++  EXPECT_FALSE(IsSafeProfileDirName("Com1"));
++  EXPECT_TRUE(IsSafeProfileDirName("Console"));
++  EXPECT_FALSE(IsSafeProfileDirName(std::string(65, 'a')));
++}
++
++TEST(EgChromeSourcesTest, NormalizesProfileNames) {
++  EXPECT_EQ("Work", NormalizeProfileName("  Work  ", "Default"));
++  EXPECT_EQ("Default", NormalizeProfileName("   ", "Default"));
++  EXPECT_EQ(std::string(100, 'n'),
++            NormalizeProfileName(std::string(150, 'n'), "Default"));
++  // 99 letters then an emoji (a surrogate pair): the half pair is dropped.
++  EXPECT_EQ(std::string(99, 'n'),
++            NormalizeProfileName(std::string(99, 'n') + "\xF0\x9F\x98\x80",
++                                 "Default"));
++}
++
++TEST(EgChromeSourcesTest, FindsOnlyProfilesWithData) {
++  base::ScopedTempDir dir;
++  ASSERT_TRUE(dir.CreateUniqueTempDir());
++  const base::FilePath root = dir.GetPath();
++  ASSERT_TRUE(WriteText(root.AppendASCII("Local State"), kLocalStateJson));
++  ASSERT_TRUE(WriteText(root.AppendASCII("Default").AppendASCII("Bookmarks"),
++                        "{}"));
++  ASSERT_TRUE(
++      WriteText(root.AppendASCII("Profile 1").AppendASCII("History"), ""));
++  ASSERT_TRUE(
++      WriteText(root.AppendASCII("Profile 1").AppendASCII("Web Data"), ""));
++  ASSERT_TRUE(base::CreateDirectory(root.AppendASCII("Profile 2")));
++
++  std::vector<ChromeProfileSource> sources = FindChromeProfilesIn(root);
++  ASSERT_EQ(2u, sources.size());
++  EXPECT_EQ("Default", sources[0].source_id);
++  EXPECT_EQ("Work", sources[0].name);
++  EXPECT_TRUE(sources[0].has_bookmarks);
++  EXPECT_FALSE(sources[0].has_history);
++  EXPECT_FALSE(sources[0].has_addresses);
++  EXPECT_EQ(root.AppendASCII("Default"), sources[0].path);
++  EXPECT_EQ("Profile 1", sources[1].source_id);
++  EXPECT_EQ("Home", sources[1].name);
++  EXPECT_FALSE(sources[1].has_bookmarks);
++  EXPECT_TRUE(sources[1].has_history);
++  EXPECT_TRUE(sources[1].has_addresses);
++}
++
++TEST(EgChromeSourcesTest, MissingFolderFindsNothing) {
++  base::ScopedTempDir dir;
++  ASSERT_TRUE(dir.CreateUniqueTempDir());
++  EXPECT_TRUE(FindChromeProfilesIn(dir.GetPath().AppendASCII("none")).empty());
++  EXPECT_TRUE(FindChromeProfilesIn(base::FilePath()).empty());
++}
++
++TEST(EgChromeAddressesTest, ReadsLocalAndAccountAddressesOnly) {
++  base::ScopedTempDir dir;
++  ASSERT_TRUE(dir.CreateUniqueTempDir());
++  const base::FilePath web_data = dir.GetPath().AppendASCII("Web Data");
++  ASSERT_TRUE(WriteWebData(web_data));
++
++  std::vector<autofill::AutofillProfile> addresses =
++      ReadChromeAddresses(web_data);
++  // The name-and-email entry is skipped; the row with only an unknown type
++  // has no tokens left.
++  ASSERT_EQ(1u, addresses.size());
++  const autofill::AutofillProfile& address = addresses[0];
++  EXPECT_EQ(autofill::AutofillProfile::RecordType::kLocalOrSyncable,
++            address.record_type());
++  EXPECT_NE("11111111-1111-4111-8111-111111111111", address.guid());
++  EXPECT_EQ(u"Testville", address.GetRawInfo(autofill::ADDRESS_HOME_CITY));
++  EXPECT_EQ(u"IN", address.GetRawInfo(autofill::ADDRESS_HOME_COUNTRY));
++}
++
++TEST(EgChromeAddressesTest, MissingOrForeignFileReadsNothing) {
++  base::ScopedTempDir dir;
++  ASSERT_TRUE(dir.CreateUniqueTempDir());
++  EXPECT_TRUE(
++      ReadChromeAddresses(dir.GetPath().AppendASCII("missing")).empty());
++  const base::FilePath junk = dir.GetPath().AppendASCII("Web Data");
++  ASSERT_TRUE(WriteText(junk, "not a database"));
++  EXPECT_TRUE(ReadChromeAddresses(junk).empty());
++}
++
++TEST(EgChromePasswordsTest, SignonRealmDropsPathAndUserInfo) {
++  EXPECT_EQ("https://login.test/",
++            GetWebSignonRealm(GURL("https://u:p@login.test/a/b?q=1#f")));
++  EXPECT_EQ("http://login.test:8080/",
++            GetWebSignonRealm(GURL("http://login.test:8080/x")));
++}
++
++TEST(EgChromePasswordsTest, ConvertsAValidRow) {
++  CSVPassword row(GURL("https://login.test/signin?next=1"), "user", "secret",
++                  "a note", CSVPassword::Status::kOK);
++  std::optional<password_manager::PasswordForm> form =
++      ToImportedPasswordForm(row);
++  ASSERT_TRUE(form);
++  EXPECT_EQ("https://login.test/", form->signon_realm);
++  EXPECT_EQ(GURL("https://login.test/signin?next=1"), form->url);
++  EXPECT_EQ(u"user", form->username_value);
++  EXPECT_TRUE(form->password_value == u"secret");
++  EXPECT_EQ(u"a note", form->GetNoteWithEmptyUniqueDisplayName());
++  EXPECT_EQ(password_manager::PasswordForm::Type::kImported, form->type);
++  EXPECT_EQ(password_manager::PasswordForm::Store::kProfileStore,
++            form->in_store);
++}
++
++TEST(EgChromePasswordsTest, SkipsBadRows) {
++  EXPECT_FALSE(ToImportedPasswordForm(
++      CSVPassword(GURL("https://login.test/"), "user", "", "",
++                  CSVPassword::Status::kOK)));
++  EXPECT_FALSE(ToImportedPasswordForm(
++      CSVPassword(GURL("https://login.test/"), "user", "secret", "",
++                  CSVPassword::Status::kSyntaxError)));
++  EXPECT_FALSE(ToImportedPasswordForm(
++      CSVPassword(GURL("android://hash@com.app.test/"), "user", "secret", "",
++                  CSVPassword::Status::kOK)));
++  EXPECT_FALSE(ToImportedPasswordForm(
++      CSVPassword(std::string("not a url"), "user", "secret", "",
++                  CSVPassword::Status::kOK)));
++  EXPECT_FALSE(ToImportedPasswordForm(CSVPassword(
++      GURL("https://login.test/"), "user", std::string(1001, 'x'), "",
++      CSVPassword::Status::kOK)));
++}
++
++TEST(EgChromeImportMetaTest, FindsTheProfileAnEarlierImportMade) {
++  base::DictValue meta;
++  meta.Set("id-work", base::DictValue().Set(kImportedFromKey, "Default"));
++  meta.Set("id-home", base::DictValue().Set(kImportedFromKey, "Profile 1"));
++  meta.Set("id-gone", base::DictValue().Set(kImportedFromKey, "Profile 2"));
++  meta.Set("id-plain", base::DictValue().Set("color", "#336699"));
++  const std::vector<std::string> live = {"id-work", "id-home", "id-plain"};
++
++  EXPECT_EQ("id-home", FindProfileImportedFrom(meta, "Profile 1", live));
++  EXPECT_EQ("id-work", FindProfileImportedFrom(meta, "Default", live));
++  // The profile it went to was deleted: a new import, not a merge.
++  EXPECT_EQ("", FindProfileImportedFrom(meta, "Profile 2", live));
++  EXPECT_EQ("", FindProfileImportedFrom(meta, "Profile 9", live));
++  EXPECT_EQ("", FindProfileImportedFrom(meta, "", live));
++
++  EXPECT_TRUE(WasImported(meta, "id-work"));
++  meta.EnsureDict("id-work")->Set(kBookmarksImportedKey, true);
++  EXPECT_TRUE(GetMetaFlag(meta, "id-work", kBookmarksImportedKey));
++  EXPECT_FALSE(GetMetaFlag(meta, "id-work", kHistoryImportedKey));
++  EXPECT_FALSE(GetMetaFlag(meta, "id-missing", kBookmarksImportedKey));
++  EXPECT_FALSE(WasImported(meta, "id-plain"));
++  EXPECT_FALSE(WasImported(meta, "id-missing"));
++}
++
++}  // namespace eg::importer
+--- /dev/null
++++ b/chrome/browser/eg/importer/eg_chrome_passwords.cc
+@@ -0,0 +1,78 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/importer/eg_chrome_passwords.h"
++
++#include <utility>
++
++#include "base/strings/utf_string_conversions.h"
++#include "base/time/time.h"
++#include "components/password_manager/core/browser/import/csv_password.h"
++#include "components/password_manager/core/browser/password_string.h"
++#include "components/password_manager/core/common/password_manager_constants.h"
++#include "url/gurl.h"
++
++namespace eg::importer {
++
++namespace constants = password_manager::constants;
++using password_manager::CSVPassword;
++using password_manager::PasswordForm;
++
++std::string GetWebSignonRealm(const GURL& url) {
++  GURL::Replacements replacements;
++  replacements.ClearUsername();
++  replacements.ClearPassword();
++  replacements.ClearQuery();
++  replacements.ClearRef();
++  replacements.SetPathStr("/");
++  return url.ReplaceComponents(replacements).spec();
++}
++
++std::optional<PasswordForm> ToImportedPasswordForm(
++    const CSVPassword& csv_password) {
++  // Why these checks: the same rows Chromium's PasswordImporter refuses, so
++  // an import here never stores what chrome://password-manager would not.
++  if (csv_password.GetParseStatus() != CSVPassword::Status::kOK) {
++    return std::nullopt;
++  }
++  const std::string& password = csv_password.GetPassword();
++  if (password.empty() ||
++      password.size() >
++          static_cast<size_t>(constants::kMaxPasswordLengthForImport) ||
++      csv_password.GetUsername().size() >
++          static_cast<size_t>(constants::kMaxUsernameLengthForImport) ||
++      csv_password.GetNote().size() >
++          static_cast<size_t>(constants::kMaxPasswordNoteLength)) {
++    return std::nullopt;
++  }
++  if (!csv_password.GetURL().has_value()) {
++    return std::nullopt;
++  }
++  const GURL& url = csv_password.GetURL().value();
++  // Why web only: Android app logins ("android://") have no use on Windows.
++  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() ||
++      url.spec().size() >
++          static_cast<size_t>(constants::kMaxUrlLengthForImport)) {
++    return std::nullopt;
++  }
++
++  PasswordForm form;
++  form.scheme = PasswordForm::Scheme::kHtml;
++  form.url = url;
++  form.signon_realm = GetWebSignonRealm(url);
++  form.username_value = base::UTF8ToUTF16(csv_password.GetUsername());
++  form.password_value =
++      password_manager::PasswordString(base::UTF8ToUTF16(password));
++  if (!csv_password.GetNote().empty()) {
++    form.SetNoteWithEmptyUniqueDisplayName(
++        base::UTF8ToUTF16(csv_password.GetNote()));
++  }
++  form.type = PasswordForm::Type::kImported;
++  form.in_store = PasswordForm::Store::kProfileStore;
++  form.date_created = base::Time::Now();
++  form.date_password_modified = form.date_created;
++  return form;
++}
++
++}  // namespace eg::importer
+--- /dev/null
++++ b/chrome/browser/eg/importer/eg_chrome_passwords.h
+@@ -0,0 +1,47 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) Chrome import (P2-12, F30): turns rows of a Chrome password CSV
++// export into saved passwords. Why CSV: Chrome encrypts passwords on Windows
++// (app-bound) so no other program can read Login Data, and Helium's importer
++// drops the password type. The user exports each Chrome profile
++// (chrome://password-manager/settings, OS prompt) and the welcome or
++// profiles page hands the file over. The CSV is parsed by Chromium's
++// sandboxed CSV parser service; this file only checks and converts its rows.
++
++#ifndef CHROME_BROWSER_EG_IMPORTER_EG_CHROME_PASSWORDS_H_
++#define CHROME_BROWSER_EG_IMPORTER_EG_CHROME_PASSWORDS_H_
++
++#include <stdint.h>
++
++#include <optional>
++#include <string>
++
++#include "components/password_manager/core/browser/password_form.h"
++
++class GURL;
++
++namespace password_manager {
++class CSVPassword;
++}  // namespace password_manager
++
++namespace eg::importer {
++
++// Largest CSV read, the same cap as Chromium's own password import.
++inline constexpr int64_t kMaxPasswordsCsvBytes = 1000 * 1024;
++
++// The signon realm of a web login: scheme, host and port with a "/" path
++// (user info, query and fragment dropped), as Chromium stores HTML forms.
++std::string GetWebSignonRealm(const GURL& url);
++
++// Converts one parsed CSV row into a PasswordForm for the profile store
++// (type kImported), or std::nullopt when the row must be skipped: a parse
++// error, no password, a field longer than Chromium's import limits, or a URL
++// that is not http or https.
++std::optional<password_manager::PasswordForm> ToImportedPasswordForm(
++    const password_manager::CSVPassword& csv_password);
++
++}  // namespace eg::importer
++
++#endif  // CHROME_BROWSER_EG_IMPORTER_EG_CHROME_PASSWORDS_H_
+--- /dev/null
++++ b/chrome/browser/eg/importer/eg_chrome_sources.cc
+@@ -0,0 +1,134 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/importer/eg_chrome_sources.h"
++
++#include <stdint.h>
++
++#include <utility>
++
++#include "base/files/file_util.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/threading/scoped_blocking_call.h"
++#include "base/values.h"
++#include "chrome/common/importer/chrome_importer_utils.h"
++#include "chrome/common/importer/importer_constants.h"
++#include "components/user_data_importer/common/importer_data_types.h"
++#include "components/user_data_importer/common/importer_type.h"
++
++namespace eg::importer {
++
++ChromeProfileSource::ChromeProfileSource() = default;
++ChromeProfileSource::ChromeProfileSource(const ChromeProfileSource&) = default;
++ChromeProfileSource& ChromeProfileSource::operator=(
++    const ChromeProfileSource&) = default;
++ChromeProfileSource::~ChromeProfileSource() = default;
++
++namespace {
++
++// Windows reserved device names; "CON" or "con.txt" opens a device, not a
++// folder.
++constexpr std::string_view kDeviceNames[] = {
++    "CON",  "PRN",  "AUX",  "NUL",  "COM1", "COM2", "COM3", "COM4",
++    "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3",
++    "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"};
++
++}  // namespace
++
++bool IsSafeProfileDirName(std::string_view dir_name) {
++  if (dir_name.empty() || dir_name.size() > kMaxProfileDirNameLength) {
++    return false;
++  }
++  // Why: Windows drops trailing dots and spaces, so "Default." would name
++  // the same folder as "Default" (and "." / ".." end in a dot too).
++  if (dir_name.back() == '.' || dir_name.back() == ' ') {
++    return false;
++  }
++  for (char c : dir_name) {
++    if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) {
++      return false;
++    }
++  }
++  // Why ':' too: on Windows "C:x" is a drive-relative path; the rest are
++  // characters Windows refuses in a file name.
++  if (dir_name.find_first_of("/\\:<>\"|?*") != std::string_view::npos) {
++    return false;
++  }
++  const std::string_view stem = dir_name.substr(0, dir_name.find('.'));
++  for (std::string_view device : kDeviceNames) {
++    if (base::EqualsCaseInsensitiveASCII(stem, device)) {
++      return false;
++    }
++  }
++  return true;
++}
++
++std::string NormalizeProfileName(std::string_view name,
++                                 std::string_view fallback) {
++  std::u16string name16 = base::UTF8ToUTF16(
++      base::TrimWhitespaceASCII(name, base::TRIM_ALL));
++  if (name16.empty()) {
++    return std::string(fallback);
++  }
++  if (name16.size() > kMaxProfileNameLength) {
++    name16.resize(kMaxProfileNameLength);
++    // Why: never leave half of a surrogate pair at the end.
++    if ((name16.back() & 0xFC00) == 0xD800) {
++      name16.pop_back();
++    }
++  }
++  return base::UTF16ToUTF8(name16);
++}
++
++std::vector<ChromeProfileSource> FindChromeProfilesIn(
++    const base::FilePath& user_data_dir) {
++  base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
++                                                base::BlockingType::MAY_BLOCK);
++  std::vector<ChromeProfileSource> sources;
++  if (user_data_dir.empty()) {
++    return sources;
++  }
++  // Helium's reader of Local State profile.info_cache: one {id, name} dict
++  // per profile (plus a fake "" entry when none is found, dropped below).
++  const base::ListValue profiles = GetChromeSourceProfiles(
++      user_data_dir.AppendASCII(kChromeLocalStateFile));
++  for (const base::Value& value : profiles) {
++    const base::DictValue* dict = value.GetIfDict();
++    if (!dict) {
++      continue;
++    }
++    const std::string* id = dict->FindString("id");
++    const std::string* name = dict->FindString("name");
++    if (!id || !name || !IsSafeProfileDirName(*id)) {
++      continue;
++    }
++    ChromeProfileSource source;
++    source.source_id = *id;
++    source.name = NormalizeProfileName(*name, *id);
++    source.path = user_data_dir.Append(base::FilePath::FromUTF8Unsafe(*id));
++
++    uint16_t items = user_data_importer::NONE;
++    // Why ignore the result: it is false when only addresses exist, which
++    // we still import; the bits say what the Helium importer can bring.
++    ChromeImporterCanImport(source.path, user_data_importer::TYPE_CHROME,
++                            &items);
++    source.has_bookmarks = (items & user_data_importer::FAVORITES) != 0;
++    source.has_history = (items & user_data_importer::HISTORY) != 0;
++    source.has_addresses =
++        base::PathExists(source.path.Append(kChromeWebDataFile));
++    if (!source.has_bookmarks && !source.has_history &&
++        !source.has_addresses) {
++      continue;
++    }
++    sources.push_back(std::move(source));
++  }
++  return sources;
++}
++
++std::vector<ChromeProfileSource> FindChromeProfilesOnDisk() {
++  return FindChromeProfilesIn(GetChromeUserDataFolder());
++}
++
++}  // namespace eg::importer
+--- /dev/null
++++ b/chrome/browser/eg/importer/eg_chrome_sources.h
+@@ -0,0 +1,77 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) Chrome import (P2-12, F30): finds every Google Chrome profile on
++// this PC. Built on Helium's Brave importer helpers (GetChromeSourceProfiles()
++// reads Chrome's Local State profile.info_cache, ChromeImporterCanImport()
++// checks the files). Blocking file reads: call on a MayBlock sequence only.
++
++#ifndef CHROME_BROWSER_EG_IMPORTER_EG_CHROME_SOURCES_H_
++#define CHROME_BROWSER_EG_IMPORTER_EG_CHROME_SOURCES_H_
++
++#include <stddef.h>
++
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/files/file_path.h"
++
++namespace eg::importer {
++
++// One Chrome profile found on disk.
++struct ChromeProfileSource {
++  ChromeProfileSource();
++  ChromeProfileSource(const ChromeProfileSource&);
++  ChromeProfileSource& operator=(const ChromeProfileSource&);
++  ~ChromeProfileSource();
++
++  // Chrome's profile folder name ("Default", "Profile 2"). The opaque id the
++  // welcome and profiles pages pass back (eg.mojom ChromeProfileSource).
++  std::string source_id;
++  // The name Chrome shows for the profile (UTF-8). The Xenon profile gets it.
++  std::string name;
++  // Full path of the Chrome profile folder.
++  base::FilePath path;
++  bool has_bookmarks = false;
++  bool has_history = false;
++  // Chrome's "Web Data" database, which holds the saved addresses.
++  bool has_addresses = false;
++};
++
++// Chrome's file names inside a profile folder.
++inline constexpr base::FilePath::CharType kChromeWebDataFile[] =
++    FILE_PATH_LITERAL("Web Data");
++
++// Longest profile name the import gives a Xenon profile (UTF-16 units).
++inline constexpr size_t kMaxProfileNameLength = 100;
++// Longest Chrome profile folder name accepted.
++inline constexpr size_t kMaxProfileDirNameLength = 64;
++
++// True if `dir_name` is one plain folder name: not empty, at most
++// kMaxProfileDirNameLength, no path separator or character Windows refuses,
++// no control character, no trailing dot or space, not a Windows device name
++// (CON, NUL, COM1...). Why: the name comes from Chrome's Local State
++// (another program's file) and from the page, and must never walk out of the
++// Chrome user data folder or open a device.
++bool IsSafeProfileDirName(std::string_view dir_name);
++
++// The name a Xenon profile gets for a Chrome profile: `name` trimmed and cut
++// to kMaxProfileNameLength, or `fallback` (the folder name) when empty.
++std::string NormalizeProfileName(std::string_view name,
++                                 std::string_view fallback);
++
++// Lists the Chrome profiles under `user_data_dir` (the folder holding Chrome's
++// "Local State"), in Local State order, keeping only those with something to
++// import. Empty when the folder or Local State is missing. Blocking.
++std::vector<ChromeProfileSource> FindChromeProfilesIn(
++    const base::FilePath& user_data_dir);
++
++// FindChromeProfilesIn() for Google Chrome (stable) of this Windows user.
++// Blocking.
++std::vector<ChromeProfileSource> FindChromeProfilesOnDisk();
++
++}  // namespace eg::importer
++
++#endif  // CHROME_BROWSER_EG_IMPORTER_EG_CHROME_SOURCES_H_

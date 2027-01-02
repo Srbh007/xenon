@@ -9,8 +9,11 @@
 
 #include "chrome/browser/eg/shields/resolver/adblock_domain_resolver.h"
 
+#include <stdint.h>
+
 #include <string>
 
+#include "base/numerics/safe_conversions.h"
 #include "chrome/browser/eg/shields/rs/src/lib.rs.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 
@@ -24,11 +27,11 @@ DomainPosition resolve_domain_position(const std::string& host) {
   const size_t match = host.rfind(domain);
   DomainPosition position;
   if (match != std::string::npos) {
-    position.start = match;
-    position.end = match + domain.length();
+    position.start = base::checked_cast<uint32_t>(match);
+    position.end = base::checked_cast<uint32_t>(match + domain.length());
   } else {
     position.start = 0;
-    position.end = host.length();
+    position.end = base::checked_cast<uint32_t>(host.length());
   }
   return position;
 }

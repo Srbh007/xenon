@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Xenon shared page styles for every chrome://eg-* page (rule B7). -->
+<grit latest_public_release="0" current_release="1">
+  <outputs>
+    <output filename="grit/eg_shared_resources.h" type="rc_header">
+      <emit emit_type='prepend'></emit>
+    </output>
+    <output filename="eg_shared_resources.pak" type="data_package" />
+  </outputs>
+  <release seq="1">
+    <includes>
+      <include name="IDR_EG_SHARED_TOKENS_CSS" file="tokens.css" type="BINDATA" />
+      <include name="IDR_EG_SHARED_GLOBAL_CSS" file="global.css" type="BINDATA" />
+    </includes>
+  </release>
+</grit>

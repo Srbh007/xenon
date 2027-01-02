@@ -1,0 +1,1647 @@
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/BUILD.gn
+@@ -0,0 +1,44 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# chrome://eg-profiles (P2-14). Page pattern for every chrome://eg-* page:
++# this folder holds the WebUIController, its config and the Mojo handler;
++# resources/ holds the TypeScript + Lit page built by build_webui().
++source_set("profiles") {
++  # Why: only the registry (//chrome/browser/eg/webui:host) creates pages.
++  visibility = [ "//chrome/browser/eg/webui:host" ]
++  sources = [
++    "eg_profiles_page_handler.cc",
++    "eg_profiles_page_handler.h",
++    "eg_profiles_ui.cc",
++    "eg_profiles_ui.h",
++  ]
++  public_deps = [
++    "//base",
++    "//chrome/browser/eg/webui:mojo_bindings",
++    "//chrome/browser/profiles:profile_util",
++    "//components/prefs",
++    "//content/public/browser",
++    "//mojo/public/cpp/bindings",
++    "//ui/webui",
++  ]
++  deps = [
++    "//chrome/browser:browser_process",
++    "//chrome/browser/device_reauth",
++    "//chrome/browser/eg/links",
++    "//chrome/browser/eg/links:rules",
++    "//chrome/browser/eg/prefs",
++    "//chrome/browser/eg/profile_lock",
++    "//chrome/browser/eg/profile_lock:unlock",
++    "//chrome/browser/eg/profiles",
++    "//chrome/browser/eg/startup",
++    "//chrome/browser/eg/temp_profile",
++    "//chrome/browser/eg/webui:hosts",
++    "//chrome/browser/eg/webui/profiles/resources:resources",
++    "//chrome/browser/eg/webui/shared",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/profiles:profile_manager",
++    "//components/device_reauth",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/eg_profiles_page_handler.cc
+@@ -0,0 +1,378 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/profiles/eg_profiles_page_handler.h"
++
++#include <algorithm>
++#include <optional>
++#include <set>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/json/values_util.h"
++#include "base/logging.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversion_utils.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/time/time.h"
++#include "base/uuid.h"
++#include "base/values.h"
++#include "chrome/browser/device_reauth/chrome_device_authenticator_factory.h"
++#include "chrome/browser/eg/links/eg_link_profile.h"
++#include "chrome/browser/eg/links/eg_link_rules.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/eg/profile_lock/eg_profile_lock.h"
++#include "chrome/browser/eg/profile_lock/eg_profile_unlock.h"
++#include "chrome/browser/eg/profiles/eg_profile_color.h"
++#include "chrome/browser/eg/startup/eg_startup_profiles.h"
++#include "chrome/browser/eg/temp_profile/eg_temp_profile.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/profiles/profile_window.h"
++#include "components/device_reauth/device_authenticator.h"
++#include "components/device_reauth/device_reauth_metrics_util.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++
++namespace eg::webui {
++
++namespace {
++
++// EgProfileMeta keys (docs/architecture.md section 4.1) not yet named by
++// another EG file. "color" and "open_at_startup" match eg_profile_color.cc
++// and eg_startup_profiles.h.
++constexpr char kColorKey[] = "color";
++constexpr char kGroupKey[] = "group";
++constexpr char kIconKey[] = "icon";
++constexpr char kLockWithHelloKey[] = "lock_with_hello";
++constexpr char kDefaultSearchKey[] = "default_search";
++
++bool IsValidUuid(const std::string& id) {
++  return base::Uuid::ParseLowercase(id).is_valid();
++}
++
++// Why both checks: the colour must be "#RRGGBB" (the page draws it) and
++// parse the same way the frame tint does.
++bool IsValidColor(const std::string& color) {
++  return color.size() == 7 && color[0] == '#' &&
++         eg::ParseProfileColor(color).has_value();
++}
++
++std::vector<eg::mojom::LinkRulePtr> ReadLinkRules(const base::ListValue& list) {
++  std::vector<eg::mojom::LinkRulePtr> rules;
++  for (const base::Value& value : list) {
++    if (rules.size() >= eg::links::kMaxLinkRules) {
++      break;
++    }
++    const base::DictValue* dict = value.GetIfDict();
++    if (!dict) {
++      continue;
++    }
++    const std::string* id = dict->FindString(eg::links::kRuleIdKey);
++    const std::string* pattern = dict->FindString(eg::links::kRulePatternKey);
++    const std::string* profile_id =
++        dict->FindString(eg::links::kRuleProfileIdKey);
++    // Why skip and not fail: a hand-edited Local State must not blank the
++    // page; the editor saves only valid rules back.
++    if (!id || !pattern || !profile_id) {
++      continue;
++    }
++    auto rule = eg::mojom::LinkRule::New();
++    rule->id = *id;
++    rule->pattern = *pattern;
++    rule->eg_profile_id = *profile_id;
++    rule->enabled =
++        dict->FindBool(eg::links::kRuleEnabledKey).value_or(true);
++    rule->created_at =
++        base::ValueToTime(dict->Find(eg::links::kRuleCreatedAtKey))
++            .value_or(base::Time());
++    rules.push_back(std::move(rule));
++  }
++  return rules;
++}
++
++}  // namespace
++
++EgProfilesPageHandler::EgProfilesPageHandler(
++    ProfileManager* profile_manager,
++    PrefService* local_state,
++    const base::FilePath& current_profile_path,
++    mojo::PendingRemote<eg::mojom::ProfilesPage> page,
++    mojo::PendingReceiver<eg::mojom::ProfilesPageHandler> receiver)
++    : profile_manager_(profile_manager),
++      storage_(&profile_manager->GetProfileAttributesStorage()),
++      local_state_(local_state),
++      current_profile_path_(current_profile_path),
++      can_lock_(eg::profile_lock::CanLock()),
++      page_(std::move(page)),
++      receiver_(this, std::move(receiver)) {
++  storage_observation_.Observe(storage_.get());
++  // Why Local State: EgProfileMeta and link rules are browser-wide, so a
++  // change made in another profile's window shows here at once.
++  pref_registrar_.Init(local_state_);
++  pref_registrar_.Add(eg::pref_names::kProfiles,
++                      base::BindRepeating(&EgProfilesPageHandler::NotifyPage,
++                                          base::Unretained(this)));
++  pref_registrar_.Add(eg::pref_names::kLinkRules,
++                      base::BindRepeating(&EgProfilesPageHandler::NotifyPage,
++                                          base::Unretained(this)));
++}
++
++EgProfilesPageHandler::~EgProfilesPageHandler() = default;
++
++eg::mojom::ProfilesPageDataPtr EgProfilesPageHandler::BuildPageData() const {
++  auto data = eg::mojom::ProfilesPageData::New();
++  const base::DictValue& all_meta =
++      local_state_->GetDict(eg::pref_names::kProfiles);
++  for (ProfileAttributesEntry* entry : storage_->GetAllProfilesAttributes()) {
++    // Why: omitted entries are half-created or being deleted; Chromium's
++    // own profile picker hides them too.
++    if (entry->IsOmitted()) {
++      continue;
++    }
++    auto info = eg::mojom::ProfileInfo::New();
++    info->eg_profile_id = entry->GetEgProfileId();
++    info->name = base::UTF16ToUTF8(entry->GetName());
++    info->is_current = entry->GetPath() == current_profile_path_;
++    // Why both: IsTemporary() needs the loaded profile; a temporary profile
++    // is loaded while it is open, and the entry flag covers the rest.
++    Profile* loaded = profile_manager_->GetProfileByPath(entry->GetPath());
++    info->is_temporary = loaded ? eg::temp_profile::IsTemporary(loaded)
++                                : entry->IsEphemeral();
++    // Why FindDict and not a dotted path: the keys are uuids, kept whole.
++    if (const base::DictValue* meta = all_meta.FindDict(info->eg_profile_id)) {
++      if (const std::string* color = meta->FindString(kColorKey)) {
++        info->color = *color;
++      }
++      if (const std::string* group = meta->FindString(kGroupKey)) {
++        info->group = *group;
++      }
++      int icon = meta->FindInt(kIconKey).value_or(0);
++      info->icon = static_cast<uint8_t>(
++          icon >= 0 && icon < kProfileIconCount ? icon : 0);
++      info->lock_with_hello = meta->FindBool(kLockWithHelloKey).value_or(false);
++      info->open_at_startup =
++          meta->FindBool(eg::startup::kOpenAtStartupKey).value_or(false);
++      if (const std::string* search = meta->FindString(kDefaultSearchKey)) {
++        info->default_search = *search;
++      }
++    }
++    data->profiles.push_back(std::move(info));
++  }
++  // Why sort here: every open page shows the same order, by name.
++  std::ranges::sort(data->profiles, [](const eg::mojom::ProfileInfoPtr& a,
++                                       const eg::mojom::ProfileInfoPtr& b) {
++    return a->name < b->name;
++  });
++  data->can_lock = can_lock_;
++  data->link_rules =
++      ReadLinkRules(local_state_->GetList(eg::pref_names::kLinkRules));
++  return data;
++}
++
++ProfileAttributesEntry* EgProfilesPageHandler::FindEntry(
++    const std::string& eg_profile_id) const {
++  if (eg_profile_id.empty()) {
++    return nullptr;
++  }
++  for (ProfileAttributesEntry* entry : storage_->GetAllProfilesAttributes()) {
++    if (!entry->IsOmitted() && entry->GetEgProfileId() == eg_profile_id) {
++      return entry;
++    }
++  }
++  return nullptr;
++}
++
++void EgProfilesPageHandler::NotifyPage() {
++  page_->OnPageDataChanged(BuildPageData());
++}
++
++void EgProfilesPageHandler::GetPageData(GetPageDataCallback callback) {
++  std::move(callback).Run(BuildPageData());
++}
++
++void EgProfilesPageHandler::OpenProfile(const std::string& eg_profile_id) {
++  // Why the link-rule lookup: it already skips locked, hidden and deleted
++  // profiles, which must not open from here either.
++  base::FilePath path = eg::links::GetOpenableProfilePath(eg_profile_id);
++  if (path.empty()) {
++    LOG(WARNING) << "eg-profiles: no openable profile for id "
++                 << eg_profile_id;
++    return;
++  }
++  // Why always_create false: focus the profile's window if one is open.
++  profiles::SwitchToProfile(path, /*always_create=*/false);
++}
++
++void EgProfilesPageHandler::UpdateProfile(eg::mojom::ProfileInfoPtr info,
++                                          UpdateProfileCallback callback) {
++  if (info) {
++    info->group =
++        std::string(base::TrimWhitespaceASCII(info->group, base::TRIM_ALL));
++  }
++  // Why code points: the page counts [...group].length, so both sides agree
++  // on emoji and other characters outside the BMP.
++  std::optional<size_t> group_chars =
++      info ? base::CountUnicodeCharacters(info->group, kMaxGroupChars + 1)
++           : std::nullopt;
++  if (!info || !HasProfile(info->eg_profile_id) ||
++      (!info->color.empty() && !IsValidColor(info->color)) ||
++      !group_chars || *group_chars > kMaxGroupChars ||
++      info->icon >= kProfileIconCount ||
++      info->default_search.size() > kMaxSearchIdChars) {
++    std::move(callback).Run(false);
++    return;
++  }
++  {
++    ScopedDictPrefUpdate update(local_state_, eg::pref_names::kProfiles);
++    base::DictValue* meta = update->EnsureDict(info->eg_profile_id);
++    if (info->color.empty()) {
++      meta->Remove(kColorKey);
++    } else {
++      meta->Set(kColorKey, info->color);
++    }
++    meta->Set(kGroupKey, info->group);
++    meta->Set(kIconKey, static_cast<int>(info->icon));
++    meta->Set(eg::startup::kOpenAtStartupKey, info->open_at_startup);
++    meta->Set(kDefaultSearchKey, info->default_search);
++  }
++  std::move(callback).Run(true);
++}
++
++void EgProfilesPageHandler::SetLinkRules(
++    std::vector<eg::mojom::LinkRulePtr> rules,
++    SetLinkRulesCallback callback) {
++  if (rules.size() > eg::links::kMaxLinkRules) {
++    std::move(callback).Run(false);
++    return;
++  }
++  base::ListValue list;
++  std::set<std::string> ids;
++  for (const eg::mojom::LinkRulePtr& rule : rules) {
++    std::string pattern =
++        rule ? eg::links::NormalizePattern(rule->pattern) : std::string();
++    // Why all or nothing: a half-saved rule list would send links to the
++    // wrong profile without the user seeing why.
++    if (!rule || !IsValidUuid(rule->id) || !ids.insert(rule->id).second ||
++        pattern.empty() || !HasProfile(rule->eg_profile_id)) {
++      std::move(callback).Run(false);
++      return;
++    }
++    base::DictValue dict;
++    dict.Set(eg::links::kRuleIdKey, rule->id);
++    dict.Set(eg::links::kRulePatternKey, pattern);
++    dict.Set(eg::links::kRuleProfileIdKey, rule->eg_profile_id);
++    dict.Set(eg::links::kRuleEnabledKey, rule->enabled);
++    dict.Set(eg::links::kRuleCreatedAtKey,
++             base::TimeToValue(rule->created_at.is_null() ? base::Time::Now()
++                                                          : rule->created_at));
++    list.Append(std::move(dict));
++  }
++  local_state_->SetList(eg::pref_names::kLinkRules, std::move(list));
++  std::move(callback).Run(true);
++}
++
++void EgProfilesPageHandler::CreateTemporaryProfile(
++    CreateTemporaryProfileCallback callback) {
++  // Why a weak pointer: the page may close before the profile is created;
++  // the callback must then not touch this handler. Mojo drops the reply
++  // when the pipe is gone.
++  eg::temp_profile::CreateAndOpen(base::BindOnce(
++      [](base::WeakPtr<EgProfilesPageHandler> handler,
++         CreateTemporaryProfileCallback callback, Profile* profile) {
++        if (!handler) {
++          return;
++        }
++        std::move(callback).Run(profile != nullptr);
++      },
++      weak_factory_.GetWeakPtr(), std::move(callback)));
++}
++
++void EgProfilesPageHandler::SetLockWithHello(
++    const std::string& eg_profile_id,
++    bool locked,
++    SetLockWithHelloCallback callback) {
++  ProfileAttributesEntry* entry = FindEntry(eg_profile_id);
++  // Why only the own profile may be unlocked: turning the lock off for
++  // another profile from here would skip its Windows Hello prompt.
++  // Why no lock without Hello or a password: the lock would be a prompt
++  // nobody can pass.
++  if (!entry || (!locked && entry->GetPath() != current_profile_path_) ||
++      (locked && !can_lock_) || unlock_authenticator_) {
++    std::move(callback).Run(false);
++    return;
++  }
++  if (!locked) {
++    // Why ask again to turn it off: whoever sits at an unlocked window must
++    // not remove the lock without the Windows Hello or password check.
++    Profile* current = profile_manager_->GetProfileByPath(current_profile_path_);
++    if (!current) {
++      std::move(callback).Run(false);
++      return;
++    }
++    // Why a zero validity period and the password manager's authenticator:
++    // an earlier password re-auth must not count (same as the unlock prompt).
++    unlock_authenticator_ = ChromeDeviceAuthenticatorFactory::GetForProfile(
++        current, device_reauth::DeviceAuthParams(
++                     base::TimeDelta(),
++                     device_reauth::DeviceAuthSource::kDeviceLockPage));
++    unlock_authenticator_->AuthenticateWithMessage(
++        u"Turn off the lock of this profile",
++        base::BindOnce(&EgProfilesPageHandler::OnUnlockAuthenticated,
++                       weak_factory_.GetWeakPtr(), eg_profile_id,
++                       std::move(callback)));
++    return;
++  }
++  std::move(callback).Run(WriteLock(eg_profile_id, entry->GetPath(), true));
++}
++
++void EgProfilesPageHandler::OnUnlockAuthenticated(
++    const std::string& eg_profile_id,
++    SetLockWithHelloCallback callback,
++    bool success) {
++  // Why post the reset: the authenticator may answer from inside its own
++  // call, and must not be deleted there.
++  base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
++      FROM_HERE, std::move(unlock_authenticator_));
++  ProfileAttributesEntry* entry = FindEntry(eg_profile_id);
++  if (!success || !entry) {
++    std::move(callback).Run(false);
++    return;
++  }
++  std::move(callback).Run(WriteLock(eg_profile_id, entry->GetPath(), false));
++}
++
++bool EgProfilesPageHandler::WriteLock(const std::string& eg_profile_id,
++                                      const base::FilePath& path,
++                                      bool locked) {
++  // Why the loaded profile when there is one: SetLockedWithHello() also
++  // refuses guest and other non-regular profiles.
++  if (Profile* loaded = profile_manager_->GetProfileByPath(path)) {
++    return eg::profile_lock::SetLockedWithHello(loaded, locked);
++  }
++  // A profile that is not loaded: write the same EgProfileMeta key.
++  ScopedDictPrefUpdate update(local_state_, eg::pref_names::kProfiles);
++  update->EnsureDict(eg_profile_id)->Set(kLockWithHelloKey, locked);
++  return true;
++}
++
++void EgProfilesPageHandler::OnProfileAdded(const base::FilePath& profile_path) {
++  NotifyPage();
++}
++
++void EgProfilesPageHandler::OnProfileWasRemoved(
++    const base::FilePath& profile_path,
++    const std::u16string& profile_name) {
++  NotifyPage();
++}
++
++void EgProfilesPageHandler::OnProfileNameChanged(
++    const base::FilePath& profile_path,
++    const std::u16string& old_profile_name) {
++  NotifyPage();
++}
++
++}  // namespace eg::webui
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/eg_profiles_page_handler.h
+@@ -0,0 +1,116 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Browser side of chrome://eg-profiles (eg.mojom.ProfilesPageHandler, P2-14,
++// docs/architecture.md section 5.1). Reads every profile from Chromium's
++// ProfileAttributesStorage, its EgProfileMeta from Local State eg.profiles
++// and the rules from eg.link_rules; pushes the whole page data again when
++// any of them changes (rule W2: events, no polling). One handler per page.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_PAGE_HANDLER_H_
++#define CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_PAGE_HANDLER_H_
++
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "chrome/browser/eg/webui/eg_pages.mojom.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "components/prefs/pref_change_registrar.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "mojo/public/cpp/bindings/remote.h"
++
++class PrefService;
++
++namespace device_reauth {
++class DeviceAuthenticator;
++}  // namespace device_reauth
++class ProfileManager;
++
++namespace eg::webui {
++
++// Limits from docs/architecture.md section 4.1 (EgProfileMeta, LinkRule).
++inline constexpr size_t kMaxGroupChars = 32;
++inline constexpr int kProfileIconCount = 40;
++inline constexpr size_t kMaxSearchIdChars = 64;
++
++class EgProfilesPageHandler : public eg::mojom::ProfilesPageHandler,
++                              public ProfileAttributesStorage::Observer {
++ public:
++  // `profile_manager` and `local_state` outlive every WebUI (both belong to
++  // the browser process). `current_profile_path` marks is_current.
++  EgProfilesPageHandler(
++      ProfileManager* profile_manager,
++      PrefService* local_state,
++      const base::FilePath& current_profile_path,
++      mojo::PendingRemote<eg::mojom::ProfilesPage> page,
++      mojo::PendingReceiver<eg::mojom::ProfilesPageHandler> receiver);
++  EgProfilesPageHandler(const EgProfilesPageHandler&) = delete;
++  EgProfilesPageHandler& operator=(const EgProfilesPageHandler&) = delete;
++  ~EgProfilesPageHandler() override;
++
++  // eg::mojom::ProfilesPageHandler:
++  void GetPageData(GetPageDataCallback callback) override;
++  void OpenProfile(const std::string& eg_profile_id) override;
++  void UpdateProfile(eg::mojom::ProfileInfoPtr info,
++                     UpdateProfileCallback callback) override;
++  void SetLinkRules(std::vector<eg::mojom::LinkRulePtr> rules,
++                    SetLinkRulesCallback callback) override;
++  void CreateTemporaryProfile(CreateTemporaryProfileCallback callback) override;
++  void SetLockWithHello(const std::string& eg_profile_id,
++                        bool locked,
++                        SetLockWithHelloCallback callback) override;
++
++  // ProfileAttributesStorage::Observer:
++  void OnProfileAdded(const base::FilePath& profile_path) override;
++  void OnProfileWasRemoved(const base::FilePath& profile_path,
++                           const std::u16string& profile_name) override;
++  void OnProfileNameChanged(const base::FilePath& profile_path,
++                            const std::u16string& old_profile_name) override;
++
++ private:
++  eg::mojom::ProfilesPageDataPtr BuildPageData() const;
++  // The listed (not omitted) entry with this id, or nullptr.
++  ProfileAttributesEntry* FindEntry(const std::string& eg_profile_id) const;
++  bool HasProfile(const std::string& eg_profile_id) const {
++    return FindEntry(eg_profile_id) != nullptr;
++  }
++  // Sends the whole page data; the page replaces what it shows.
++  void NotifyPage();
++  void OnUnlockAuthenticated(const std::string& eg_profile_id,
++                             SetLockWithHelloCallback callback,
++                             bool success);
++  // Writes EgProfileMeta.lock_with_hello of the profile at `path`.
++  bool WriteLock(const std::string& eg_profile_id,
++                 const base::FilePath& path,
++                 bool locked);
++
++  const raw_ptr<ProfileManager> profile_manager_;
++  const raw_ptr<ProfileAttributesStorage> storage_;
++  const raw_ptr<PrefService> local_state_;
++  const base::FilePath current_profile_path_;
++  // eg::profile_lock::CanLock() once per page: whether this PC has a Windows
++  // sign-in the lock prompt can check. Why cached: it reads system state and
++  // the page data is rebuilt on every change.
++  const bool can_lock_;
++  PrefChangeRegistrar pref_registrar_;
++  base::ScopedObservation<ProfileAttributesStorage,
++                          ProfileAttributesStorage::Observer>
++      storage_observation_{this};
++  mojo::Remote<eg::mojom::ProfilesPage> page_;
++  mojo::Receiver<eg::mojom::ProfilesPageHandler> receiver_;
++  // Set while the turn-off prompt is on screen; one prompt at a time.
++  std::unique_ptr<device_reauth::DeviceAuthenticator> unlock_authenticator_;
++  base::WeakPtrFactory<EgProfilesPageHandler> weak_factory_{this};
++};
++
++}  // namespace eg::webui
++
++#endif  // CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_PAGE_HANDLER_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/eg_profiles_ui.cc
+@@ -0,0 +1,68 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/webui/profiles/eg_profiles_ui.h"
++
++#include <utility>
++
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/webui/eg_webui_hosts.h"
++#include "chrome/browser/eg/webui/profiles/eg_profiles_page_handler.h"
++#include "chrome/browser/eg/webui/shared/eg_webui_shared.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/grit/eg_profiles_resources.h"
++#include "chrome/grit/eg_profiles_resources_map.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/web_ui_data_source.h"
++#include "content/public/common/url_constants.h"
++#include "ui/webui/webui_util.h"
++
++namespace eg::webui {
++
++EgProfilesUIConfig::EgProfilesUIConfig()
++    : DefaultWebUIConfig(content::kChromeUIScheme, kProfilesHost) {}
++
++bool EgProfilesUIConfig::IsWebUIEnabled(
++    content::BrowserContext* browser_context) {
++  // Why not guest or incognito: their changes would be lost or would leak
++  // into real profiles. A temporary profile is a real profile: allowed.
++  const Profile* profile = Profile::FromBrowserContext(browser_context);
++  return profile && !profile->IsOffTheRecord() && !profile->IsGuestSession();
++}
++
++EgProfilesUI::EgProfilesUI(content::WebUI* web_ui)
++    : ui::MojoWebUIController(web_ui) {
++  content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
++      Profile::FromWebUI(web_ui), kProfilesHost);
++  // Why SetupWebUIDataSource: the Chromium default CSP with Trusted Types,
++  // which Lit needs, and every generated file of resources/.
++  // Why "::webui": inside eg::webui a bare "webui::" names this namespace.
++  ::webui::SetupWebUIDataSource(source, kEgProfilesResources,
++                              IDR_EG_PROFILES_EG_PROFILES_HTML);
++  AddSharedResources(source);
++}
++
++EgProfilesUI::~EgProfilesUI() = default;
++
++void EgProfilesUI::BindInterface(
++    mojo::PendingReceiver<eg::mojom::ProfilesPageHandlerFactory> receiver) {
++  factory_receiver_.reset();
++  factory_receiver_.Bind(std::move(receiver));
++}
++
++void EgProfilesUI::CreateProfilesPageHandler(
++    mojo::PendingRemote<eg::mojom::ProfilesPage> page,
++    mojo::PendingReceiver<eg::mojom::ProfilesPageHandler> handler) {
++  // Why the original profile: an incognito window of a profile still marks
++  // that profile as "This profile".
++  Profile* profile = Profile::FromWebUI(web_ui())->GetOriginalProfile();
++  handler_ = std::make_unique<EgProfilesPageHandler>(
++      g_browser_process->profile_manager(), g_browser_process->local_state(),
++      profile->GetPath(), std::move(page), std::move(handler));
++}
++
++WEB_UI_CONTROLLER_TYPE_IMPL(EgProfilesUI)
++
++}  // namespace eg::webui
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/eg_profiles_ui.h
+@@ -0,0 +1,67 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-profiles (P2-14): every Xenon profile with search, groups and
++// the link-rule editor. The controller serves the page and hands the page
++// its ProfilesPageHandler (eg_pages.mojom) through the factory.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_UI_H_
++#define CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_UI_H_
++
++#include <memory>
++
++#include "chrome/browser/eg/webui/eg_pages.mojom.h"
++#include "content/public/browser/webui_config.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "ui/webui/mojo_web_ui_controller.h"
++
++namespace content {
++class BrowserContext;
++class WebUI;
++}  // namespace content
++
++namespace eg::webui {
++
++class EgProfilesPageHandler;
++class EgProfilesUI;
++
++class EgProfilesUIConfig : public content::DefaultWebUIConfig<EgProfilesUI> {
++ public:
++  EgProfilesUIConfig();
++
++  // content::WebUIConfig:
++  bool IsWebUIEnabled(content::BrowserContext* browser_context) override;
++};
++
++class EgProfilesUI : public ui::MojoWebUIController,
++                     public eg::mojom::ProfilesPageHandlerFactory {
++ public:
++  explicit EgProfilesUI(content::WebUI* web_ui);
++  EgProfilesUI(const EgProfilesUI&) = delete;
++  EgProfilesUI& operator=(const EgProfilesUI&) = delete;
++  ~EgProfilesUI() override;
++
++  // Called by the binder registered in PopulateWebUIFrameBinders().
++  void BindInterface(
++      mojo::PendingReceiver<eg::mojom::ProfilesPageHandlerFactory> receiver);
++
++  // eg::mojom::ProfilesPageHandlerFactory:
++  void CreateProfilesPageHandler(
++      mojo::PendingRemote<eg::mojom::ProfilesPage> page,
++      mojo::PendingReceiver<eg::mojom::ProfilesPageHandler> handler) override;
++
++ private:
++  // Why reset on rebind: a reload makes a new page; the old pipe is gone.
++  mojo::Receiver<eg::mojom::ProfilesPageHandlerFactory> factory_receiver_{
++      this};
++  std::unique_ptr<EgProfilesPageHandler> handler_;
++
++  WEB_UI_CONTROLLER_TYPE_DECL();
++};
++
++}  // namespace eg::webui
++
++#endif  // CHROME_BROWSER_EG_WEBUI_PROFILES_EG_PROFILES_UI_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/resources/BUILD.gn
+@@ -0,0 +1,37 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++import("//ui/webui/resources/tools/build_webui.gni")
++
++# chrome://eg-profiles page (TypeScript + Lit). Outputs chrome/grit/
++# eg_profiles_resources*.h and eg_profiles_resources.pak; the grd has a
++# resource_ids.spec entry (webui/eg-webui-host.patch) and the pak is listed
++# in //chrome/browser/eg/webui/eg_webui_paks.gni.
++build_webui("build") {
++  grd_prefix = "eg_profiles"
++
++  static_files = [ "eg_profiles.html" ]
++
++  css_files = [ "eg_profiles_app.css" ]
++
++  ts_files = [
++    "browser_proxy.ts",
++    "eg_profiles_app.html.ts",
++    "eg_profiles_app.ts",
++  ]
++
++  mojo_files_deps =
++      [ "//chrome/browser/eg/webui:mojo_bindings_ts__generator" ]
++  mojo_files = [ "$root_gen_dir/chrome/browser/eg/webui/eg_pages.mojom-webui.ts" ]
++
++  ts_deps = [
++    "//third_party/lit/v3_0:build_ts",
++    "//ui/webui/resources/js:build_ts",
++    "//ui/webui/resources/mojo:build_ts",
++  ]
++
++  ts_composite = true
++
++  webui_context_type = "trusted"
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/resources/browser_proxy.ts
+@@ -0,0 +1,32 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The one Mojo connection of chrome://eg-profiles: the handler (calls) and
++// the callback router (events from the browser, rule W2).
++
++import {ProfilesPageCallbackRouter, ProfilesPageHandlerFactory, ProfilesPageHandlerRemote} from './eg_pages.mojom-webui.js';
++
++export class ProfilesBrowserProxy {
++  callbackRouter: ProfilesPageCallbackRouter;
++  handler: ProfilesPageHandlerRemote;
++
++  constructor() {
++    this.callbackRouter = new ProfilesPageCallbackRouter();
++    this.handler = new ProfilesPageHandlerRemote();
++    ProfilesPageHandlerFactory.getRemote().createProfilesPageHandler(
++        this.callbackRouter.$.bindNewPipeAndPassRemote(),
++        this.handler.$.bindNewPipeAndPassReceiver());
++  }
++
++  static getInstance(): ProfilesBrowserProxy {
++    return instance || (instance = new ProfilesBrowserProxy());
++  }
++
++  // Why: tests swap in a fake proxy.
++  static setInstance(proxy: ProfilesBrowserProxy) {
++    instance = proxy;
++  }
++}
++
++let instance: ProfilesBrowserProxy|null = null;
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/resources/eg_profiles.html
+@@ -0,0 +1,13 @@
++<!doctype html>
++<html lang="$i18n{language}" dir="$i18n{textdirection}">
++  <head>
++    <meta charset="utf-8">
++    <title>Profiles</title>
++    <link rel="stylesheet" href="eg-shared/tokens.css">
++    <link rel="stylesheet" href="eg-shared/global.css">
++  </head>
++  <body>
++    <eg-profiles-app></eg-profiles-app>
++    <script type="module" src="eg_profiles_app.js"></script>
++  </body>
++</html>
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/resources/eg_profiles_app.css
+@@ -0,0 +1,266 @@
++/* Copyright 2026 Electro Global. All rights reserved.
++ * Use of this source code is governed by a BSD-style license that can be
++ * found in the LICENSE file. */
++
++/* #css_wrapper_metadata_start
++ * #type=style-lit
++ * #css_wrapper_metadata_end */
++
++/* chrome://eg-profiles: the page's one stylesheet. Tokens only (rule W1):
++   every value is a var(--eg-*) from eg-shared/tokens.css, which the document
++   loads; custom properties inherit into this shadow root. Class names follow
++   design/global.css, whose rules can't reach inside a shadow root. */
++
++:host {
++  display: block;
++  color: var(--eg-text);
++  font-family: var(--eg-font-ui);
++  font-size: var(--eg-size-md);
++  line-height: var(--eg-line-height);
++}
++
++*,
++*::before,
++*::after {
++  box-sizing: border-box;
++}
++
++.page {
++  max-width: var(--eg-page-max);
++  margin: 0 auto;
++  padding: var(--eg-space-6) var(--eg-space-5);
++}
++
++.page > * + * {
++  margin-top: var(--eg-space-5);
++}
++
++h1,
++h2 {
++  margin: 0 0 var(--eg-space-3);
++  font-weight: var(--eg-weight-strong);
++  overflow-wrap: anywhere;
++}
++
++h1 {
++  font-size: var(--eg-size-xl);
++}
++
++h2 {
++  font-size: var(--eg-size-lg);
++}
++
++.panel {
++  background: var(--eg-surface);
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-lg);
++  padding: var(--eg-space-5);
++}
++
++.row {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: flex-end;
++  gap: var(--eg-space-3);
++}
++
++.spacer,
++.grow {
++  flex: 1;
++}
++
++.field {
++  display: grid;
++  gap: var(--eg-space-1);
++}
++
++.label {
++  font-size: var(--eg-size-sm);
++  font-weight: var(--eg-weight-strong);
++}
++
++.input {
++  min-height: var(--eg-control-height);
++  padding: 0 var(--eg-space-3);
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-md);
++  background: var(--eg-bg);
++  color: var(--eg-text);
++  font: inherit;
++}
++
++.input[aria-invalid='true'] {
++  border-color: var(--eg-danger);
++}
++
++.error {
++  color: var(--eg-danger);
++  font-size: var(--eg-size-sm);
++}
++
++.error:empty {
++  display: none;
++}
++
++.muted {
++  color: var(--eg-text-muted);
++  font-size: var(--eg-size-sm);
++}
++
++.btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-height: var(--eg-control-height);
++  min-width: var(--eg-touch-min);
++  padding: 0 var(--eg-space-4);
++  border: 1px solid var(--eg-border);
++  border-radius: var(--eg-radius-md);
++  background: var(--eg-surface-2);
++  color: var(--eg-text);
++  font: inherit;
++  font-size: var(--eg-size-sm);
++  font-weight: var(--eg-weight-strong);
++  cursor: pointer;
++}
++
++.btn:hover {
++  background: var(--eg-border);
++}
++
++.btn-primary {
++  background: var(--eg-accent);
++  border-color: var(--eg-accent);
++  color: var(--eg-on-accent);
++}
++
++.btn-primary:hover {
++  background: var(--eg-accent-hover);
++}
++
++.btn-danger {
++  color: var(--eg-danger);
++}
++
++.btn:disabled {
++  cursor: not-allowed;
++  background: var(--eg-surface-2);
++  border-color: var(--eg-border);
++  color: var(--eg-text-muted);
++}
++
++.btn[aria-busy='true'] {
++  cursor: progress;
++}
++
++:focus-visible {
++  outline: var(--eg-focus-ring) solid var(--eg-focus);
++  outline-offset: var(--eg-focus-ring);
++}
++
++.table {
++  width: 100%;
++  border-collapse: collapse;
++}
++
++.table th,
++.table td {
++  height: var(--eg-row-height);
++  padding: var(--eg-space-2) var(--eg-space-3);
++  border-bottom: 1px solid var(--eg-border);
++  text-align: start;
++  font-weight: var(--eg-weight-regular);
++  vertical-align: middle;
++}
++
++.table thead th,
++.group-row th {
++  font-size: var(--eg-size-sm);
++  font-weight: var(--eg-weight-strong);
++}
++
++.group-row th {
++  background: var(--eg-surface-2);
++}
++
++.actions {
++  text-align: end;
++  white-space: nowrap;
++}
++
++.actions .btn + .btn {
++  margin-inline-start: var(--eg-space-2);
++}
++
++.name {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--eg-space-2);
++}
++
++.dot {
++  inline-size: var(--eg-size-dot);
++  block-size: var(--eg-size-dot);
++  border-radius: var(--eg-radius-full);
++  background: var(--eg-profile-color, var(--eg-accent));
++  flex: none;
++}
++
++.badge {
++  padding: 0 var(--eg-space-2);
++  border-radius: var(--eg-radius-full);
++  background: var(--eg-surface-2);
++  color: var(--eg-text-muted);
++  font-size: var(--eg-size-xs);
++}
++
++.rules {
++  list-style: none;
++  margin: 0 0 var(--eg-space-4);
++  padding: 0;
++}
++
++.rule {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: flex-end;
++  gap: var(--eg-space-3);
++  padding: var(--eg-space-3) 0;
++  border-bottom: 1px solid var(--eg-border);
++}
++
++.check {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--eg-space-2);
++  min-height: var(--eg-control-height);
++}
++
++.empty,
++.loading,
++.failed {
++  margin: 0;
++  padding: var(--eg-space-6);
++  text-align: center;
++  color: var(--eg-text-muted);
++}
++
++.failed {
++  color: var(--eg-danger);
++}
++
++.sr-only {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  overflow: hidden;
++  clip-path: inset(50%);
++  white-space: nowrap;
++}
++
++.note {
++  display: block;
++  max-width: var(--eg-size-grid-min);
++  color: var(--eg-text-muted);
++  font-size: var(--eg-size-xs);
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/resources/eg_profiles_app.html.ts
+@@ -0,0 +1,181 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++import {html, nothing} from '//resources/lit/v3_0/lit.rollup.js';
++
++import type {ProfileInfo} from './eg_pages.mojom-webui.js';
++import type {EgProfilesAppElement, ProfileGroup, RuleDraft} from
++    './eg_profiles_app.js';
++
++export function getHtml(this: EgProfilesAppElement) {
++  // clang-format off
++  return html`
++<main class="page">
++  <h1>Profiles</h1>
++  <div class="row toolbar">
++    <div class="field grow">
++      <label class="label" for="search">Search profiles</label>
++      <input id="search" class="input" type="search" .value="${this.query_}"
++          placeholder="Name or group" @input="${this.onSearchInput_}">
++    </div>
++    <div class="field">
++      <label class="label" for="group-filter">Group</label>
++      <select id="group-filter" class="input"
++          @change="${this.onGroupFilterChange_}">
++        <option value="*" ?selected="${this.groupFilter_ === '*'}">All groups</option>
++        ${this.groupNames_().map((name: string) => html`
++          <option value="${name}" ?selected="${this.groupFilter_ === name}">${name}</option>`)}
++        <option value="" ?selected="${this.groupFilter_ === ''}">No group</option>
++      </select>
++    </div>
++    <button class="btn" ?disabled="${this.saving_}"
++        aria-busy="${this.saving_ ? 'true' : 'false'}"
++        @click="${this.onNewTemporaryClick_}">New temporary profile</button>
++  </div>
++  <section class="panel" aria-label="Profiles">${this.loadFailed_ ? html`
++    <p class="failed" role="alert">
++        Could not load your profiles. Reload the page to try again.</p>` : html`${
++    this.data_ === null ? html`
++    <p class="loading" role="status">Loading profiles&hellip;</p>` : html`${
++    this.data_.profiles.length === 0 ? html`
++    <p class="empty">No profiles yet.</p>` : html`${
++    this.visibleGroups_().length === 0 ? html`
++    <p class="empty" role="status">No profile matches.</p>` : html`
++<table class="table">
++  <caption class="sr-only">Profiles by group</caption>
++  <thead>
++    <tr>
++      <th scope="col">Profile</th>
++      <th scope="col">Group</th>
++      <th scope="col">Windows Hello lock</th>
++      <th scope="col">RAM</th>
++      <th scope="col"><span class="sr-only">Actions</span></th>
++    </tr>
++  </thead>
++  ${this.visibleGroups_().map((g: ProfileGroup) => html`
++  <tbody>
++    <tr class="group-row">
++      <th scope="rowgroup" colspan="5">
++        ${g.name || 'No group'}
++        <span class="muted">(${g.profiles.length})</span>
++      </th>
++    </tr>
++    ${g.profiles.map((p: ProfileInfo) => html`
++<tr>
++  <th scope="row">
++    <span class="name">
++      <span class="dot" style="${this.dotStyle_(p)}" aria-hidden="true"></span>
++      <span>${p.name}</span>
++      ${p.isCurrent ? html`<span class="badge">This profile</span>` : nothing}
++      ${p.isTemporary ? html`<span class="badge"
++          title="Its data is deleted when its last window closes">Temporary</span>` :
++        nothing}
++    </span>
++  </th>
++  <td>
++    ${this.isEditing_(p) ? html`
++      <label class="sr-only" for="group-input">Group for ${p.name}</label>
++      <input id="group-input" class="input" type="text"
++          .value="${this.groupDraft_}" maxlength="64"
++          aria-invalid="${this.groupError_ ? 'true' : 'false'}"
++          aria-describedby="group-error"
++          @input="${this.onGroupInput_}" @keydown="${this.onGroupKeydown_}">
++      <span id="group-error" class="error">${this.groupError_}</span>` :
++      html`${p.group || html`<span class="muted">No group</span>`}`}
++  </td>
++  <td>
++    <label class="check" title="${p.lockWithHello && !p.isCurrent ?
++        'Open this profile to turn its lock off' : ''}">
++      <input type="checkbox" role="switch" data-id="${p.egProfileId}"
++          .checked="${p.lockWithHello}" ?disabled="${this.lockDisabled_(p)}"
++          aria-label="Lock ${p.name} with Windows Hello"
++          aria-describedby="lock-note-${p.egProfileId}"
++          @change="${this.onLockChange_}">
++      <span aria-hidden="true">${p.lockWithHello ? 'On' : 'Off'}</span>
++    </label>
++    <span id="lock-note-${p.egProfileId}" class="note">
++      ${this.canLock_() ?
++        'Asks for Windows Hello before this profile opens. It is a lock, ' +
++            'not encryption.' :
++        'Set up Windows Hello or a Windows password to lock profiles'}
++    </span>
++  </td>
++  <td>
++    <span class="muted" title="Per-profile memory use arrives with the RAM meter">
++      <span aria-hidden="true">&ndash;</span><span class="sr-only">Not measured yet</span>
++    </span>
++  </td>
++  <td class="actions">
++    ${this.isEditing_(p) ? html`
++      <button class="btn btn-primary" ?disabled="${this.saving_}"
++          aria-busy="${this.saving_ ? 'true' : 'false'}"
++          @click="${this.onGroupSaveClick_}">Save</button>
++      <button class="btn" @click="${this.onGroupCancelClick_}">Cancel</button>` :
++      html`
++      <button class="btn" data-id="${p.egProfileId}"
++          data-focus="edit-${p.egProfileId}"
++          aria-label="Edit group of ${p.name}"
++          @click="${this.onEditGroupClick_}">Edit group</button>
++      <button class="btn btn-primary" data-id="${p.egProfileId}"
++          aria-label="Open ${p.name}" @click="${this.onOpenClick_}">Open</button>`}
++  </td>
++</tr>`)}
++  </tbody>`)}
++</table>`}`}`}`}</section>
++  ${this.data_ !== null ? html`
++<section class="panel" aria-labelledby="rules-title">
++  <h2 id="rules-title">Link rules</h2>
++  <p class="muted">A link from another app to a matching site opens in the
++    chosen profile. The most specific site wins.</p>
++  ${this.rules_.length === 0 ?
++    html`<p class="empty">No link rules yet.</p>` :
++    html`<ul class="rules">${this.rules_.map((d: RuleDraft, i: number) => html`
++<li class="rule">
++  <div class="field">
++    <label class="label" for="pattern-${i}">Site</label>
++    <input id="pattern-${i}" class="input" type="text" spellcheck="false"
++        .value="${d.rule.pattern}" data-index="${i}"
++        placeholder="*.example.org"
++        aria-invalid="${d.error ? 'true' : 'false'}"
++        aria-describedby="pattern-error-${i}"
++        @input="${this.onPatternInput_}">
++    <span id="pattern-error-${i}" class="error">${d.error}</span>
++  </div>
++  <div class="field">
++    <label class="label" for="profile-${i}">Opens in</label>
++    <select id="profile-${i}" class="input" data-index="${i}"
++        @change="${this.onRuleProfileChange_}">
++      ${this.profiles_().map((p: ProfileInfo) => html`
++        <option value="${p.egProfileId}"
++            ?selected="${p.egProfileId === d.rule.egProfileId}">${p.name}</option>`)}
++      ${!this.profileName_(d.rule.egProfileId) ? html`
++        <option value="${d.rule.egProfileId}" selected>Deleted profile</option>` :
++        nothing}
++    </select>
++  </div>
++  <label class="check">
++    <input type="checkbox" .checked="${d.rule.enabled}" data-index="${i}"
++        @change="${this.onRuleEnabledChange_}">
++    <span>On</span>
++  </label>
++  <button class="btn btn-danger" data-index="${i}"
++      aria-label="Remove rule ${d.rule.pattern || i + 1}"
++      @click="${this.onRemoveRuleClick_}">Remove</button>
++</li>`)}</ul>`}
++  <div class="row">
++    <button class="btn" data-focus="add-rule" @click="${this.onAddRuleClick_}"
++        ?disabled="${this.rules_.length >= 200}">Add rule</button>
++    <span class="spacer"></span>
++    <button class="btn" ?disabled="${!this.rulesDirty_ || this.saving_}"
++        @click="${this.onDiscardRulesClick_}">Discard changes</button>
++    <button class="btn btn-primary"
++        ?disabled="${!this.rulesDirty_ || this.saving_}"
++        aria-busy="${this.saving_ ? 'true' : 'false'}"
++        @click="${this.onSaveRulesClick_}">Save rules</button>
++  </div>
++</section>` : nothing}
++  <p class="sr-only" role="status" aria-live="polite">${this.status_}</p>
++</main>`;
++  // clang-format on
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/profiles/resources/eg_profiles_app.ts
+@@ -0,0 +1,412 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// <eg-profiles-app>: chrome://eg-profiles (P2-14). Every Xenon profile with
++// search, groups, a RAM column (placeholder until P3-16) and the link-rule
++// editor. One GetPageData() call on load, then OnPageDataChanged events
++// (rule W2). Every list has loading, empty and error states (rule W3).
++
++import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
++
++import {ProfilesBrowserProxy} from './browser_proxy.js';
++import type {LinkRule, ProfileInfo, ProfilesPageData} from './eg_pages.mojom-webui.js';
++import {getCss} from './eg_profiles_app.css.js';
++import {getHtml} from './eg_profiles_app.html.js';
++
++// Architecture section 4.1 limits, checked again by the browser.
++export const MAX_GROUP_CHARS = 32;
++export const MAX_LINK_RULES = 200;
++
++// Same shape eg_link_rules.cc NormalizePattern() accepts: "host.tld" or
++// "*.host.tld"; no scheme, path, port or other "*". The browser decides.
++const PATTERN_RE =
++    /^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.?$/i;
++const COLOR_RE = /^#[0-9a-f]{6}$/i;
++
++export interface ProfileGroup {
++  // Empty for "No group".
++  name: string;
++  profiles: ProfileInfo[];
++}
++
++// One row of the editor; `error` is shown under the row.
++export interface RuleDraft {
++  rule: LinkRule;
++  error: string;
++}
++
++export class EgProfilesAppElement extends CrLitElement {
++  static get is() {
++    return 'eg-profiles-app';
++  }
++
++  static override get styles() {
++    return getCss();
++  }
++
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  static override get properties() {
++    return {
++      data_: {type: Object},
++      loadFailed_: {type: Boolean},
++      query_: {type: String},
++      groupFilter_: {type: String},
++      editingId_: {type: String},
++      groupDraft_: {type: String},
++      groupError_: {type: String},
++      rules_: {type: Array},
++      rulesDirty_: {type: Boolean},
++      status_: {type: String},
++      saving_: {type: Boolean},
++    };
++  }
++
++  // null is the loading state.
++  protected accessor data_: ProfilesPageData|null = null;
++  protected accessor loadFailed_: boolean = false;
++  protected accessor query_: string = '';
++  // '*' = every group, '' = profiles with no group.
++  protected accessor groupFilter_: string = '*';
++  // The profile whose group is being edited, or ''.
++  protected accessor editingId_: string = '';
++  protected accessor groupDraft_: string = '';
++  protected accessor groupError_: string = '';
++  protected accessor rules_: RuleDraft[] = [];
++  protected accessor rulesDirty_: boolean = false;
++  // Read by screen readers through the live region.
++  protected accessor status_: string = '';
++  protected accessor saving_: boolean = false;
++
++  private proxy_: ProfilesBrowserProxy = ProfilesBrowserProxy.getInstance();
++  private listenerId_: number|null = null;
++
++  override connectedCallback() {
++    super.connectedCallback();
++    this.listenerId_ =
++        this.proxy_.callbackRouter.onPageDataChanged.addListener(
++            (data: ProfilesPageData) => this.setData_(data));
++    this.proxy_.handler.getPageData()
++        .then(({data}) => this.setData_(data))
++        .catch(() => {
++          this.loadFailed_ = true;
++        });
++  }
++
++  override disconnectedCallback() {
++    super.disconnectedCallback();
++    if (this.listenerId_ !== null) {
++      this.proxy_.callbackRouter.removeListener(this.listenerId_);
++      this.listenerId_ = null;
++    }
++  }
++
++  private setData_(data: ProfilesPageData) {
++    this.data_ = data;
++    this.loadFailed_ = false;
++    // Why keep unsaved edits: a change in another window must not wipe
++    // what the user is typing here.
++    if (!this.rulesDirty_) {
++      this.rules_ = data.linkRules.map(rule => ({rule: {...rule}, error: ''}));
++    }
++  }
++
++  // ---- Profiles list ------------------------------------------------------
++
++  protected groupNames_(): string[] {
++    const names = new Set<string>();
++    for (const p of this.data_?.profiles ?? []) {
++      if (p.group) {
++        names.add(p.group);
++      }
++    }
++    return [...names].sort((a, b) => a.localeCompare(b));
++  }
++
++  // The filtered profiles by group; named groups first, "No group" last.
++  protected visibleGroups_(): ProfileGroup[] {
++    const query = this.query_.trim().toLowerCase();
++    const groups = new Map<string, ProfileInfo[]>();
++    for (const p of this.data_?.profiles ?? []) {
++      if (this.groupFilter_ !== '*' && p.group !== this.groupFilter_) {
++        continue;
++      }
++      if (query && !p.name.toLowerCase().includes(query) &&
++          !p.group.toLowerCase().includes(query)) {
++        continue;
++      }
++      const list = groups.get(p.group) ?? [];
++      list.push(p);
++      groups.set(p.group, list);
++    }
++    return [...groups.entries()]
++        .sort(([a], [b]) => a === '' ? 1 : b === '' ? -1 : a.localeCompare(b))
++        .map(([name, profiles]) => ({name, profiles}));
++  }
++
++  protected isEditing_(p: ProfileInfo): boolean {
++    return this.editingId_ === p.egProfileId;
++  }
++
++  protected canLock_(): boolean {
++    return !!this.data_ && this.data_.canLock;
++  }
++
++  protected profiles_(): ProfileInfo[] {
++    return this.data_ ? this.data_.profiles : [];
++  }
++
++  protected profileName_(id: string): string {
++    return this.data_?.profiles.find(p => p.egProfileId === id)?.name ?? '';
++  }
++
++  // Why validate: the value goes into a style attribute.
++  protected dotStyle_(p: ProfileInfo): string {
++    return COLOR_RE.test(p.color) ? `--eg-profile-color: ${p.color}` : '';
++  }
++
++  protected onSearchInput_(e: Event) {
++    this.query_ = (e.target as HTMLInputElement).value;
++  }
++
++  protected onGroupFilterChange_(e: Event) {
++    this.groupFilter_ = (e.target as HTMLSelectElement).value;
++  }
++
++  protected onOpenClick_(e: Event) {
++    const id = (e.currentTarget as HTMLElement).dataset['id'];
++    if (id) {
++      this.proxy_.handler.openProfile(id);
++    }
++  }
++
++  // Turning the lock off is allowed only for this page's own profile (the
++  // browser refuses the rest), so that switch is disabled elsewhere.
++  protected lockDisabled_(p: ProfileInfo): boolean {
++    return this.saving_ || !this.data_?.canLock ||
++        (p.lockWithHello && !p.isCurrent);
++  }
++
++  protected async onLockChange_(e: Event) {
++    const input = e.target as HTMLInputElement;
++    const id = input.dataset['id'] ?? '';
++    const p = this.data_?.profiles.find(x => x.egProfileId === id);
++    if (!p) {
++      return;
++    }
++    this.saving_ = true;
++    const {success} =
++        await this.proxy_.handler.setLockWithHello(id, input.checked);
++    this.saving_ = false;
++    if (!success) {
++      // Why reset the box: the browser kept the old state.
++      input.checked = p.lockWithHello;
++      this.status_ = `Could not change the lock of ${p.name}.`;
++      return;
++    }
++    this.status_ = input.checked ? `${p.name} now asks for Windows Hello.` :
++                                   `${p.name} no longer asks for Windows Hello.`;
++  }
++
++  protected async onNewTemporaryClick_() {
++    if (this.saving_) {
++      return;
++    }
++    this.saving_ = true;
++    this.status_ = 'Opening a temporary profile.';
++    const {success} = await this.proxy_.handler.createTemporaryProfile();
++    this.saving_ = false;
++    this.status_ = success ?
++        'Temporary profile opened. Its data is deleted when you close its ' +
++            'last window.' :
++        'Could not create a temporary profile. Try again.';
++  }
++
++  protected onEditGroupClick_(e: Event) {
++    const id = (e.currentTarget as HTMLElement).dataset['id'] ?? '';
++    const p = this.data_?.profiles.find(x => x.egProfileId === id);
++    if (!p) {
++      return;
++    }
++    this.editingId_ = id;
++    this.groupDraft_ = p.group;
++    this.groupError_ = '';
++    this.updateComplete.then(() => {
++      this.shadowRoot.querySelector<HTMLInputElement>('#group-input')
++          ?.focus();
++    });
++  }
++
++  protected onGroupInput_(e: Event) {
++    this.groupDraft_ = (e.target as HTMLInputElement).value;
++    this.groupError_ = [...this.groupDraft_.trim()].length > MAX_GROUP_CHARS ?
++        `At most ${MAX_GROUP_CHARS} characters.` :
++        '';
++  }
++
++  protected onGroupKeydown_(e: KeyboardEvent) {
++    if (e.key === 'Enter') {
++      e.preventDefault();
++      this.saveGroup_();
++    } else if (e.key === 'Escape') {
++      e.preventDefault();
++      this.cancelGroupEdit_();
++    }
++  }
++
++  protected onGroupSaveClick_() {
++    this.saveGroup_();
++  }
++
++  protected onGroupCancelClick_() {
++    this.cancelGroupEdit_();
++  }
++
++  private cancelGroupEdit_() {
++    const id = this.editingId_;
++    this.editingId_ = '';
++    this.groupError_ = '';
++    this.focusButton_(`edit-${id}`);
++  }
++
++  private async saveGroup_() {
++    const p =
++        this.data_?.profiles.find(x => x.egProfileId === this.editingId_);
++    if (!p || this.groupError_ || this.saving_) {
++      return;
++    }
++    this.saving_ = true;
++    const {success} = await this.proxy_.handler.updateProfile(
++        {...p, group: this.groupDraft_.trim()});
++    this.saving_ = false;
++    if (!success) {
++      this.groupError_ = 'Could not save the group. Try again.';
++      return;
++    }
++    this.status_ = `Group saved for ${p.name}.`;
++    this.cancelGroupEdit_();
++  }
++
++  private focusButton_(id: string) {
++    this.updateComplete.then(() => {
++      this.shadowRoot.querySelector<HTMLElement>(`[data-focus="${id}"]`)
++          ?.focus();
++    });
++  }
++
++  // ---- Link-rule editor ---------------------------------------------------
++
++  protected onAddRuleClick_() {
++    const first = this.data_?.profiles.find(p => p.isCurrent) ??
++        this.data_?.profiles[0];
++    if (!first || this.rules_.length >= MAX_LINK_RULES) {
++      return;
++    }
++    this.rules_ = [
++      ...this.rules_,
++      {
++        rule: {
++          id: crypto.randomUUID(),
++          pattern: '',
++          egProfileId: first.egProfileId,
++          enabled: true,
++          createdAt: new Date(),
++        },
++        error: '',
++      },
++    ];
++    this.rulesDirty_ = true;
++    const index = this.rules_.length - 1;
++    this.updateComplete.then(() => {
++      this.shadowRoot.querySelector<HTMLInputElement>(`#pattern-${index}`)
++          ?.focus();
++    });
++  }
++
++  private ruleIndex_(e: Event): number {
++    return Number((e.currentTarget as HTMLElement).dataset['index']);
++  }
++
++  private changeRule_(index: number, change: Partial<LinkRule>) {
++    this.rules_ = this.rules_.map(
++        (d, i) => i === index ? {rule: {...d.rule, ...change}, error: ''} : d);
++    this.rulesDirty_ = true;
++  }
++
++  protected onPatternInput_(e: Event) {
++    this.changeRule_(
++        this.ruleIndex_(e), {pattern: (e.target as HTMLInputElement).value});
++  }
++
++  protected onRuleProfileChange_(e: Event) {
++    this.changeRule_(
++        this.ruleIndex_(e),
++        {egProfileId: (e.target as HTMLSelectElement).value});
++  }
++
++  protected onRuleEnabledChange_(e: Event) {
++    this.changeRule_(
++        this.ruleIndex_(e), {enabled: (e.target as HTMLInputElement).checked});
++  }
++
++  protected onRemoveRuleClick_(e: Event) {
++    const index = this.ruleIndex_(e);
++    this.rules_ = this.rules_.filter((_, i) => i !== index);
++    this.rulesDirty_ = true;
++    this.status_ = 'Rule removed. Save rules to keep the change.';
++    this.focusButton_('add-rule');
++  }
++
++  protected onDiscardRulesClick_() {
++    this.rulesDirty_ = false;
++    this.rules_ = (this.data_?.linkRules ?? [])
++                      .map(rule => ({rule: {...rule}, error: ''}));
++    this.status_ = 'Changes discarded.';
++  }
++
++  protected async onSaveRulesClick_() {
++    if (this.saving_) {
++      return;
++    }
++    let firstBad = -1;
++    this.rules_ = this.rules_.map((d, i) => {
++      const pattern = d.rule.pattern.trim();
++      const error = PATTERN_RE.test(pattern) ?
++          '' :
++          'Enter a site like mail.example.org or *.example.org.';
++      if (error && firstBad < 0) {
++        firstBad = i;
++      }
++      return {rule: {...d.rule, pattern}, error};
++    });
++    if (firstBad >= 0) {
++      this.status_ = 'Some rules need a fix before saving.';
++      this.updateComplete.then(() => {
++        this.shadowRoot.querySelector<HTMLInputElement>(`#pattern-${firstBad}`)
++            ?.focus();
++      });
++      return;
++    }
++    this.saving_ = true;
++    const {success} =
++        await this.proxy_.handler.setLinkRules(this.rules_.map(d => d.rule));
++    this.saving_ = false;
++    if (!success) {
++      this.status_ = 'Could not save the rules. Check each site and profile.';
++      return;
++    }
++    this.rulesDirty_ = false;
++    this.status_ = 'Rules saved.';
++  }
++}
++
++declare global {
++  interface HTMLElementTagNameMap {
++    'eg-profiles-app': EgProfilesAppElement;
++  }
++}
++
++customElements.define(EgProfilesAppElement.is, EgProfilesAppElement);

@@ -1,0 +1,1025 @@
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/BUILD.gn
+@@ -0,0 +1,51 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# chrome://eg-shields (P3-17): the C++ controller and handler; the page
++# (TypeScript + Lit) is in resources/. The registry
++# //chrome/browser/eg/webui:host creates it (EG-PAGES lines).
++
++source_set("shields") {
++  # Why: only the registry creates pages; unit_tests reach the handler.
++  visibility = [
++    ":unit_tests",
++    "//chrome/browser/eg/webui:host",
++  ]
++  sources = [
++    "eg_shields_page_handler.cc",
++    "eg_shields_page_handler.h",
++    "eg_shields_stats.cc",
++    "eg_shields_stats.h",
++    "eg_shields_ui.cc",
++    "eg_shields_ui.h",
++  ]
++  public_deps = [
++    "//base",
++    "//chrome/browser/eg/webui:mojo_bindings",
++    "//components/prefs",
++    "//content/public/browser",
++    "//content/public/common",
++    "//mojo/public/cpp/bindings",
++    "//ui/webui",
++  ]
++  deps = [
++    "//chrome/browser:browser_process",
++    "//chrome/browser/eg/prefs",
++    "//chrome/browser/eg/webui:hosts",
++    "//chrome/browser/eg/webui/shared",
++    "//chrome/browser/eg/webui/shields/resources:resources",
++    "//chrome/browser/profiles:profile",
++    "//url",
++  ]
++}
++
++# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
++source_set("unit_tests") {
++  testonly = true
++  sources = [ "eg_shields_page_handler_unittest.cc" ]
++  deps = [
++    ":shields",
++    "//testing/gtest",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/eg_shields_page_handler.cc
+@@ -0,0 +1,214 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-shields handler (P3-17). See eg_shields_page_handler.h.
++
++#include "chrome/browser/eg/webui/shields/eg_shields_page_handler.h"
++
++#include <algorithm>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/json/values_util.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/eg/webui/shields/eg_shields_stats.h"
++#include "chrome/browser/profiles/profile.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++#include "url/gurl.h"
++#include "url/origin.h"
++
++namespace eg {
++
++namespace {
++
++namespace pn = pref_names;
++
++// ShieldsSiteSetting dict keys (architecture section 4.1).
++constexpr char kSiteMode[] = "mode";
++constexpr char kSiteUpdatedAt[] = "updated_at";
++
++// Why a cap: the dict lives in the profile prefs file, which is read on
++// every start; a runaway script on this page must not bloat it.
++constexpr size_t kMaxSites = 5000;
++
++constexpr size_t kMaxOriginInputLength = 2048;
++constexpr size_t kMaxHostLength = 253;
++
++std::optional<mojom::ShieldsMode> ModeFromPref(std::string_view value) {
++  if (value == pn::kShieldsModeStandard) {
++    return mojom::ShieldsMode::kStandard;
++  }
++  if (value == pn::kShieldsModeStrict) {
++    return mojom::ShieldsMode::kStrict;
++  }
++  if (value == pn::kShieldsModeOff) {
++    return mojom::ShieldsMode::kOff;
++  }
++  return std::nullopt;
++}
++
++const char* ModeToPref(mojom::ShieldsMode mode) {
++  switch (mode) {
++    case mojom::ShieldsMode::kStrict:
++      return pn::kShieldsModeStrict;
++    case mojom::ShieldsMode::kOff:
++      return pn::kShieldsModeOff;
++    case mojom::ShieldsMode::kStandard:
++      return pn::kShieldsModeStandard;
++  }
++  return pn::kShieldsModeStandard;
++}
++
++double ToJsMs(std::optional<base::Time> time) {
++  if (!time || time->is_null()) {
++    return 0;
++  }
++  return time->InMillisecondsFSinceUnixEpochIgnoringNull();
++}
++
++}  // namespace
++
++EgShieldsPageHandler::EgShieldsPageHandler(
++    mojo::PendingReceiver<mojom::ShieldsPageHandler> receiver,
++    mojo::PendingRemote<mojom::ShieldsPage> page,
++    Profile* profile,
++    PrefService* local_state,
++    std::unique_ptr<EgShieldsStats> stats)
++    : receiver_(this, std::move(receiver)),
++      page_(std::move(page)),
++      profile_(profile),
++      prefs_(profile->GetPrefs()),
++      local_state_(local_state),
++      stats_(std::move(stats)) {
++  // Why base::Unretained: the registrars are members, so they stop
++  // calling back before this object is gone.
++  const auto changed = base::BindRepeating(
++      &EgShieldsPageHandler::OnPrefsChanged, base::Unretained(this));
++  profile_registrar_.Init(prefs_);
++  profile_registrar_.Add(pn::kShieldsEnabled, changed);
++  profile_registrar_.Add(pn::kShieldsSites, changed);
++  if (local_state_) {
++    local_state_registrar_.Init(local_state_);
++    local_state_registrar_.Add(pn::kFilterLists, changed);
++    local_state_registrar_.Add(pn::kFilterUpdateHours, changed);
++  }
++}
++
++EgShieldsPageHandler::~EgShieldsPageHandler() = default;
++
++// static
++std::optional<std::string> EgShieldsPageHandler::NormalizeOrigin(
++    std::string_view input) {
++  // Why the caps: the key is stored in the profile prefs; a DNS name is at
++  // most 253 characters, and nothing a person types is longer than 2 KB.
++  if (input.size() > kMaxOriginInputLength) {
++    return std::nullopt;
++  }
++  const GURL url(input);
++  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.host().empty() ||
++      url.host().size() > kMaxHostLength) {
++    return std::nullopt;
++  }
++  const url::Origin origin = url::Origin::Create(url);
++  if (origin.opaque()) {
++    return std::nullopt;
++  }
++  return origin.Serialize();
++}
++
++void EgShieldsPageHandler::GetPageData(GetPageDataCallback callback) {
++  std::move(callback).Run(BuildPageData());
++}
++
++void EgShieldsPageHandler::SetSiteMode(const std::string& origin,
++                                       mojom::ShieldsMode mode,
++                                       SetSiteModeCallback callback) {
++  const std::optional<std::string> key = NormalizeOrigin(origin);
++  if (!key) {
++    std::move(callback).Run(false);
++    return;
++  }
++  ScopedDictPrefUpdate update(prefs_, pn::kShieldsSites);
++  if (mode == mojom::ShieldsMode::kStandard) {
++    // Why remove: a missing origin means standard (eg_prefs.h), so the
++    // dict only holds sites the owner changed.
++    update->Remove(*key);
++  } else {
++    if (!update->Find(*key) && update->size() >= kMaxSites) {
++      std::move(callback).Run(false);
++      return;
++    }
++    base::DictValue site;
++    site.Set(kSiteMode, ModeToPref(mode));
++    site.Set(kSiteUpdatedAt, base::TimeToValue(base::Time::Now()));
++    update->Set(*key, std::move(site));
++  }
++  std::move(callback).Run(true);
++}
++
++void EgShieldsPageHandler::SetShieldsEnabled(bool enabled) {
++  prefs_->SetBoolean(pn::kShieldsEnabled, enabled);
++}
++
++mojom::ShieldsPageDataPtr EgShieldsPageHandler::BuildPageData() const {
++  auto data = mojom::ShieldsPageData::New();
++  data->enabled = prefs_->GetBoolean(pn::kShieldsEnabled);
++  data->counts_available = stats_->IsAvailable();
++  data->blocked_total = stats_->GetBlockedTotal(profile_);
++
++  for (const auto [origin, value] : prefs_->GetDict(pn::kShieldsSites)) {
++    const base::DictValue* dict = value.GetIfDict();
++    const std::string* mode_name =
++        dict ? dict->FindString(kSiteMode) : nullptr;
++    const std::optional<mojom::ShieldsMode> mode =
++        mode_name ? ModeFromPref(*mode_name) : std::nullopt;
++    if (!mode) {
++      continue;  // Why: a malformed entry is skipped, as the blocker does.
++    }
++    auto site = mojom::ShieldsSite::New();
++    site->origin = origin;
++    site->mode = *mode;
++    site->blocked_count = stats_->GetBlockedCount(profile_, origin);
++    site->updated_at_ms =
++        ToJsMs(base::ValueToTime(dict->Find(kSiteUpdatedAt)));
++    data->sites.push_back(std::move(site));
++  }
++  std::ranges::sort(data->sites, [](const mojom::ShieldsSitePtr& a,
++                                    const mojom::ShieldsSitePtr& b) {
++    return a->updated_at_ms > b->updated_at_ms;
++  });
++
++  if (local_state_) {
++    data->update_hours = static_cast<uint32_t>(
++        std::max(0, local_state_->GetInteger(pn::kFilterUpdateHours)));
++    for (const base::Value& value : local_state_->GetList(pn::kFilterLists)) {
++      const base::DictValue* dict = value.GetIfDict();
++      const std::string* id =
++          dict ? dict->FindString(pn::kFilterListId) : nullptr;
++      if (!id) {
++        continue;
++      }
++      auto list = mojom::FilterListInfo::New();
++      list->id = *id;
++      list->enabled = dict->FindBool(pn::kFilterListEnabled).value_or(true);
++      list->size_kb = static_cast<uint32_t>(
++          std::max(0, dict->FindInt(pn::kFilterListSizeKb).value_or(0)));
++      list->last_updated_ms =
++          ToJsMs(base::ValueToTime(dict->Find(pn::kFilterListLastUpdated)));
++      data->filter_lists.push_back(std::move(list));
++    }
++  }
++  return data;
++}
++
++void EgShieldsPageHandler::OnPrefsChanged() {
++  if (page_.is_bound()) {
++    page_->OnPageDataChanged(BuildPageData());
++  }
++}
++
++}  // namespace eg
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/eg_shields_page_handler.h
+@@ -0,0 +1,74 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Browser side of chrome://eg-shields (P3-17): eg.mojom.ShieldsPageHandler.
++// Reads and writes eg.shields.* (profile) and reads eg.filters.* (Local
++// State). One GetPageData() on load (rule W2); a change to any of those
++// prefs, from any window, is pushed to the page.
++
++#ifndef CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_PAGE_HANDLER_H_
++#define CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_PAGE_HANDLER_H_
++
++#include <memory>
++#include <optional>
++#include <string>
++#include <string_view>
++
++#include "base/memory/raw_ptr.h"
++#include "chrome/browser/eg/webui/eg_pages.mojom.h"
++#include "components/prefs/pref_change_registrar.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "mojo/public/cpp/bindings/remote.h"
++
++class PrefService;
++class Profile;
++
++namespace eg {
++
++class EgShieldsStats;
++
++class EgShieldsPageHandler : public mojom::ShieldsPageHandler {
++ public:
++  // `local_state` may be null (tests); the filter list part is then empty.
++  EgShieldsPageHandler(
++      mojo::PendingReceiver<mojom::ShieldsPageHandler> receiver,
++      mojo::PendingRemote<mojom::ShieldsPage> page,
++      Profile* profile,
++      PrefService* local_state,
++      std::unique_ptr<EgShieldsStats> stats);
++  EgShieldsPageHandler(const EgShieldsPageHandler&) = delete;
++  EgShieldsPageHandler& operator=(const EgShieldsPageHandler&) = delete;
++  ~EgShieldsPageHandler() override;
++
++  // The serialized origin of `input` when it is an http or https URL or
++  // origin of at most 2048 characters with a host of at most 253; nullopt
++  // for anything else. Public for tests.
++  static std::optional<std::string> NormalizeOrigin(std::string_view input);
++
++  // mojom::ShieldsPageHandler:
++  void GetPageData(GetPageDataCallback callback) override;
++  void SetSiteMode(const std::string& origin,
++                   mojom::ShieldsMode mode,
++                   SetSiteModeCallback callback) override;
++  void SetShieldsEnabled(bool enabled) override;
++
++ private:
++  mojom::ShieldsPageDataPtr BuildPageData() const;
++  void OnPrefsChanged();
++
++  mojo::Receiver<mojom::ShieldsPageHandler> receiver_;
++  mojo::Remote<mojom::ShieldsPage> page_;
++  const raw_ptr<Profile> profile_;
++  const raw_ptr<PrefService> prefs_;
++  const raw_ptr<PrefService> local_state_;
++  std::unique_ptr<EgShieldsStats> stats_;
++  PrefChangeRegistrar profile_registrar_;
++  PrefChangeRegistrar local_state_registrar_;
++};
++
++}  // namespace eg
++
++#endif  // CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_PAGE_HANDLER_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/eg_shields_page_handler_unittest.cc
+@@ -0,0 +1,67 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Tests for EgShieldsPageHandler::NormalizeOrigin (P3-17): only http and
++// https origins reach eg.shields.sites, always in serialized form.
++
++#include "chrome/browser/eg/webui/shields/eg_shields_page_handler.h"
++
++#include <optional>
++#include <string>
++
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace eg {
++namespace {
++
++TEST(EgShieldsPageHandlerTest, KeepsHttpsOrigin) {
++  EXPECT_EQ(EgShieldsPageHandler::NormalizeOrigin("https://electroglobal.in"),
++            std::optional<std::string>("https://electroglobal.in"));
++}
++
++TEST(EgShieldsPageHandlerTest, DropsPathQueryAndFragment) {
++  EXPECT_EQ(EgShieldsPageHandler::NormalizeOrigin(
++                "https://shop.electroglobal.in/cart?id=1#top"),
++            std::optional<std::string>("https://shop.electroglobal.in"));
++}
++
++TEST(EgShieldsPageHandlerTest, LowercasesHostAndKeepsPort) {
++  EXPECT_EQ(
++      EgShieldsPageHandler::NormalizeOrigin("HTTP://ElectroGlobal.IN:8080/"),
++      std::optional<std::string>("http://electroglobal.in:8080"));
++}
++
++TEST(EgShieldsPageHandlerTest, DropsDefaultPort) {
++  EXPECT_EQ(
++      EgShieldsPageHandler::NormalizeOrigin("https://electroglobal.in:443"),
++      std::optional<std::string>("https://electroglobal.in"));
++}
++
++TEST(EgShieldsPageHandlerTest, RejectsOtherSchemesAndJunk) {
++  for (const char* input :
++       {"", "electroglobal.in", "ftp://electroglobal.in", "chrome://settings",
++        "file:///C:/x.html", "javascript:alert(1)", "data:text/html,x",
++        "https://", "about:blank"}) {
++    EXPECT_EQ(EgShieldsPageHandler::NormalizeOrigin(input), std::nullopt)
++        << input;
++  }
++}
++
++TEST(EgShieldsPageHandlerTest, RejectsTooLongHostOrInput) {
++  // 63-character labels: 4 of them make a 255-character host (over 253).
++  const std::string label(63, 'a');
++  const std::string long_host =
++      label + "." + label + "." + label + "." + label;
++  EXPECT_EQ(EgShieldsPageHandler::NormalizeOrigin("https://" + long_host),
++            std::nullopt);
++  const std::string ok_host = label + "." + label + "." + label + ".in";
++  EXPECT_EQ(EgShieldsPageHandler::NormalizeOrigin("https://" + ok_host),
++            std::optional<std::string>("https://" + ok_host));
++  const std::string long_input =
++      "https://electroglobal.in/" + std::string(2048, 'x');
++  EXPECT_EQ(EgShieldsPageHandler::NormalizeOrigin(long_input), std::nullopt);
++}
++
++}  // namespace
++}  // namespace eg
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/eg_shields_stats.cc
+@@ -0,0 +1,29 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Default EgShieldsStats (P3-17): no counter yet. See eg_shields_stats.h.
++
++#include "chrome/browser/eg/webui/shields/eg_shields_stats.h"
++
++namespace eg {
++
++namespace {
++
++class NoShieldsStats : public EgShieldsStats {
++ public:
++  bool IsAvailable() const override { return false; }
++  uint32_t GetBlockedTotal(const Profile* profile) const override { return 0; }
++  uint32_t GetBlockedCount(const Profile* profile,
++                           const std::string& origin) const override {
++    return 0;
++  }
++};
++
++}  // namespace
++
++std::unique_ptr<EgShieldsStats> CreateDefaultShieldsStats() {
++  return std::make_unique<NoShieldsStats>();
++}
++
++}  // namespace eg
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/eg_shields_stats.h
+@@ -0,0 +1,40 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Blocked-request counts for chrome://eg-shields (P3-17). The network
++// blocker (P3-06, lane p5/shields-net) owns the counting; the page reads it
++// only through this interface, so the page builds and works before the
++// blocker lands (it then says counts are not available).
++
++#ifndef CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_STATS_H_
++#define CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_STATS_H_
++
++#include <cstdint>
++#include <memory>
++#include <string>
++
++class Profile;
++
++namespace eg {
++
++class EgShieldsStats {
++ public:
++  virtual ~EgShieldsStats() = default;
++
++  // False while no blocker reports counts; the counts below are 0 then.
++  virtual bool IsAvailable() const = 0;
++  // Requests blocked in `profile` since the browser started.
++  virtual uint32_t GetBlockedTotal(const Profile* profile) const = 0;
++  // Requests blocked on pages of `origin` (serialized) in `profile`.
++  virtual uint32_t GetBlockedCount(const Profile* profile,
++                                   const std::string& origin) const = 0;
++};
++
++// Until the network blocker provides its counter, this source reports
++// "not available" and zero counts.
++std::unique_ptr<EgShieldsStats> CreateDefaultShieldsStats();
++
++}  // namespace eg
++
++#endif  // CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_STATS_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/eg_shields_ui.cc
+@@ -0,0 +1,64 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-shields controller (P3-17). See eg_shields_ui.h.
++
++#include "chrome/browser/eg/webui/shields/eg_shields_ui.h"
++
++#include <utility>
++
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/webui/eg_webui_hosts.h"
++#include "chrome/browser/eg/webui/shields/eg_shields_page_handler.h"
++#include "chrome/browser/eg/webui/shields/eg_shields_stats.h"
++#include "chrome/browser/eg/webui/shared/eg_webui_shared.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/grit/eg_shields_resources.h"
++#include "chrome/grit/eg_shields_resources_map.h"
++#include "content/public/browser/web_ui.h"
++#include "content/public/browser/web_ui_data_source.h"
++#include "content/public/common/url_constants.h"
++#include "ui/webui/webui_util.h"
++
++namespace eg {
++
++EgShieldsUIConfig::EgShieldsUIConfig()
++    : DefaultWebUIConfig(content::kChromeUIScheme, webui::kShieldsHost) {}
++
++EgShieldsUI::EgShieldsUI(content::WebUI* web_ui)
++    : ui::MojoWebUIController(web_ui) {
++  // Why SetupWebUIDataSource: Chromium's default CSP (trusted types, no
++  // inline script) for every EG page (rule B7).
++  content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
++      Profile::FromWebUI(web_ui), webui::kShieldsHost);
++  // Why ::webui: inside eg, webui:: names eg::webui (eg_webui_hosts.h).
++  ::webui::SetupWebUIDataSource(source, kEgShieldsResources,
++                                IDR_EG_SHIELDS_EG_SHIELDS_HTML);
++  // tokens.css and global.css, linked from eg_shields.html.
++  webui::AddSharedResources(source);
++}
++
++EgShieldsUI::~EgShieldsUI() = default;
++
++WEB_UI_CONTROLLER_TYPE_IMPL(EgShieldsUI)
++
++void EgShieldsUI::BindInterface(
++    mojo::PendingReceiver<mojom::ShieldsPageHandlerFactory> receiver) {
++  // Why reset: a reload binds again on the same controller.
++  factory_receiver_.reset();
++  factory_receiver_.Bind(std::move(receiver));
++}
++
++void EgShieldsUI::CreateShieldsPageHandler(
++    mojo::PendingRemote<mojom::ShieldsPage> page,
++    mojo::PendingReceiver<mojom::ShieldsPageHandler> handler) {
++  // Why the profile's own prefs: Shields settings are per profile; an
++  // incognito page edits its own (throwaway) copy.
++  page_handler_ = std::make_unique<EgShieldsPageHandler>(
++      std::move(handler), std::move(page), Profile::FromWebUI(web_ui()),
++      g_browser_process ? g_browser_process->local_state() : nullptr,
++      CreateDefaultShieldsStats());
++}
++
++}  // namespace eg
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/eg_shields_ui.h
+@@ -0,0 +1,61 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-shields (P3-17): Shields on or off per site, blocked counts,
++// filter lists and their last update. The config and the factory binder
++// are on the EG-PAGES lines of chrome/browser/eg/webui/eg_webui_configs.cc
++// (docs/webui-pages.md).
++
++#ifndef CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_UI_H_
++#define CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_UI_H_
++
++#include <memory>
++
++#include "chrome/browser/eg/webui/eg_pages.mojom.h"
++#include "content/public/browser/webui_config.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "ui/webui/mojo_web_ui_controller.h"
++
++namespace content {
++class WebUI;
++}  // namespace content
++
++namespace eg {
++
++class EgShieldsPageHandler;
++class EgShieldsUI;
++
++class EgShieldsUIConfig : public content::DefaultWebUIConfig<EgShieldsUI> {
++ public:
++  EgShieldsUIConfig();
++};
++
++class EgShieldsUI : public ui::MojoWebUIController,
++                   public mojom::ShieldsPageHandlerFactory {
++ public:
++  explicit EgShieldsUI(content::WebUI* web_ui);
++  EgShieldsUI(const EgShieldsUI&) = delete;
++  EgShieldsUI& operator=(const EgShieldsUI&) = delete;
++  ~EgShieldsUI() override;
++
++  void BindInterface(
++      mojo::PendingReceiver<mojom::ShieldsPageHandlerFactory> receiver);
++
++ private:
++  // mojom::ShieldsPageHandlerFactory:
++  void CreateShieldsPageHandler(
++      mojo::PendingRemote<mojom::ShieldsPage> page,
++      mojo::PendingReceiver<mojom::ShieldsPageHandler> handler) override;
++
++  std::unique_ptr<EgShieldsPageHandler> page_handler_;
++  mojo::Receiver<mojom::ShieldsPageHandlerFactory> factory_receiver_{this};
++
++  WEB_UI_CONTROLLER_TYPE_DECL();
++};
++
++}  // namespace eg
++
++#endif  // CHROME_BROWSER_EG_WEBUI_SHIELDS_EG_SHIELDS_UI_H_
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/resources/BUILD.gn
+@@ -0,0 +1,35 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++import("//ui/webui/resources/tools/build_webui.gni")
++
++# chrome://eg-shields page (P3-17, TypeScript + Lit). Outputs chrome/grit/
++# eg_shields_resources*.h and eg_shields_resources.pak; the grd has a
++# resource_ids.spec entry (webui/eg-webui-host.patch) and the pak is listed
++# in //chrome/browser/eg/webui/eg_webui_paks.gni.
++build_webui("build") {
++  grd_prefix = "eg_shields"
++
++  static_files = [ "eg_shields.html" ]
++
++  ts_files = [
++    "app.html.ts",
++    "app.ts",
++    "browser_proxy.ts",
++  ]
++
++  mojo_files_deps =
++      [ "//chrome/browser/eg/webui:mojo_bindings_ts__generator" ]
++  mojo_files = [ "$root_gen_dir/chrome/browser/eg/webui/eg_pages.mojom-webui.ts" ]
++
++  ts_deps = [
++    "//third_party/lit/v3_0:build_ts",
++    "//ui/webui/resources/js:build_ts",
++    "//ui/webui/resources/mojo:build_ts",
++  ]
++
++  ts_composite = true
++
++  webui_context_type = "trusted"
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/resources/app.html.ts
+@@ -0,0 +1,103 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Markup of chrome://eg-shields (P3-17). Every list has loading, empty and
++// error states (rule W3); every control has a name (rule W4).
++
++import {html, nothing} from '//resources/lit/v3_0/lit.rollup.js';
++
++import type {EgShieldsAppElement} from './app.js';
++import type {FilterListInfo, ShieldsMode, ShieldsSite} from
++    './eg_pages.mojom-webui.js';
++
++export function getHtml(this: EgShieldsAppElement) {
++  // clang-format off
++  return html`
++<main class="eg-page eg-stack" aria-busy="${this.loadState_ === 'loading'}">
++  <h1>Shields</h1>
++  <p class="eg-muted" role="status" aria-live="polite">${this.status_}</p>
++
++  ${this.loadState_ === 'loading' ? html`
++    <p class="eg-loading">Loading Shields…</p>` : ''}
++  ${this.loadState_ === 'failed' ? html`
++    <p class="eg-failed" role="alert">
++      Shields settings could not be read. Reload the page to try again.
++    </p>` : ''}
++
++  ${this.data_ ? html`
++  <section class="eg-panel eg-stack" aria-labelledby="all-title">
++    <h2 id="all-title">This profile</h2>
++    <label class="eg-row">
++      <input type="checkbox" role="switch" .checked="${this.data_.enabled}"
++          @change="${this.onEnabledChange_}">
++      <span>Block ads and trackers</span>
++    </label>
++    <p class="eg-muted">
++      ${this.data_.countsAvailable ?
++          `${this.data_.blockedTotal} requests blocked since the browser started.` :
++          'Blocked counts appear once the blocker is running.'}
++    </p>
++  </section>
++
++  <section class="eg-stack" aria-labelledby="sites-title">
++    <h2 id="sites-title">Sites</h2>
++    <form class="eg-row" @submit="${this.onAddSiteSubmit_}">
++      <div class="eg-field">
++        <label class="eg-label" for="new-site">Turn Shields off for a site</label>
++        <input class="eg-input" id="new-site" type="text" inputmode="url"
++            autocomplete="off" spellcheck="false"
++            .value="${this.newSite_}" @input="${this.onNewSiteInput_}"
++            aria-invalid="${this.newSiteError_ !== ''}"
++            aria-describedby="${this.newSiteError_ ? 'new-site-error' :
++                                                     nothing}">
++        <span class="eg-error" id="new-site-error">${this.newSiteError_}</span>
++      </div>
++      <button class="eg-btn eg-btn--primary" type="submit">Turn off</button>
++    </form>
++    ${this.rows_.length ? html`
++      <ul class="eg-list">
++        ${this.rows_.map((site: ShieldsSite) => html`
++          <li>
++            <span>${site.origin}</span>
++            <select class="eg-input" aria-label="Shields for ${site.origin}"
++                .value="${String(site.mode)}" data-origin="${site.origin}"
++                @change="${this.onSiteModeChange_}">
++              ${this.modes_.map((mode: ShieldsMode) => html`
++                <option value="${mode}" ?selected="${mode === site.mode}">
++                  ${this.modeLabel_(mode)}
++                </option>`)}
++            </select>
++            <span class="eg-muted">
++              ${this.countsAvailable_() ? `${site.blockedCount} blocked` : ''}
++            </span>
++          </li>`)}
++      </ul>` : html`
++      <p class="eg-empty">
++        Every site uses standard Shields. Sites you change show here.
++      </p>`}
++  </section>
++
++  <section class="eg-stack" aria-labelledby="lists-title">
++    <h2 id="lists-title">Filter lists</h2>
++    <p class="eg-muted">
++      Last update: ${this.dateLabel_(this.lastUpdate_())}.
++      ${this.updateLabel_(this.data_.updateHours)}.
++    </p>
++    ${this.data_.filterLists.length ? html`
++      <ul class="eg-list">
++        ${this.data_.filterLists.map((list: FilterListInfo) => html`
++          <li>
++            <span>${list.id}</span>
++            <span class="eg-muted">${list.enabled ? 'On' : 'Off'}</span>
++            <span class="eg-muted">
++              ${list.sizeKb ? `${list.sizeKb} KB` : 'Not downloaded yet'}
++            </span>
++            <span class="eg-muted">${this.dateLabel_(list.lastUpdatedMs)}</span>
++          </li>`)}
++      </ul>` : html`
++      <p class="eg-empty">No filter lists are set up.</p>`}
++  </section>` : ''}
++</main>`;
++  // clang-format on
++}
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/resources/app.ts
+@@ -0,0 +1,194 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// chrome://eg-shields page (P3-17): Shields on or off per site (the main
++// action), blocked counts, filter lists and their last update. One
++// GetPageData() on load (rule W2); pref changes arrive on OnPageDataChanged.
++
++import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
++
++import {getHtml} from './app.html.js';
++import {ShieldsBrowserProxy} from './browser_proxy.js';
++import {ShieldsMode} from './eg_pages.mojom-webui.js';
++import type {ShieldsPageData, ShieldsSite} from './eg_pages.mojom-webui.js';
++
++export type LoadState = 'loading'|'ready'|'failed';
++
++export class EgShieldsAppElement extends CrLitElement {
++  static get is() {
++    return 'eg-shields-app';
++  }
++
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  static override get properties() {
++    return {
++      data_: {type: Object},
++      rows_: {type: Array},
++      loadState_: {type: String},
++      newSite_: {type: String},
++      newSiteError_: {type: String},
++      status_: {type: String},
++    };
++  }
++
++  protected accessor data_: ShieldsPageData|null = null;
++  // The site rows shown. Why not data_.sites: a site set back to Standard
++  // leaves eg.shields.sites, but its row stays (as Standard) until reload,
++  // so the owner can change it again without typing it.
++  protected accessor rows_: ShieldsSite[] = [];
++  protected accessor loadState_: LoadState = 'loading';
++  protected accessor newSite_: string = '';
++  protected accessor newSiteError_: string = '';
++  protected accessor status_: string = '';
++  // The modes a site's select offers, in this order.
++  protected readonly modes_: ShieldsMode[] =
++      [ShieldsMode.kStandard, ShieldsMode.kStrict, ShieldsMode.kOff];
++  private listenerId_: number|null = null;
++
++  // Why light DOM: the shared classes of design/global.css must reach the
++  // page's markup (rule B7).
++  override createRenderRoot() {
++    return this;
++  }
++
++  override connectedCallback() {
++    super.connectedCallback();
++    const proxy = ShieldsBrowserProxy.getInstance();
++    this.listenerId_ = proxy.callbackRouter.onPageDataChanged.addListener(
++        (data: ShieldsPageData) => this.onData_(data));
++    proxy.handler.getPageData().then(
++        ({data}) => this.onData_(data), () => {
++          this.loadState_ = 'failed';
++        });
++  }
++
++  override disconnectedCallback() {
++    super.disconnectedCallback();
++    if (this.listenerId_ !== null) {
++      ShieldsBrowserProxy.getInstance().callbackRouter.removeListener(
++          this.listenerId_);
++      this.listenerId_ = null;
++    }
++  }
++
++  private onData_(data: ShieldsPageData) {
++    this.data_ = data;
++    this.mergeRows_(data.sites);
++    this.loadState_ = 'ready';
++  }
++
++  private mergeRows_(sites: ShieldsSite[]) {
++    const byOrigin = new Map(sites.map(site => [site.origin, site]));
++    const shown = new Set(this.rows_.map(row => row.origin));
++    const added = sites.filter(site => !shown.has(site.origin));
++    const kept = this.rows_.map(
++        row => byOrigin.get(row.origin) ||
++            Object.assign({}, row, {mode: ShieldsMode.kStandard}));
++    this.rows_ = [...added, ...kept];
++  }
++
++  protected onEnabledChange_(e: Event) {
++    const enabled = (e.target as HTMLInputElement).checked;
++    ShieldsBrowserProxy.getInstance().handler.setShieldsEnabled(enabled);
++  }
++
++  // A site's mode select (Standard, Strict, Off); data-origin names the
++  // row. On failure the select goes back to the saved mode.
++  protected async onSiteModeChange_(e: Event) {
++    const select = e.target as HTMLSelectElement;
++    const origin = select.dataset['origin'] || '';
++    const site = this.rows_.find(row => row.origin === origin);
++    if (!site) {
++      return;
++    }
++    const mode = Number(select.value) as ShieldsMode;
++    if (await this.setMode_(origin, mode)) {
++      this.rows_ = this.rows_.map(
++          row => row.origin === origin ? Object.assign({}, row, {mode}) : row);
++    } else {
++      select.value = String(site.mode);
++    }
++  }
++
++  protected countsAvailable_(): boolean {
++    return !!this.data_ && this.data_.countsAvailable;
++  }
++
++  protected onNewSiteInput_(e: Event) {
++    this.newSite_ = (e.target as HTMLInputElement).value;
++    this.newSiteError_ = '';
++  }
++
++  // Main action: turn Shields off for a site typed by the owner. A bare host
++  // gets https:// in front; the browser checks the origin again.
++  protected async onAddSiteSubmit_(e: Event) {
++    e.preventDefault();
++    const text = this.newSite_.trim();
++    if (!text) {
++      this.newSiteError_ = 'Type a site, for example electroglobal.in.';
++      return;
++    }
++    const origin = /^https?:\/\//i.test(text) ? text : `https://${text}`;
++    if (await this.setMode_(origin, ShieldsMode.kOff)) {
++      this.newSite_ = '';
++    } else {
++      this.newSiteError_ = 'That is not a web address (http or https).';
++    }
++  }
++
++  private async setMode_(origin: string, mode: ShieldsMode): Promise<boolean> {
++    try {
++      const {success} =
++          await ShieldsBrowserProxy.getInstance().handler.setSiteMode(
++              origin, mode);
++      this.status_ = success ?
++          `Shields for ${origin}: ${this.modeLabel_(mode)}.` :
++          'Could not save that site.';
++      return success;
++    } catch (e) {
++      this.status_ = 'Could not save. Try again.';
++      return false;
++    }
++  }
++
++  protected modeLabel_(mode: ShieldsMode): string {
++    switch (mode) {
++      case ShieldsMode.kStrict:
++        return 'Strict';
++      case ShieldsMode.kOff:
++        return 'Off';
++      default:
++        return 'Standard';
++    }
++  }
++
++  protected updateLabel_(hours: number): string {
++    if (!hours) {
++      return 'Update interval unknown';
++    }
++    return hours === 1 ? 'Lists update every hour' :
++                         `Lists update every ${hours} hours`;
++  }
++
++  protected dateLabel_(ms: number): string {
++    return ms ? new Date(ms).toLocaleString() : 'Never';
++  }
++
++  // The newest list update, as the page's "last update" line.
++  protected lastUpdate_(): number {
++    const lists = this.data_ ? this.data_.filterLists : [];
++    return lists.reduce((newest, l) => Math.max(newest, l.lastUpdatedMs), 0);
++  }
++}
++
++declare global {
++  interface HTMLElementTagNameMap {
++    'eg-shields-app': EgShieldsAppElement;
++  }
++}
++
++customElements.define(EgShieldsAppElement.is, EgShieldsAppElement);
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/resources/browser_proxy.ts
+@@ -0,0 +1,39 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Mojo connection of chrome://eg-shields (P3-17): one factory call makes the
++// handler and the page receiver. Tests swap the instance with setInstance().
++
++import {ShieldsPageCallbackRouter, ShieldsPageHandlerFactory, ShieldsPageHandlerRemote} from './eg_pages.mojom-webui.js';
++import type {ShieldsPageHandlerInterface} from './eg_pages.mojom-webui.js';
++
++export class ShieldsBrowserProxy {
++  handler: ShieldsPageHandlerInterface;
++  callbackRouter: ShieldsPageCallbackRouter;
++
++  constructor(
++      handler: ShieldsPageHandlerInterface,
++      callbackRouter: ShieldsPageCallbackRouter) {
++    this.handler = handler;
++    this.callbackRouter = callbackRouter;
++  }
++
++  static getInstance(): ShieldsBrowserProxy {
++    if (!instance) {
++      const handler = new ShieldsPageHandlerRemote();
++      const callbackRouter = new ShieldsPageCallbackRouter();
++      ShieldsPageHandlerFactory.getRemote().createShieldsPageHandler(
++          callbackRouter.$.bindNewPipeAndPassRemote(),
++          handler.$.bindNewPipeAndPassReceiver());
++      instance = new ShieldsBrowserProxy(handler, callbackRouter);
++    }
++    return instance;
++  }
++
++  static setInstance(proxy: ShieldsBrowserProxy) {
++    instance = proxy;
++  }
++}
++
++let instance: ShieldsBrowserProxy|null = null;
+--- /dev/null
++++ b/chrome/browser/eg/webui/shields/resources/eg_shields.html
+@@ -0,0 +1,15 @@
++<!doctype html>
++<html dir="ltr" lang="en">
++  <head>
++    <meta charset="utf-8">
++    <meta name="color-scheme" content="light dark">
++    <meta name="viewport" content="width=device-width, initial-scale=1.0">
++    <title>Shields</title>
++    <link rel="stylesheet" href="eg-shared/tokens.css">
++    <link rel="stylesheet" href="eg-shared/global.css">
++  </head>
++  <body>
++    <eg-shields-app></eg-shields-app>
++    <script type="module" src="app.js"></script>
++  </body>
++</html>

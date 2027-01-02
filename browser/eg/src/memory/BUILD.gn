@@ -1,0 +1,84 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon memory (P3-11..P3-14). "budget" is pure logic (no browser deps) so
+# its unit test runs without a browser. "memory" is the RAM budget policy
+# and the API for the RAM meter and chrome://eg-memory; "hover_wake" and
+# "cache_cap" are small hooks kept apart so the Chromium targets that call
+# them (tab hover card, network context) gain no Performance Manager deps.
+source_set("budget") {
+  visibility = [ ":*" ]
+  sources = [
+    "eg_memory_budget.cc",
+    "eg_memory_budget.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
+source_set("memory") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_memory_policy.cc",
+    "eg_memory_policy.h",
+  ]
+  public_deps = [
+    "//base",
+    "//components/performance_manager",
+    "//components/tabs:public",
+    "//url",
+  ]
+  deps = [
+    ":budget",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/performance_manager",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/resource_coordinator",
+    "//components/prefs",
+    "//content/public/browser",
+  ]
+}
+
+source_set("hover_wake") {
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_hover_wake.cc",
+    "eg_hover_wake.h",
+  ]
+  deps = [
+    ":budget",
+    "//base",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/prefs",
+    "//components/prefs",
+    "//content/public/browser",
+  ]
+}
+
+source_set("cache_cap") {
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_cache_cap.cc",
+    "eg_cache_cap.h",
+  ]
+  deps = [
+    ":budget",
+    "//base",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/prefs",
+    "//components/prefs",
+  ]
+}
+
+# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_memory_budget_unittest.cc" ]
+  deps = [
+    ":budget",
+    "//base",
+    "//testing/gtest",
+  ]
+}

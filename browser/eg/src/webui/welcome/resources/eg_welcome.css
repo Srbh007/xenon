@@ -1,0 +1,62 @@
+/* Purpose: layout of chrome://eg-welcome only. Tokens and shared classes come
+   from eg-shared/tokens.css and eg-shared/global.css (rule W1: no raw values). */
+
+html,
+body {
+  overflow-x: clip;
+}
+
+.welcome {
+  margin-inline: auto;
+  max-width: var(--eg-page-max);
+  padding-block: var(--eg-space-6);
+  padding-inline: var(--eg-space-4);
+}
+
+.welcome h1,
+.welcome h2 {
+  margin: 0;
+}
+
+.welcome-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.welcome-actions {
+  align-items: center;
+  gap: var(--eg-space-3);
+}
+
+.welcome-actions .eg-btn {
+  min-height: var(--eg-touch-min);
+}
+
+.welcome-source {
+  align-items: center;
+  gap: var(--eg-space-3);
+  min-height: var(--eg-row-height);
+}
+
+.welcome-source input {
+  accent-color: var(--eg-accent);
+  height: var(--eg-space-4);
+  width: var(--eg-space-4);
+}
+
+.welcome a {
+  color: var(--eg-accent);
+}
+
+.welcome-result {
+  margin-inline-start: auto;
+}
+
+.welcome-result[data-state='failed'] {
+  color: var(--eg-danger);
+}
+
+.welcome-result[data-state='done'] {
+  color: var(--eg-success);
+}

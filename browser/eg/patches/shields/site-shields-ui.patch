@@ -1,0 +1,675 @@
+--- a/chrome/browser/ui/views/page_info/BUILD.gn
++++ b/chrome/browser/ui/views/page_info/BUILD.gn
+@@ -87,6 +87,7 @@
+     ":page_info",
+     "//base",
+     "//chrome/browser:primitives",
++    "//chrome/browser/eg/shields_ui",
+     "//chrome/browser/file_system_access",
+     "//chrome/browser/page_info",
+     "//chrome/browser/safe_browsing",
+--- a/chrome/browser/ui/views/page_info/page_info_main_view.cc
++++ b/chrome/browser/ui/views/page_info/page_info_main_view.cc
+@@ -11,6 +11,7 @@
+ #include "base/strings/utf_string_conversions.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/shields_ui/eg_shields_page_info_row.h"
+ #include "chrome/browser/helium_noise/helium_noise_settings.h"
+ #include "chrome/browser/lookalikes/safety_tip_ui_helper.h"
+ #include "chrome/browser/page_info/page_info_features.h"
+@@ -176,6 +177,16 @@
+ 
+   security_container_view_ = AddChildView(CreateContainerView());
+   MaybeAddNoiseButton();
++  // Xenon (P5-01): the per-site Shields switch and blocked count
++  // (chrome/browser/eg/shields_ui), under the connection and noise rows.
++  if (auto eg_shields_row = eg::shields_ui::CreateShieldsPageInfoRow(
++          ui_delegate_->GetWebContents(), presenter_->site_url(),
++          PageInfoViewFactory::GetImageModel(vector_icons::kShieldCheckIcon),
++          PageInfoViewFactory::GetImageModel(
++              vector_icons::kShieldCrossIcon))) {
++    AddChildView(CreateContainerView())
++        ->AddChildView(std::move(eg_shields_row));
++  }
+ 
+   permissions_view_ = AddChildView(std::make_unique<views::View>());
+   permissions_view_->SetLayoutManager(std::make_unique<views::FlexLayout>())
+--- /dev/null
++++ b/chrome/browser/eg/shields_ui/BUILD.gn
+@@ -0,0 +1,61 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# Xenon address bar Shields switch (P5-01). "site_mode" is the eg.shields.sites
++# logic (no views) so it is unit tested and the blocker can share it;
++# "shields_ui" is the page info row and the blocked-count hook.
++source_set("site_mode") {
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_shields_site_mode.cc",
++    "eg_shields_site_mode.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [
++    "//chrome/browser/eg/prefs",
++    "//components/prefs",
++    "//url",
++  ]
++}
++
++source_set("shields_ui") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_shields_blocked_count.cc",
++    "eg_shields_blocked_count.h",
++    "eg_shields_page_info_row.cc",
++    "eg_shields_page_info_row.h",
++  ]
++  public_deps = [
++    ":site_mode",
++    "//base",
++    "//ui/base",
++  ]
++  deps = [
++    "//chrome/browser/ui/views/controls",
++    "//components/prefs",
++    "//components/user_prefs",
++    "//content/public/browser",
++    "//ui/base/metadata",
++    "//ui/gfx/geometry",
++    "//ui/views",
++    "//url",
++  ]
++}
++
++# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
++source_set("unit_tests") {
++  testonly = true
++  sources = [ "eg_shields_site_mode_unittest.cc" ]
++  deps = [
++    ":site_mode",
++    "//base",
++    "//chrome/browser/eg/prefs",
++    "//components/prefs",
++    "//components/prefs:test_support",
++    "//testing/gtest",
++    "//url",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/shields_ui/eg_shields_blocked_count.cc
+@@ -0,0 +1,38 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/shields_ui/eg_shields_blocked_count.h"
++
++#include <utility>
++
++#include "base/no_destructor.h"
++#include "content/public/browser/browser_thread.h"
++
++namespace eg::shields_ui {
++
++namespace {
++
++// Why NoDestructor: a function-local static with no exit-time destructor,
++// as Chromium style requires for globals.
++BlockedCountProvider& Provider() {
++  static base::NoDestructor<BlockedCountProvider> provider;
++  return *provider;
++}
++
++}  // namespace
++
++void SetBlockedCountProvider(BlockedCountProvider provider) {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  Provider() = std::move(provider);
++}
++
++std::optional<int> GetBlockedCount(content::WebContents* web_contents) {
++  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  if (!web_contents || Provider().is_null()) {
++    return std::nullopt;
++  }
++  return Provider().Run(web_contents);
++}
++
++}  // namespace eg::shields_ui
+--- /dev/null
++++ b/chrome/browser/eg/shields_ui/eg_shields_blocked_count.h
+@@ -0,0 +1,38 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) blocked-request count for the address bar Shields row (P5-01).
++// The native blocker (P3-06/P3-07) counts what it blocks per tab and
++// registers a provider here once at startup. Until it does, the count is
++// unknown and the row shows the mode only. Why a callback and not a direct
++// call: the UI must not depend on the network path's targets, and the
++// blocker lands in its own branch.
++
++#ifndef CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_BLOCKED_COUNT_H_
++#define CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_BLOCKED_COUNT_H_
++
++#include <optional>
++
++#include "base/functional/callback.h"
++
++namespace content {
++class WebContents;
++}
++
++namespace eg::shields_ui {
++
++// Returns how many requests were blocked on the page `web_contents` shows
++// now, or nullopt when the blocker does not know.
++using BlockedCountProvider =
++    base::RepeatingCallback<std::optional<int>(content::WebContents*)>;
++
++// UI thread only. A null callback removes the provider (tests, shutdown).
++void SetBlockedCountProvider(BlockedCountProvider provider);
++
++// UI thread only. nullopt when no provider is set or it has no count.
++std::optional<int> GetBlockedCount(content::WebContents* web_contents);
++
++}  // namespace eg::shields_ui
++
++#endif  // CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_BLOCKED_COUNT_H_
+--- /dev/null
++++ b/chrome/browser/eg/shields_ui/eg_shields_page_info_row.cc
+@@ -0,0 +1,204 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/shields_ui/eg_shields_page_info_row.h"
++
++#include <array>
++#include <optional>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
++#include "chrome/browser/eg/shields_ui/eg_shields_blocked_count.h"
++#include "chrome/browser/eg/shields_ui/eg_shields_site_mode.h"
++#include "chrome/browser/ui/views/controls/rich_controls_container_view.h"
++#include "components/prefs/pref_service.h"
++#include "components/user_prefs/user_prefs.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/reload_type.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/simple_combobox_model.h"
++#include "ui/gfx/geometry/insets.h"
++#include "ui/views/controls/combobox/combobox.h"
++#include "ui/views/controls/label.h"
++#include "ui/views/layout/flex_layout_types.h"
++#include "ui/views/layout/layout_provider.h"
++#include "ui/views/view.h"
++#include "ui/views/view_class_properties.h"
++#include "url/gurl.h"
++
++namespace eg::shields_ui {
++
++namespace {
++
++// Why plain strings, not a .grdp: Xenon 1.0 ships in English only, and a
++// shared strings file would be edited by several lanes at once. A later
++// i18n card moves these to IDS_ ids.
++constexpr char16_t kTitle[] = u"Shields";
++constexpr char16_t kComboboxName[] = u"Shields for this site";
++constexpr char16_t kModeStandard[] = u"Standard";
++constexpr char16_t kModeStrict[] = u"Strict";
++constexpr char16_t kModeOff[] = u"Off";
++constexpr char16_t kStatusStandard[] = u"Blocking ads and trackers";
++constexpr char16_t kStatusStrict[] = u"Strict blocking; some pages may break";
++constexpr char16_t kStatusOff[] = u"Off for this site";
++constexpr char16_t kStatusDisabled[] = u"Turned off for all sites in Settings";
++constexpr char16_t kBlockedOne[] = u"1 blocked on this page";
++constexpr char16_t kBlockedMany[] = u" blocked on this page";
++
++// Combobox rows, in this order.
++// Why std::array: a C array indexed by a variable trips -Wunsafe-buffer-usage.
++constexpr std::array<ShieldsMode, 3> kModes = {
++    ShieldsMode::kStandard, ShieldsMode::kStrict, ShieldsMode::kOff};
++
++size_t ModeToIndex(ShieldsMode mode) {
++  for (size_t i = 0; i < kModes.size(); ++i) {
++    if (kModes[i] == mode) {
++      return i;
++    }
++  }
++  return 0;
++}
++
++// The second line of the row: the blocked count when the blocker knows it,
++// otherwise what the mode does.
++std::u16string StatusText(ShieldsMode mode, std::optional<int> blocked) {
++  if (mode == ShieldsMode::kOff) {
++    return kStatusOff;
++  }
++  if (blocked.has_value() && *blocked >= 0) {
++    if (*blocked == 1) {
++      return kBlockedOne;
++    }
++    return base::StrCat({base::NumberToString16(*blocked), kBlockedMany});
++  }
++  return mode == ShieldsMode::kStrict ? kStatusStrict : kStatusStandard;
++}
++
++class EgShieldsPageInfoRow : public views::View {
++  METADATA_HEADER(EgShieldsPageInfoRow, views::View)
++
++ public:
++  EgShieldsPageInfoRow(content::WebContents* web_contents,
++                       const GURL& site_url,
++                       const ui::ImageModel& on_icon,
++                       const ui::ImageModel& off_icon)
++      : web_contents_(web_contents->GetWeakPtr()),
++        site_url_(site_url),
++        on_icon_(on_icon),
++        off_icon_(off_icon) {
++    SetUseDefaultFillLayout(true);
++    row_ = AddChildView(std::make_unique<RichControlsContainerView>());
++    row_->SetTitle(kTitle);
++
++    PrefService* prefs = Prefs();
++    const bool enabled = prefs && IsShieldsEnabled(*prefs);
++    const ShieldsMode mode =
++        prefs ? GetSiteMode(*prefs, site_url_) : ShieldsMode::kStandard;
++    status_label_ = row_->AddSecondaryLabel(std::u16string());
++
++    std::vector<ui::SimpleComboboxModel::Item> items;
++    items.emplace_back(kModeStandard);
++    items.emplace_back(kModeStrict);
++    items.emplace_back(kModeOff);
++    auto combobox = std::make_unique<views::Combobox>(
++        std::make_unique<ui::SimpleComboboxModel>(std::move(items)));
++    combobox->SetSelectedIndex(ModeToIndex(mode));
++    combobox->SetTooltipTextAndAccessibleName(kComboboxName);
++    combobox->SetEnabled(enabled);
++    combobox->SetProperty(
++        views::kMarginsKey,
++        gfx::Insets::VH(0, views::LayoutProvider::Get()->GetDistanceMetric(
++                               views::DISTANCE_RELATED_LABEL_HORIZONTAL)));
++    // Why Unretained: the combobox is a child, so it never outlives `this`.
++    combobox->SetCallback(base::BindRepeating(
++        &EgShieldsPageInfoRow::OnModeSelected, base::Unretained(this)));
++    combobox_ = row_->AddControl(std::move(combobox));
++
++    if (enabled) {
++      UpdateForMode(mode);
++    } else {
++      row_->SetIcon(off_icon_);
++      status_label_->SetText(kStatusDisabled);
++    }
++
++    // Why: same flex rule as the permission rows, so a long status wraps
++    // instead of widening the bubble.
++    SetProperty(views::kFlexBehaviorKey,
++                views::FlexSpecification(
++                    base::BindRepeating(&RichControlsContainerView::FlexRule,
++                                        base::Unretained(row_))));
++  }
++  EgShieldsPageInfoRow(const EgShieldsPageInfoRow&) = delete;
++  EgShieldsPageInfoRow& operator=(const EgShieldsPageInfoRow&) = delete;
++  ~EgShieldsPageInfoRow() override = default;
++
++ private:
++  // Profile prefs of the tab, or null once the tab is gone.
++  PrefService* Prefs() const {
++    return web_contents_
++               ? user_prefs::UserPrefs::Get(web_contents_->GetBrowserContext())
++               : nullptr;
++  }
++
++  void UpdateForMode(ShieldsMode mode) {
++    row_->SetIcon(mode == ShieldsMode::kOff ? off_icon_ : on_icon_);
++    status_label_->SetText(StatusText(
++        mode, web_contents_ ? GetBlockedCount(web_contents_.get())
++                            : std::nullopt));
++  }
++
++  // Saves the picked mode and reloads, because requests already made on
++  // this page were filtered with the old mode.
++  void OnModeSelected() {
++    const std::optional<size_t> index = combobox_->GetSelectedIndex();
++    PrefService* prefs = Prefs();
++    if (!index.has_value() || *index >= kModes.size() || !prefs) {
++      return;
++    }
++    const ShieldsMode mode = kModes[*index];
++    if (mode == GetSiteMode(*prefs, site_url_)) {
++      return;
++    }
++    SetSiteMode(*prefs, site_url_, mode);
++    UpdateForMode(mode);
++    web_contents_->GetController().Reload(content::ReloadType::NORMAL,
++                                          /*check_for_repost=*/true);
++  }
++
++  base::WeakPtr<content::WebContents> web_contents_;
++  const GURL site_url_;
++  const ui::ImageModel on_icon_;
++  const ui::ImageModel off_icon_;
++  raw_ptr<RichControlsContainerView> row_ = nullptr;
++  raw_ptr<views::Label> status_label_ = nullptr;
++  raw_ptr<views::Combobox> combobox_ = nullptr;
++};
++
++BEGIN_METADATA(EgShieldsPageInfoRow)
++END_METADATA
++
++}  // namespace
++
++std::unique_ptr<views::View> CreateShieldsPageInfoRow(
++    content::WebContents* web_contents,
++    const GURL& site_url,
++    const ui::ImageModel& on_icon,
++    const ui::ImageModel& off_icon) {
++  if (!web_contents || !CanSetShieldsForUrl(site_url)) {
++    return nullptr;
++  }
++  return std::make_unique<EgShieldsPageInfoRow>(web_contents, site_url,
++                                                on_icon, off_icon);
++}
++
++}  // namespace eg::shields_ui
+--- /dev/null
++++ b/chrome/browser/eg/shields_ui/eg_shields_page_info_row.h
+@@ -0,0 +1,42 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) per-site Shields switch (P5-01, F37). The site-info button at
++// the left of the address bar opens Chromium's page info bubble; this row in
++// it shows how many requests were blocked on the page and lets the user pick
++// Standard, Strict or Off for the site (pref eg.shields.sites). Changing the
++// mode saves it and reloads the page so the blocker applies it.
++
++#ifndef CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_PAGE_INFO_ROW_H_
++#define CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_PAGE_INFO_ROW_H_
++
++#include <memory>
++
++#include "ui/base/models/image_model.h"
++
++class GURL;
++
++namespace content {
++class WebContents;
++}
++
++namespace views {
++class View;
++}
++
++namespace eg::shields_ui {
++
++// Returns the Shields row for `site_url` shown in `web_contents`, or null
++// when the page can't have a per-site mode (not http(s), no contents).
++// `on_icon` and `off_icon` are the page info bubble's own shield icons, so
++// the row matches the bubble's icon size and colour.
++std::unique_ptr<views::View> CreateShieldsPageInfoRow(
++    content::WebContents* web_contents,
++    const GURL& site_url,
++    const ui::ImageModel& on_icon,
++    const ui::ImageModel& off_icon);
++
++}  // namespace eg::shields_ui
++
++#endif  // CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_PAGE_INFO_ROW_H_
+--- /dev/null
++++ b/chrome/browser/eg/shields_ui/eg_shields_site_mode.cc
+@@ -0,0 +1,94 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/shields_ui/eg_shields_site_mode.h"
++
++#include <string>
++#include <utility>
++
++#include "base/json/values_util.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++#include "url/gurl.h"
++#include "url/origin.h"
++
++namespace eg::shields_ui {
++
++namespace pn = eg::pref_names;
++
++bool CanSetShieldsForUrl(const GURL& url) {
++  return url.is_valid() && url.SchemeIsHTTPOrHTTPS();
++}
++
++std::string SiteKey(const GURL& url) {
++  if (!CanSetShieldsForUrl(url)) {
++    return std::string();
++  }
++  return url::Origin::Create(url).Serialize();
++}
++
++std::string_view ModeToString(ShieldsMode mode) {
++  switch (mode) {
++    case ShieldsMode::kStandard:
++      return pn::kShieldsModeStandard;
++    case ShieldsMode::kStrict:
++      return pn::kShieldsModeStrict;
++    case ShieldsMode::kOff:
++      return pn::kShieldsModeOff;
++  }
++  return pn::kShieldsModeStandard;
++}
++
++std::optional<ShieldsMode> ModeFromString(std::string_view value) {
++  if (value == pn::kShieldsModeStandard) {
++    return ShieldsMode::kStandard;
++  }
++  if (value == pn::kShieldsModeStrict) {
++    return ShieldsMode::kStrict;
++  }
++  if (value == pn::kShieldsModeOff) {
++    return ShieldsMode::kOff;
++  }
++  return std::nullopt;
++}
++
++bool IsShieldsEnabled(const PrefService& prefs) {
++  return prefs.GetBoolean(pn::kShieldsEnabled);
++}
++
++ShieldsMode GetSiteMode(const PrefService& prefs, const GURL& url) {
++  const std::string key = SiteKey(url);
++  if (key.empty()) {
++    return ShieldsMode::kStandard;
++  }
++  // Why FindDict, not a dotted path: origin keys contain dots and colons.
++  const base::DictValue* site = prefs.GetDict(pn::kShieldsSites).FindDict(key);
++  if (!site) {
++    return ShieldsMode::kStandard;
++  }
++  const std::string* mode = site->FindString(kSiteModeKey);
++  return mode ? ModeFromString(*mode).value_or(ShieldsMode::kStandard)
++              : ShieldsMode::kStandard;
++}
++
++void SetSiteMode(PrefService& prefs, const GURL& url, ShieldsMode mode) {
++  const std::string key = SiteKey(url);
++  if (key.empty()) {
++    return;
++  }
++  ScopedDictPrefUpdate update(&prefs, pn::kShieldsSites);
++  if (mode == ShieldsMode::kStandard) {
++    update->Remove(key);
++    return;
++  }
++  base::DictValue site;
++  site.Set(kSiteModeKey, ModeToString(mode));
++  site.Set(kSiteUpdatedAtKey, base::TimeToValue(base::Time::Now()));
++  update->Set(key, std::move(site));
++}
++
++}  // namespace eg::shields_ui
+--- /dev/null
++++ b/chrome/browser/eg/shields_ui/eg_shields_site_mode.h
+@@ -0,0 +1,54 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) per-site Shields mode (ShieldsSiteSetting, architecture 4.1):
++// reads and writes profile pref eg.shields.sites, a dict keyed by the
++// serialized origin with {mode, updated_at}. A missing origin means
++// standard. The address bar Shields row (P5-01) uses it; the network
++// blocker (P3-07) reads the same pref.
++
++#ifndef CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_SITE_MODE_H_
++#define CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_SITE_MODE_H_
++
++#include <optional>
++#include <string>
++#include <string_view>
++
++class GURL;
++class PrefService;
++
++namespace eg::shields_ui {
++
++enum class ShieldsMode { kStandard, kStrict, kOff };
++
++// Keys inside one ShieldsSiteSetting dict.
++inline constexpr char kSiteModeKey[] = "mode";
++inline constexpr char kSiteUpdatedAtKey[] = "updated_at";
++
++// Only http(s) pages get a per-site mode; chrome:// and file pages have no
++// ads to block and no stable origin to key on.
++bool CanSetShieldsForUrl(const GURL& url);
++
++// The eg.shields.sites key for `url`: its serialized origin, such as
++// "https://shop.test". Empty when CanSetShieldsForUrl() is false.
++std::string SiteKey(const GURL& url);
++
++std::string_view ModeToString(ShieldsMode mode);
++std::optional<ShieldsMode> ModeFromString(std::string_view value);
++
++// The master switch eg.shields.enabled for this profile.
++bool IsShieldsEnabled(const PrefService& prefs);
++
++// The mode saved for `url`'s origin; standard when nothing (or an unknown
++// value) is saved.
++ShieldsMode GetSiteMode(const PrefService& prefs, const GURL& url);
++
++// Saves `mode` for `url`'s origin. Standard removes the entry, so the dict
++// only holds sites the user changed. No-op for URLs CanSetShieldsForUrl()
++// rejects.
++void SetSiteMode(PrefService& prefs, const GURL& url, ShieldsMode mode);
++
++}  // namespace eg::shields_ui
++
++#endif  // CHROME_BROWSER_EG_SHIELDS_UI_EG_SHIELDS_SITE_MODE_H_
+--- /dev/null
++++ b/chrome/browser/eg/shields_ui/eg_shields_site_mode_unittest.cc
+@@ -0,0 +1,83 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Tests for the per-site Shields mode (P5-01): origin keys, the default, and
++// that standard removes the entry.
++
++#include "chrome/browser/eg/shields_ui/eg_shields_site_mode.h"
++
++#include <utility>
++
++#include "base/values.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "components/prefs/pref_registry_simple.h"
++#include "components/prefs/testing_pref_service.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "url/gurl.h"
++
++namespace eg::shields_ui {
++
++class EgShieldsUiSiteModeTest : public testing::Test {
++ protected:
++  EgShieldsUiSiteModeTest() {
++    prefs_.registry()->RegisterBooleanPref(eg::pref_names::kShieldsEnabled,
++                                           true);
++    prefs_.registry()->RegisterDictionaryPref(eg::pref_names::kShieldsSites);
++  }
++
++  TestingPrefServiceSimple prefs_;
++};
++
++TEST_F(EgShieldsUiSiteModeTest, KeysByOrigin) {
++  EXPECT_EQ("https://shop.test", SiteKey(GURL("https://shop.test/a?b=1")));
++  EXPECT_EQ("http://shop.test:8080", SiteKey(GURL("http://shop.test:8080/")));
++  EXPECT_EQ("", SiteKey(GURL("chrome://settings")));
++  EXPECT_FALSE(CanSetShieldsForUrl(GURL("file:///c:/a.html")));
++}
++
++TEST_F(EgShieldsUiSiteModeTest, DefaultsToStandard) {
++  EXPECT_EQ(ShieldsMode::kStandard,
++            GetSiteMode(prefs_, GURL("https://shop.test/")));
++  EXPECT_TRUE(IsShieldsEnabled(prefs_));
++}
++
++TEST_F(EgShieldsUiSiteModeTest, SavesAndClearsMode) {
++  const GURL page("https://shop.test/p");
++  SetSiteMode(prefs_, page, ShieldsMode::kOff);
++  EXPECT_EQ(ShieldsMode::kOff, GetSiteMode(prefs_, page));
++  // Another page of the same origin shares the mode.
++  EXPECT_EQ(ShieldsMode::kOff,
++            GetSiteMode(prefs_, GURL("https://shop.test/other")));
++  const base::DictValue* site =
++      prefs_.GetDict(eg::pref_names::kShieldsSites).FindDict("https://shop.test");
++  ASSERT_TRUE(site);
++  EXPECT_EQ("off", *site->FindString(kSiteModeKey));
++  EXPECT_TRUE(site->Find(kSiteUpdatedAtKey));
++
++  SetSiteMode(prefs_, page, ShieldsMode::kStrict);
++  EXPECT_EQ(ShieldsMode::kStrict, GetSiteMode(prefs_, page));
++
++  SetSiteMode(prefs_, page, ShieldsMode::kStandard);
++  EXPECT_TRUE(prefs_.GetDict(eg::pref_names::kShieldsSites).empty());
++}
++
++TEST_F(EgShieldsUiSiteModeTest, UnknownModeReadsAsStandard) {
++  base::DictValue site;
++  site.Set(kSiteModeKey, "loud");
++  base::DictValue sites;
++  sites.Set("https://shop.test", std::move(site));
++  prefs_.SetDict(eg::pref_names::kShieldsSites, std::move(sites));
++  EXPECT_EQ(ShieldsMode::kStandard,
++            GetSiteMode(prefs_, GURL("https://shop.test/")));
++}
++
++TEST_F(EgShieldsUiSiteModeTest, ModeStringsRoundTrip) {
++  for (ShieldsMode mode :
++       {ShieldsMode::kStandard, ShieldsMode::kStrict, ShieldsMode::kOff}) {
++    EXPECT_EQ(mode, ModeFromString(ModeToString(mode)));
++  }
++  EXPECT_FALSE(ModeFromString("").has_value());
++}
++
++}  // namespace eg::shields_ui

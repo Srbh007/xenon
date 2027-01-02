@@ -60,7 +60,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/prefs/eg_prefs.cc
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,91 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -69,11 +69,33 @@
 +
 +#include <utility>
 +
++#include "base/json/values_util.h"
++#include "base/time/time.h"
 +#include "base/values.h"
 +#include "components/pref_registry/pref_registry_syncable.h"
 +#include "components/prefs/pref_registry_simple.h"
 +
 +namespace eg::pref_names {
++
++namespace {
++
++// Never updated yet: empty sha256, time 0, size 0. The updater fills these in.
++base::ListValue DefaultFilterListsValue() {
++  base::ListValue lists;
++  for (const DefaultFilterList& list : kDefaultFilterLists) {
++    lists.Append(base::DictValue()
++                     .Set(kFilterListId, list.id)
++                     .Set(kFilterListUrl, list.url)
++                     .Set(kFilterListEnabled, true)
++                     .Set(kFilterListSha256, "")
++                     .Set(kFilterListLastUpdated,
++                          base::TimeToValue(base::Time()))
++                     .Set(kFilterListSizeKb, 0));
++  }
++  return lists;
++}
++
++}  // namespace
 +
 +void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
 +  // Why Local State: profile metadata, link rules and the look are shared by
@@ -84,6 +106,28 @@
 +  registry->RegisterStringPref(kThemeDensity, kThemeDensityComfortable);
 +  registry->RegisterStringPref(kThemeRadius, kThemeRadiusNormal);
 +  registry->RegisterIntegerPref(kThemeFontScale, kThemeFontScaleDefault);
++  // Why Local State: one ad-block engine serves every profile (P3-04).
++  registry->RegisterListPref(kFilterLists, DefaultFilterListsValue());
++  registry->RegisterIntegerPref(kFilterUpdateHours, kFilterUpdateHoursDefault);
++  // Why Local State: the RAM budget and the cache caps span all profiles, and
++  // the budget runs before any profile is open.
++  registry->RegisterIntegerPref(kMemoryBudgetMb, kMemoryBudgetMbDefault);
++  registry->RegisterBooleanPref(kMemoryBudgetEnabled, true);
++  registry->RegisterIntegerPref(kMemoryIdleSleepMin,
++                                kMemoryIdleSleepMinDefault);
++  registry->RegisterIntegerPref(kMemoryBatterySleepMin,
++                                kMemoryBatterySleepMinDefault);
++  registry->RegisterIntegerPref(kMemoryHoverWakeMs, kMemoryHoverWakeMsDefault);
++  registry->RegisterBooleanPref(kMemoryNeverSleepPinned, true);
++  registry->RegisterIntegerPref(kMemoryProfileCacheMb,
++                                kMemoryProfileCacheMbDefault);
++  registry->RegisterIntegerPref(kMemoryTotalCacheMb,
++                                kMemoryTotalCacheMbDefault);
++  // Why Local State: one eg-sync account serves the whole browser
++  // (EgAccountService); each profile only picks its data types.
++  registry->RegisterStringPref(kSyncServerUrl, kSyncServerUrlDefault);
++  registry->RegisterDictionaryPref(kSyncState);
++  registry->RegisterStringPref(kUpdateChannel, kUpdateChannelStable);
 +}
 +
 +void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
@@ -96,22 +140,34 @@
 +  toolbar_buttons.Append("profiles");
 +  toolbar_buttons.Append("downloads");
 +  registry->RegisterListPref(kToolbarButtons, std::move(toolbar_buttons));
++  registry->RegisterBooleanPref(kShieldsEnabled, true);
++  registry->RegisterDictionaryPref(kShieldsSites);
++  registry->RegisterBooleanPref(kShieldsCleanLinks, true);
++  base::ListValue sync_types;
++  sync_types.Append(kSyncTypePasswords);
++  sync_types.Append(kSyncTypeBookmarks);
++  sync_types.Append(kSyncTypeSettings);
++  sync_types.Append(kSyncTypeLinkRules);
++  registry->RegisterListPref(kSyncEnabledTypes, std::move(sync_types));
 +}
 +
 +}  // namespace eg::pref_names
 --- /dev/null
 +++ b/chrome/browser/eg/prefs/eg_prefs.h
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,171 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+// Xenon (EG) preferences for Phase 2: profiles, link rules, theme, toolbar.
-+// Names and defaults come from docs/architecture.md section 6.1 only; a new
-+// pref is added there first. Later phases add their prefs here too.
++// Xenon (EG) preferences: profiles, link rules, theme, toolbar (Phase 2),
++// memory, Shields and filter lists (Phase 3), sync (Phase 4) and the update
++// channel (Phase 5). Names and defaults come from docs/architecture.md
++// section 6.1 only; a new pref is added there first.
 +
 +#ifndef CHROME_BROWSER_EG_PREFS_EG_PREFS_H_
 +#define CHROME_BROWSER_EG_PREFS_EG_PREFS_H_
++
++#include <string_view>
 +
 +class PrefRegistrySimple;
 +
@@ -136,12 +192,52 @@
 +inline constexpr char kThemeRadius[] = "eg.theme.radius";
 +// Percent, 90 to 130.
 +inline constexpr char kThemeFontScale[] = "eg.theme.font_scale";
++// List of FilterList dicts (architecture section 4.1): id, url (a path on
++// eg-services, such as /filters/easylist.txt), enabled, sha256, last_updated, size_kb. The default is
++// browser/eg/resources/filters/lists.json (kDefaultFilterLists below).
++inline constexpr char kFilterLists[] = "eg.filters.lists";
++// Hours between filter list updates (a +/- 1 h jitter is added).
++inline constexpr char kFilterUpdateHours[] = "eg.filters.update_hours";
++// RAM budget in MB for all browser processes together (F44).
++inline constexpr char kMemoryBudgetMb[] = "eg.memory.budget_mb";
++// Master switch for the RAM budget (tabs sleep when it is passed).
++inline constexpr char kMemoryBudgetEnabled[] = "eg.memory.budget_enabled";
++// Minutes before an idle background tab sleeps.
++inline constexpr char kMemoryIdleSleepMin[] = "eg.memory.idle_sleep_min";
++// Minutes before an idle background tab sleeps on battery (DM11).
++inline constexpr char kMemoryBatterySleepMin[] = "eg.memory.battery_sleep_min";
++// Milliseconds of hover on a sleeping tab before it starts to wake (DM1).
++inline constexpr char kMemoryHoverWakeMs[] = "eg.memory.hover_wake_ms";
++// Pinned tabs never sleep.
++inline constexpr char kMemoryNeverSleepPinned[] =
++    "eg.memory.never_sleep_pinned";
++// Disk cache cap per profile, in MB (F50).
++inline constexpr char kMemoryProfileCacheMb[] = "eg.memory.profile_cache_mb";
++// One shared disk cache cap for all profiles together, in MB (F50).
++inline constexpr char kMemoryTotalCacheMb[] = "eg.memory.total_cache_mb";
++// eg-sync server origin, https only.
++inline constexpr char kSyncServerUrl[] = "eg.sync.server_url";
++// SyncState dict (architecture section 4.1): account_id, device_id,
++// wrapped_kek and refresh_token. The last two are OSCrypt-encrypted, never
++// plain text. Owned by EgAccountService.
++inline constexpr char kSyncState[] = "eg.sync.state";
++// "stable" or "beta".
++inline constexpr char kUpdateChannel[] = "eg.update.channel";
 +
 +// Profile prefs.
 +// Accent colour as "#RRGGBB".
 +inline constexpr char kThemeAccent[] = "eg.theme.accent";
 +// Toolbar button ids, in order.
 +inline constexpr char kToolbarButtons[] = "eg.toolbar.buttons";
++// Master switch for the native ad blocker in this profile.
++inline constexpr char kShieldsEnabled[] = "eg.shields.enabled";
++// Dict of ShieldsSiteSetting keyed by origin: {mode, updated_at}; mode is
++// "standard", "strict" or "off". A missing origin means standard.
++inline constexpr char kShieldsSites[] = "eg.shields.sites";
++// Strip tracking parameters when a link is copied (DM8).
++inline constexpr char kShieldsCleanLinks[] = "eg.shields.clean_links";
++// Data types this profile syncs through eg-sync, as strings (kSyncType*).
++inline constexpr char kSyncEnabledTypes[] = "eg.sync.enabled_types";
 +
 +// Enum values, stored as strings so the EG pages and Local State stay
 +// readable and a future value never shifts an old one.
@@ -154,12 +250,72 @@
 +inline constexpr char kThemeRadiusNormal[] = "normal";
 +inline constexpr char kThemeRadiusRound[] = "round";
 +
++inline constexpr char kShieldsModeStandard[] = "standard";
++inline constexpr char kShieldsModeStrict[] = "strict";
++inline constexpr char kShieldsModeOff[] = "off";
++
++inline constexpr char kUpdateChannelStable[] = "stable";
++inline constexpr char kUpdateChannelBeta[] = "beta";
++
++inline constexpr char kSyncTypePasswords[] = "passwords";
++inline constexpr char kSyncTypeBookmarks[] = "bookmarks";
++inline constexpr char kSyncTypeSettings[] = "settings";
++inline constexpr char kSyncTypeLinkRules[] = "link_rules";
++
++// SyncState dict keys (architecture section 4.1).
++inline constexpr char kSyncStateAccountId[] = "account_id";
++inline constexpr char kSyncStateDeviceId[] = "device_id";
++inline constexpr char kSyncStateWrappedKek[] = "wrapped_kek";
++inline constexpr char kSyncStateRefreshToken[] = "refresh_token";
++
++// FilterList dict keys (architecture section 4.1).
++inline constexpr char kFilterListId[] = "id";
++inline constexpr char kFilterListUrl[] = "url";
++inline constexpr char kFilterListEnabled[] = "enabled";
++inline constexpr char kFilterListSha256[] = "sha256";
++inline constexpr char kFilterListLastUpdated[] = "last_updated";
++inline constexpr char kFilterListSizeKb[] = "size_kb";
++
++// One default FilterList. Must match browser/eg/resources/filters/lists.json
++// (tests/scripts/shields-filters.Tests.ps1 checks it).
++struct DefaultFilterList {
++  std::string_view id;
++  std::string_view url;
++};
++// Paths only, no host: the updater joins each with the current eg-services
++// origin at run time, so lists always come from eg-services. With no usable
++// origin (empty until the domain, Q3) no request is sent and the bundled
++// lists keep blocking.
++inline constexpr DefaultFilterList kDefaultFilterLists[] = {
++    {"easylist", "/filters/easylist.txt"},
++    {"easyprivacy", "/filters/easyprivacy.txt"},
++    {"ublock-filters", "/filters/ublock-filters.txt"},
++    {"ublock-unbreak", "/filters/ublock-unbreak.txt"},
++    // P5-03 (F35): EasyList Cookie hides cookie-consent banners.
++    {"easylist-cookie", "/filters/easylist-cookie.txt"},
++};
++
++inline constexpr int kFilterUpdateHoursDefault = 24;
++inline constexpr int kFilterUpdateHoursMin = 1;
++inline constexpr int kFilterUpdateHoursMax = 168;
++
++inline constexpr int kMemoryBudgetMbDefault = 1024;
++inline constexpr int kMemoryIdleSleepMinDefault = 15;
++inline constexpr int kMemoryBatterySleepMinDefault = 5;
++inline constexpr int kMemoryHoverWakeMsDefault = 300;
++inline constexpr int kMemoryProfileCacheMbDefault = 40;
++inline constexpr int kMemoryTotalCacheMbDefault = 2048;
++
++// Empty until the eg-sync domain is chosen (Q3). An empty URL means "Sync
++// server not set up": the account page says so and nothing is sent.
++inline constexpr char kSyncServerUrlDefault[] = "";
++
 +inline constexpr int kThemeFontScaleMin = 90;
 +inline constexpr int kThemeFontScaleMax = 130;
 +inline constexpr int kThemeFontScaleDefault = 100;
 +
 +// design/tokens.json color.light.accent; eg_color_tokens.h kLightAccent.
-+inline constexpr char kThemeAccentDefault[] = "#0E7C66";
++inline constexpr char kThemeAccentDefault[] = "#7C3AED";
 +
 +// Called from RegisterLocalState() in chrome/browser/prefs/browser_prefs.cc.
 +void RegisterLocalStatePrefs(PrefRegistrySimple* registry);

@@ -1,0 +1,52 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# chrome://settings/eg (P2-16): ThemeSettings checks and prefs (":theme") and
+# the Settings message handler that applies them live (":settings").
+source_set("theme") {
+  visibility = [ ":*" ]
+  sources = [
+    "eg_theme_settings.cc",
+    "eg_theme_settings.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser/eg/prefs",
+    "//components/prefs",
+  ]
+}
+
+source_set("settings") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "settings_eg_handler.cc",
+    "settings_eg_handler.h",
+  ]
+  public_deps = [
+    "//base",
+    "//components/prefs",
+    "//content/public/browser",
+  ]
+  deps = [
+    ":theme",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/themes",
+    "//components/password_manager/core/common",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_theme_settings_unittest.cc" ]
+  deps = [
+    ":theme",
+    "//base",
+    "//chrome/browser/eg/prefs",
+    "//testing/gtest",
+  ]
+}

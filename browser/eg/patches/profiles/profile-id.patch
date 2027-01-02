@@ -31,7 +31,7 @@
    if (signin_util::IsForceSigninEnabled()) {
      if (GetSigninState() == SigninState::kNotSignedIn) {
        SetBool(kForceSigninProfileLockedKey, true);
-@@ -517,6 +527,10 @@
+@@ -517,6 +527,18 @@
    return GetString(kSupervisedUserId);
  }
  
@@ -39,12 +39,20 @@
 +  return GetString(kEgProfileIdKey);
 +}
 +
++void ProfileAttributesEntry::SetEgProfileIdForRestore(
++    const std::string& eg_profile_id) {
++  // Why the check: a malformed id would be replaced at the next start anyway.
++  if (base::Uuid::ParseLowercase(eg_profile_id).is_valid()) {
++    SetString(kEgProfileIdKey, eg_profile_id);
++  }
++}
++
  bool ProfileAttributesEntry::IsEphemeral() const {
    return GetBool(kProfileIsEphemeral);
  }
 --- a/chrome/browser/profiles/profile_attributes_entry.h
 +++ b/chrome/browser/profiles/profile_attributes_entry.h
-@@ -182,6 +182,10 @@
+@@ -182,6 +182,15 @@
    // Gets the supervised user ID of the profile's signed in account, if it's a
    // supervised user.
    std::string GetSupervisedUserId() const;
@@ -52,10 +60,15 @@
 +  // first time the entry is initialized and never changed afterwards. Other
 +  // EG code keys profile data by this id, never by the profile folder name.
 +  std::string GetEgProfileId() const;
++  // EG (P4-15): the one exception to "never changed": a profile created by a
++  // .egbak restore takes its old id back. Call only through
++  // eg::SetEgProfileIdForRestore(), which also moves the data keyed by the
++  // id made at creation. Ignores an id that is not a lowercase uuid.
++  void SetEgProfileIdForRestore(const std::string& eg_profile_id);
    // Returns true if the profile is an ephemeral profile.
    bool IsEphemeral() const;
    // Returns true if the profile is using a default name, typically of the
-@@ -320,6 +324,7 @@
+@@ -320,6 +329,7 @@
    static const char kAccountIdKey[];
    static const char kIsGlicEligible[];
    static const char kAiSubscriptionKey[];
@@ -63,3 +76,135 @@
  
   private:
    friend class ProfileAttributesStorage;
+--- /dev/null
++++ b/chrome/browser/eg/profile_id/BUILD.gn
+@@ -0,0 +1,20 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# Changing a profile's eg_profile_id, which only a .egbak restore may do
++# (P4-15). Shipped by profiles/profile-id.patch, which owns the id.
++source_set("profile_id") {
++  # Why: only EG code (the restore) may change an id.
++  visibility = [ "//chrome/browser/eg/*" ]
++  sources = [
++    "eg_profile_id_restore.cc",
++    "eg_profile_id_restore.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [
++    "//chrome/browser/eg/prefs",
++    "//chrome/browser/profiles:profile_util",
++    "//components/prefs",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/profile_id/eg_profile_id_restore.cc
+@@ -0,0 +1,73 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/profile_id/eg_profile_id_restore.h"
++
++#include <optional>
++#include <utility>
++
++#include "base/uuid.h"
++#include "base/values.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++
++namespace eg {
++
++namespace {
++
++// eg.link_rules entry key naming the profile (eg_link_rules.h
++// kRuleProfileIdKey; that target is private to links/).
++constexpr char kRuleProfileIdKey[] = "eg_profile_id";
++// eg.profiles meta key (architecture 4.1 EgProfileMeta).
++constexpr char kLockWithHelloKey[] = "lock_with_hello";
++
++}  // namespace
++
++void SetEgProfileIdForRestore(ProfileAttributesEntry& entry,
++                              PrefService& local_state,
++                              const std::string& eg_profile_id) {
++  const std::string old_id = entry.GetEgProfileId();
++  if (old_id == eg_profile_id ||
++      !base::Uuid::ParseLowercase(eg_profile_id).is_valid()) {
++    return;
++  }
++  entry.SetEgProfileIdForRestore(eg_profile_id);
++  if (old_id.empty()) {
++    return;
++  }
++
++  {
++    ScopedDictPrefUpdate profiles(&local_state, eg::pref_names::kProfiles);
++    std::optional<base::Value> old_meta = profiles->Extract(old_id);
++    if (old_meta && old_meta->is_dict()) {
++      base::DictValue* restored = profiles->FindDict(eg_profile_id);
++      if (!restored) {
++        profiles->Set(eg_profile_id, std::move(*old_meta));
++      } else {
++        for (const auto [key, value] : old_meta->GetDict()) {
++          if (!restored->Find(key)) {
++            restored->Set(key, value.Clone());
++          }
++        }
++        // Why: moving an id must never turn a Windows Hello lock off.
++        if (old_meta->GetDict().FindBool(kLockWithHelloKey).value_or(false)) {
++          restored->Set(kLockWithHelloKey, true);
++        }
++      }
++    }
++  }
++
++  ScopedListPrefUpdate rules(&local_state, eg::pref_names::kLinkRules);
++  for (base::Value& rule : rules.Get()) {
++    base::DictValue* dict = rule.GetIfDict();
++    const std::string* id = dict ? dict->FindString(kRuleProfileIdKey) : nullptr;
++    if (id && *id == old_id) {
++      dict->Set(kRuleProfileIdKey, eg_profile_id);
++    }
++  }
++}
++
++}  // namespace eg
+--- /dev/null
++++ b/chrome/browser/eg/profile_id/eg_profile_id_restore.h
+@@ -0,0 +1,30 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// A profile created by a .egbak restore (P4-15) takes back the
++// eg_profile_id it had on the old PC, so sync and the next restore match it.
++// Everything EG keeps keyed by the id it got at creation moves with it:
++// its eg.profiles meta entry and the link rules that name it.
++
++#ifndef CHROME_BROWSER_EG_PROFILE_ID_EG_PROFILE_ID_RESTORE_H_
++#define CHROME_BROWSER_EG_PROFILE_ID_EG_PROFILE_ID_RESTORE_H_
++
++#include <string>
++
++class PrefService;
++class ProfileAttributesEntry;
++
++namespace eg {
++
++// Sets `entry`'s id to `eg_profile_id` (a lowercase uuid; anything else is
++// ignored) and re-keys Local State data from the old id. Where both ids
++// already have a meta entry, the restored one wins key by key and the old
++// one only fills keys it lacks. UI thread.
++void SetEgProfileIdForRestore(ProfileAttributesEntry& entry,
++                              PrefService& local_state,
++                              const std::string& eg_profile_id);
++
++}  // namespace eg
++
++#endif  // CHROME_BROWSER_EG_PROFILE_ID_EG_PROFILE_ID_RESTORE_H_

@@ -1,6 +1,6 @@
 # Build 5: all remaining code in 20 lanes, then one full build
 
-Status: written 1 Jan 2027 · owner: "use 15-20 lanes and no lanes must rest complete asap", "ok github method" (final build on free GitHub) · base = branch `build/4` (build 4 run 53027311529 compiling)
+Status: DONE 2 Jan 2027, build 5 green (run 53172487983), merged into main · written 1 Jan 2027 · owner: "use 15-20 lanes and no lanes must rest complete asap", "ok github method" (final build on free GitHub) · base = branch `build/4` (build 4 run 53027311529 compiling)
 
 ## Decisions
 - B5-D1: Write and audit all remaining code first; gate each lane with quick-check, tester and reviewer; then ONE full build on GitHub (docs/memory.md, 1 Jan).

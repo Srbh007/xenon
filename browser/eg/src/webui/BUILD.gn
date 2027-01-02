@@ -10,3 +10,43 @@ mojom("mojo_bindings") {
   public_deps = [ "//mojo/public/mojom/base" ]
   webui_module_path = "/"
 }
+
+# The registry of every chrome://eg-* page (build 5 decision B5-D5). Chromium
+# reaches it from chrome/browser/ui/webui:configs and chrome/browser:core
+# (webui/eg-webui-host.patch); each page is its own folder and target here.
+source_set("host") {
+  # Why: only the two Chromium callers and EG code may depend on it.
+  visibility = [
+    "//chrome/browser:core",
+    "//chrome/browser/eg/*",
+    "//chrome/browser/ui/webui:configs",
+  ]
+  sources = [
+    "eg_webui_configs.cc",
+    "eg_webui_configs.h",
+  ]
+  public_deps = [ "//mojo/public/cpp/bindings" ]
+  deps = [
+    ":hosts",
+    ":mojo_bindings",
+    "//content/public/browser",
+
+    # EG-PAGES dep: one line per page.
+    "//chrome/browser/eg/webui/account",
+    "//chrome/browser/eg/webui/memory",
+    "//chrome/browser/eg/webui/profiles",
+    "//chrome/browser/eg/webui/shields",
+    "//chrome/browser/eg/webui/welcome",
+  ]
+}
+
+# The host names alone, for page targets (a page can't depend on :host,
+# which depends on every page).
+source_set("hosts") {
+  # Why startup: it opens chrome://eg-welcome on first run (P2-15).
+  visibility = [
+    "//chrome/browser/eg/*",
+    "//chrome/browser/ui/startup:impl",
+  ]
+  sources = [ "eg_webui_hosts.h" ]
+}

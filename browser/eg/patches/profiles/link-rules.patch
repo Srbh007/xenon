@@ -1,0 +1,617 @@
+--- a/chrome/browser/ui/startup/BUILD.gn
++++ b/chrome/browser/ui/startup/BUILD.gn
+@@ -233,6 +233,7 @@
+       "//chrome/browser/apps/app_service",
+       "//chrome/browser/apps/platform_apps",
+       "//chrome/browser/custom_handlers",
++      "//chrome/browser/eg/links",
+       "//chrome/browser/extensions",
+       "//chrome/browser/headless:command_processor",
+       "//chrome/browser/lifetime",
+--- a/chrome/browser/ui/startup/startup_browser_creator.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator.cc
+@@ -43,6 +43,7 @@
+ #include "chrome/browser/apps/platform_apps/platform_app_launch.h"
+ #include "chrome/browser/browser_features.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/links/eg_link_profile.h"
+ #include "chrome/browser/extensions/startup_helper.h"
+ #include "chrome/browser/first_run/first_run.h"
+ #include "chrome/browser/global_features.h"
+@@ -1790,6 +1791,19 @@
+   return {.path = profile_manager->GetLastUsedProfileDir(),
+           .mode = StartupProfileMode::kBrowserWindow};
+ #else
++  // EG (P2-09): a link from another app opens in the profile its link rule
++  // names (Local State eg.link_rules). Why before the picker checks: a link
++  // opens at once. No rule, or the profile is locked: the code below keeps
++  // Chromium's choice (the last-used profile).
++  if (has_tabs != CommandLineTabsPresent::kNo) {
++    base::FilePath eg_rule_profile_path =
++        eg::links::GetLinkRuleProfilePath(command_line);
++    if (!eg_rule_profile_path.empty()) {
++      return {.path = eg_rule_profile_path,
++              .mode = StartupProfileMode::kBrowserWindow};
++    }
++  }
++
+   if (ignore_profile_picker) {
+     return {.path = profile_manager->GetLastUsedProfileDir(),
+             .mode = StartupProfileMode::kBrowserWindow};
+--- a/chrome/browser/renderer_context_menu/BUILD.gn
++++ b/chrome/browser/renderer_context_menu/BUILD.gn
+@@ -127,6 +127,7 @@
+       "//chrome/browser/custom_handlers",
+       "//chrome/browser/devtools",
+       "//chrome/browser/dictation",
++      "//chrome/browser/eg/links",
+       "//chrome/browser/glic",
+       "//chrome/browser/glic/browser_ui",
+       "//chrome/browser/glic/public:features",
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -61,6 +61,7 @@
+ #include "chrome/browser/dictation/features.h"
+ #include "chrome/browser/download/download_prefs.h"
+ #include "chrome/browser/download/download_stats.h"
++#include "chrome/browser/eg/links/eg_link_profile.h"
+ #include "chrome/browser/enterprise/data_protection/data_protection_clipboard_utils.h"
+ #include "chrome/browser/enterprise/isolated_mode/isolated_mode_settings_service_factory.h"
+ #include "chrome/browser/glic/browser_ui/glic_vector_icon_manager.h"
+@@ -2175,7 +2176,21 @@
+         }
+       }
+ 
+-      if (multiple_profiles_open_ || has_active_profiles) {
++      // EG (P2-09): the profile a link rule names for this link comes first.
++      const std::string eg_rule_profile_id =
++          eg::links::GetLinkRuleProfileId(params_.link_url);
++      if (!eg_rule_profile_id.empty()) {
++        std::stable_partition(
++            target_profiles_entries.begin(), target_profiles_entries.end(),
++            [&eg_rule_profile_id](ProfileAttributesEntry* entry) {
++              return entry->GetEgProfileId() == eg_rule_profile_id;
++            });
++      }
++
++      // EG (P2-09): list every other profile, not only open or recently
++      // active ones, so any link can be sent to any profile.
++      if (multiple_profiles_open_ || has_active_profiles ||
++          !target_profiles_entries.empty()) {
+         CHECK(!target_profiles_entries.empty(), base::NotFatalUntil::M163);
+         profiles::PlaceholderAvatarIconParams icon_params =
+             GetPlaceholderAvatarIconParamsVisibleAgainstColor(
+--- /dev/null
++++ b/chrome/browser/eg/links/BUILD.gn
+@@ -0,0 +1,51 @@
++# Copyright 2026 Electro Global. All rights reserved.
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# Xenon link rules (P2-09). "rules" is pure logic (no browser deps) so its
++# unit test runs without a browser; "links" reads Local State and profiles.
++source_set("rules") {
++  # Why the eg-profiles page: its link-rule editor saves only patterns that
++  # NormalizePattern() accepts.
++  visibility = [
++    ":*",
++    "//chrome/browser/eg/webui/profiles",
++  ]
++  sources = [
++    "eg_link_rules.cc",
++    "eg_link_rules.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [ "//url" ]
++}
++
++source_set("links") {
++  # Why: only chrome/browser code may depend on these EG internals.
++  visibility = [ "//chrome/browser/*" ]
++  sources = [
++    "eg_link_profile.cc",
++    "eg_link_profile.h",
++  ]
++  public_deps = [ "//base" ]
++  deps = [
++    ":rules",
++    "//chrome/browser:browser_process",
++    "//chrome/browser/eg/prefs",
++    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/profiles:profile_util",
++    "//components/prefs",
++    "//url",
++  ]
++}
++
++# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
++source_set("unit_tests") {
++  testonly = true
++  sources = [ "eg_link_rules_unittest.cc" ]
++  deps = [
++    ":rules",
++    "//base",
++    "//testing/gtest",
++    "//url",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/eg/links/eg_link_profile.cc
+@@ -0,0 +1,71 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/links/eg_link_profile.h"
++
++#include "base/command_line.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/eg/links/eg_link_rules.h"
++#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "components/prefs/pref_service.h"
++#include "url/gurl.h"
++
++namespace eg::links {
++
++GURL GetFirstWebUrl(const base::CommandLine& command_line) {
++  for (const base::CommandLine::StringType& arg : command_line.GetArgs()) {
++    // Why FilePath: it turns the native (wide on Windows) string into UTF-8
++    // the same way on every platform.
++    GURL url(base::FilePath(arg).AsUTF8Unsafe());
++    if (url.is_valid() && url.SchemeIsHTTPOrHTTPS()) {
++      return url;
++    }
++  }
++  return GURL();
++}
++
++std::string GetLinkRuleProfileId(const GURL& url) {
++  PrefService* local_state = g_browser_process->local_state();
++  if (!local_state || !url.is_valid()) {
++    return std::string();
++  }
++  return FindProfileIdForUrl(
++      ParseLinkRules(local_state->GetList(eg::pref_names::kLinkRules)), url);
++}
++
++base::FilePath GetOpenableProfilePath(const std::string& eg_profile_id) {
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  if (!profile_manager || eg_profile_id.empty()) {
++    return base::FilePath();
++  }
++  for (ProfileAttributesEntry* entry :
++       profile_manager->GetProfileAttributesStorage()
++           .GetAllProfilesAttributes()) {
++    if (entry->GetEgProfileId() != eg_profile_id) {
++      continue;
++    }
++    // Why: a locked, hidden or deleted profile can't take the link; the
++    // caller then falls back to the last-used profile instead of the picker.
++    if (entry->IsSigninRequired() || entry->IsOmitted() ||
++        IsProfileDirectoryMarkedForDeletion(entry->GetPath())) {
++      return base::FilePath();
++    }
++    return entry->GetPath();
++  }
++  return base::FilePath();
++}
++
++base::FilePath GetLinkRuleProfilePath(const base::CommandLine& command_line) {
++  GURL url = GetFirstWebUrl(command_line);
++  if (!url.is_valid()) {
++    return base::FilePath();
++  }
++  return GetOpenableProfilePath(GetLinkRuleProfileId(url));
++}
++
++}  // namespace eg::links
+--- /dev/null
++++ b/chrome/browser/eg/links/eg_link_profile.h
+@@ -0,0 +1,45 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) link rules, browser side (P2-09): reads Local State
++// eg.link_rules and finds the profile a link belongs to. Used by
++// GetStartupProfilePath() for links passed on the command line (cold start
++// and the process-singleton path) and by the "Open link as" context menu.
++
++#ifndef CHROME_BROWSER_EG_LINKS_EG_LINK_PROFILE_H_
++#define CHROME_BROWSER_EG_LINKS_EG_LINK_PROFILE_H_
++
++#include <string>
++
++#include "base/files/file_path.h"
++
++class GURL;
++
++namespace base {
++class CommandLine;
++}  // namespace base
++
++namespace eg::links {
++
++// Returns the first http or https URL among the loose arguments of
++// `command_line` (how Windows hands a link to the default browser), or an
++// empty GURL.
++GURL GetFirstWebUrl(const base::CommandLine& command_line);
++
++// Returns the eg_profile_id of the most specific enabled rule for `url`, or
++// an empty string. Reads Local State; empty when it isn't ready.
++std::string GetLinkRuleProfileId(const GURL& url);
++
++// Returns the folder of the profile with `eg_profile_id` if it can be opened
++// now (exists, not locked, not hidden, not being deleted), else empty.
++base::FilePath GetOpenableProfilePath(const std::string& eg_profile_id);
++
++// Both of the above for the first web URL on `command_line`: the profile
++// folder a rule sends the link to, or empty (then the caller keeps the
++// last-used profile, as Chromium does).
++base::FilePath GetLinkRuleProfilePath(const base::CommandLine& command_line);
++
++}  // namespace eg::links
++
++#endif  // CHROME_BROWSER_EG_LINKS_EG_LINK_PROFILE_H_
+--- /dev/null
++++ b/chrome/browser/eg/links/eg_link_rules.cc
+@@ -0,0 +1,146 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/links/eg_link_rules.h"
++
++#include <algorithm>
++#include <utility>
++
++#include "base/strings/strcat.h"
++#include "base/strings/string_util.h"
++#include "url/gurl.h"
++#include "url/url_util.h"
++
++namespace eg::links {
++
++namespace {
++
++inline constexpr std::string_view kWildcardPrefix = "*.";
++
++// A canonical host made of non-empty labels of [a-z0-9-_] (Unicode hosts
++// arrive here already turned into punycode by GURL).
++bool IsValidHost(std::string_view host) {
++  if (host.empty() || host.front() == '.' || host.back() == '.' ||
++      host.find("..") != std::string_view::npos) {
++    return false;
++  }
++  return std::all_of(host.begin(), host.end(), [](char c) {
++    return base::IsAsciiLower(c) || base::IsAsciiDigit(c) || c == '-' ||
++           c == '_' || c == '.';
++  });
++}
++
++int CountLabels(std::string_view host) {
++  return static_cast<int>(std::count(host.begin(), host.end(), '.')) + 1;
++}
++
++std::string_view StripTrailingDot(std::string_view host) {
++  if (!host.empty() && host.back() == '.') {
++    host.remove_suffix(1);
++  }
++  return host;
++}
++
++}  // namespace
++
++std::string NormalizePattern(std::string_view pattern) {
++  std::string_view trimmed = base::TrimWhitespaceASCII(pattern, base::TRIM_ALL);
++  bool wildcard = base::StartsWith(trimmed, kWildcardPrefix);
++  std::string_view raw_host =
++      wildcard ? trimmed.substr(kWildcardPrefix.size()) : trimmed;
++  // Why: GURL would read "a/b" or "a:1" as host "a"; a rule is a bare host.
++  if (raw_host.empty() ||
++      raw_host.find_first_of("/\\:?#@%* ") != std::string_view::npos) {
++    return std::string();
++  }
++  // Why GURL: it lowercases and turns a Unicode host into punycode, the form
++  // link hosts are matched in.
++  GURL url(base::StrCat({"http://", raw_host, "/"}));
++  if (!url.is_valid()) {
++    return std::string();
++  }
++  std::string canonical(url.host());
++  std::string_view host = StripTrailingDot(canonical);
++  if (!IsValidHost(host)) {
++    return std::string();
++  }
++  // Why: "*.10.0.0.1" means nothing; an exact IP rule may stay.
++  if (wildcard && url::HostIsIPAddress(host)) {
++    return std::string();
++  }
++  return wildcard ? base::StrCat({kWildcardPrefix, host}) : std::string(host);
++}
++
++std::vector<LinkRule> ParseLinkRules(const base::ListValue& list) {
++  std::vector<LinkRule> rules;
++  for (const base::Value& value : list) {
++    if (rules.size() >= kMaxLinkRules) {
++      break;
++    }
++    const base::DictValue* dict = value.GetIfDict();
++    if (!dict) {
++      continue;
++    }
++    const std::string* pattern = dict->FindString(kRulePatternKey);
++    const std::string* profile_id = dict->FindString(kRuleProfileIdKey);
++    if (!pattern || !profile_id || profile_id->empty()) {
++      continue;
++    }
++    LinkRule rule;
++    rule.pattern = NormalizePattern(*pattern);
++    if (rule.pattern.empty()) {
++      continue;
++    }
++    rule.eg_profile_id = *profile_id;
++    if (const std::string* id = dict->FindString(kRuleIdKey)) {
++      rule.id = *id;
++    }
++    // Why default true: a rule written without the flag was meant to work.
++    rule.enabled = dict->FindBool(kRuleEnabledKey).value_or(true);
++    rules.push_back(std::move(rule));
++  }
++  return rules;
++}
++
++int MatchScore(std::string_view pattern, std::string_view host) {
++  if (pattern.empty() || host.empty()) {
++    return 0;
++  }
++  if (base::StartsWith(pattern, kWildcardPrefix)) {
++    std::string_view domain = pattern.substr(kWildcardPrefix.size());
++    // Why the apex matches too: "*.electroglobal.in" is read by people as
++    // "electroglobal.in and everything under it".
++    bool matches = host == domain ||
++                   (host.size() > domain.size() &&
++                    base::EndsWith(host, domain) &&
++                    host[host.size() - domain.size() - 1] == '.');
++    return matches ? CountLabels(domain) * 2 : 0;
++  }
++  return host == pattern ? CountLabels(pattern) * 2 + 1 : 0;
++}
++
++std::string FindProfileIdForUrl(const std::vector<LinkRule>& rules,
++                                const GURL& url) {
++  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
++    return std::string();
++  }
++  std::string host = base::ToLowerASCII(url.host());
++  std::string_view host_view = StripTrailingDot(host);
++  const LinkRule* best = nullptr;
++  int best_score = 0;
++  for (const LinkRule& rule : rules) {
++    if (!rule.enabled) {
++      continue;
++    }
++    int score = MatchScore(rule.pattern, host_view);
++    // Why strictly greater: on a tie the earlier rule in the list wins.
++    if (score > best_score) {
++      best = &rule;
++      best_score = score;
++    }
++  }
++  return best ? best->eg_profile_id : std::string();
++}
++
++}  // namespace eg::links
+--- /dev/null
++++ b/chrome/browser/eg/links/eg_link_rules.h
+@@ -0,0 +1,63 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Xenon (EG) link rules (P2-09, DM7): a rule maps a domain pattern to a
++// profile, so a link opened from another app lands in the right profile.
++// Pure logic only (no prefs service, no profiles), so it is unit tested
++// without a browser. LinkRule fields: docs/architecture.md section 4.1.
++
++#ifndef CHROME_BROWSER_EG_LINKS_EG_LINK_RULES_H_
++#define CHROME_BROWSER_EG_LINKS_EG_LINK_RULES_H_
++
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/values.h"
++
++class GURL;
++
++namespace eg::links {
++
++// Architecture section 4.1: at most 200 rules; extra entries are ignored.
++inline constexpr size_t kMaxLinkRules = 200;
++
++// Keys of one LinkRule dict inside Local State eg.link_rules.
++inline constexpr char kRuleIdKey[] = "id";
++inline constexpr char kRulePatternKey[] = "pattern";
++inline constexpr char kRuleProfileIdKey[] = "eg_profile_id";
++inline constexpr char kRuleEnabledKey[] = "enabled";
++inline constexpr char kRuleCreatedAtKey[] = "created_at";
++
++struct LinkRule {
++  std::string id;
++  // Normalized: lowercase, no trailing dot. Either "host.example" (that host
++  // only) or "*.host.example" (that host and every subdomain).
++  std::string pattern;
++  std::string eg_profile_id;
++  bool enabled = true;
++};
++
++// Lowercases `pattern`, drops one trailing dot and checks its shape. Returns
++// an empty string for a pattern that can't be a host rule (a scheme, a path,
++// a port, a bare "*", a "*" anywhere but a leading "*.").
++std::string NormalizePattern(std::string_view pattern);
++
++// Reads the eg.link_rules list. Skips entries that are not dicts, have an
++// invalid pattern or no profile id. Keeps list order (first wins a tie).
++std::vector<LinkRule> ParseLinkRules(const base::ListValue& list);
++
++// Returns how specific `pattern` is for `host` (both normalized), or 0 when
++// it doesn't match. More labels score higher; for the same labels an exact
++// host beats a wildcard, so "mail.google.com" beats "*.mail.google.com".
++int MatchScore(std::string_view pattern, std::string_view host);
++
++// Returns the eg_profile_id of the most specific enabled rule matching the
++// host of `url`, or an empty string. Only http and https links match.
++std::string FindProfileIdForUrl(const std::vector<LinkRule>& rules,
++                                const GURL& url);
++
++}  // namespace eg::links
++
++#endif  // CHROME_BROWSER_EG_LINKS_EG_LINK_RULES_H_
+--- /dev/null
++++ b/chrome/browser/eg/links/eg_link_rules_unittest.cc
+@@ -0,0 +1,140 @@
++// Copyright 2026 Electro Global. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/eg/links/eg_link_rules.h"
++
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/values.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "url/gurl.h"
++
++namespace eg::links {
++
++namespace {
++
++base::DictValue Rule(const std::string& pattern,
++                       const std::string& profile_id,
++                       bool enabled = true) {
++  base::DictValue dict;
++  dict.Set(kRuleIdKey, "rule-" + pattern);
++  dict.Set(kRulePatternKey, pattern);
++  dict.Set(kRuleProfileIdKey, profile_id);
++  dict.Set(kRuleEnabledKey, enabled);
++  return dict;
++}
++
++}  // namespace
++
++TEST(EgLinkRulesTest, NormalizePattern) {
++  EXPECT_EQ("mail.google.com", NormalizePattern(" Mail.Google.COM. "));
++  EXPECT_EQ("*.electroglobal.in", NormalizePattern("*.ElectroGlobal.in"));
++  EXPECT_EQ("", NormalizePattern(""));
++  EXPECT_EQ("", NormalizePattern("*"));
++  EXPECT_EQ("", NormalizePattern("*."));
++  EXPECT_EQ("", NormalizePattern("https://mail.google.com"));
++  EXPECT_EQ("", NormalizePattern("mail.google.com/inbox"));
++  EXPECT_EQ("", NormalizePattern("mail.google.com:443"));
++  EXPECT_EQ("", NormalizePattern("mail.*.com"));
++  EXPECT_EQ("", NormalizePattern("a..b"));
++  EXPECT_EQ("", NormalizePattern("*.mail.google.com:443"));
++}
++
++TEST(EgLinkRulesTest, NormalizePatternUnicodeAndIp) {
++  EXPECT_EQ("xn--bcher-kva.example", NormalizePattern("B\u00fccher.example"));
++  EXPECT_EQ("*.xn--bcher-kva.example",
++            NormalizePattern("*.b\u00fccher.example"));
++  EXPECT_EQ("192.168.0.1", NormalizePattern("192.168.0.1"));
++  EXPECT_EQ("", NormalizePattern("*.192.168.0.1"));
++  EXPECT_EQ("", NormalizePattern("*.0.1"));
++}
++
++TEST(EgLinkRulesTest, ParseSkipsBadEntries) {
++  base::ListValue list;
++  list.Append(Rule("mail.google.com", "p1"));
++  list.Append("not a dict");
++  list.Append(Rule("https://bad", "p2"));
++  list.Append(Rule("ok.example", ""));
++  base::DictValue no_enabled;
++  no_enabled.Set(kRulePatternKey, "*.example.org");
++  no_enabled.Set(kRuleProfileIdKey, "p3");
++  list.Append(std::move(no_enabled));
++
++  std::vector<LinkRule> rules = ParseLinkRules(list);
++  ASSERT_EQ(2u, rules.size());
++  EXPECT_EQ("mail.google.com", rules[0].pattern);
++  EXPECT_EQ("p1", rules[0].eg_profile_id);
++  EXPECT_EQ("*.example.org", rules[1].pattern);
++  EXPECT_TRUE(rules[1].enabled);
++}
++
++TEST(EgLinkRulesTest, ParseCapsAt200) {
++  base::ListValue list;
++  for (int i = 0; i < 250; ++i) {
++    list.Append(Rule("h" + std::to_string(i) + ".example", "p"));
++  }
++  EXPECT_EQ(kMaxLinkRules, ParseLinkRules(list).size());
++}
++
++TEST(EgLinkRulesTest, MatchScore) {
++  EXPECT_GT(MatchScore("*.electroglobal.in", "a.electroglobal.in"), 0);
++  EXPECT_GT(MatchScore("*.electroglobal.in", "a.b.electroglobal.in"), 0);
++  EXPECT_GT(MatchScore("*.electroglobal.in", "electroglobal.in"), 0);
++  EXPECT_EQ(0, MatchScore("*.electroglobal.in", "notelectroglobal.in"));
++  EXPECT_EQ(0, MatchScore("*.electroglobal.in", "electroglobal.in.evil.com"));
++  EXPECT_GT(MatchScore("mail.google.com", "mail.google.com"), 0);
++  EXPECT_EQ(0, MatchScore("mail.google.com", "x.mail.google.com"));
++  EXPECT_GT(MatchScore("mail.google.com", "mail.google.com"),
++            MatchScore("*.mail.google.com", "mail.google.com"));
++  EXPECT_GT(MatchScore("*.mail.google.com", "a.mail.google.com"),
++            MatchScore("*.google.com", "a.mail.google.com"));
++}
++
++TEST(EgLinkRulesTest, MostSpecificWins) {
++  base::ListValue list;
++  list.Append(Rule("*.google.com", "personal"));
++  list.Append(Rule("mail.google.com", "office"));
++  list.Append(Rule("*.electroglobal.in", "office"));
++  std::vector<LinkRule> rules = ParseLinkRules(list);
++
++  EXPECT_EQ("office", FindProfileIdForUrl(
++                          rules, GURL("https://mail.google.com/mail/u/0")));
++  EXPECT_EQ("personal",
++            FindProfileIdForUrl(rules, GURL("https://docs.google.com/")));
++  EXPECT_EQ("office", FindProfileIdForUrl(
++                          rules, GURL("https://crm.electroglobal.in/x?y=1")));
++  EXPECT_EQ("office",
++            FindProfileIdForUrl(rules, GURL("http://ELECTROGLOBAL.in./")));
++  EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("https://xenon.test/")));
++
++  base::ListValue unicode;
++  unicode.Append(Rule("*.b\u00fccher.example", "books"));
++  EXPECT_EQ("books",
++            FindProfileIdForUrl(ParseLinkRules(unicode),
++                                GURL("https://www.b\u00fccher.example/")));
++}
++
++TEST(EgLinkRulesTest, DisabledAndNonWebIgnored) {
++  base::ListValue list;
++  list.Append(Rule("mail.google.com", "office", /*enabled=*/false));
++  list.Append(Rule("*.xenon.test", "p"));
++  std::vector<LinkRule> rules = ParseLinkRules(list);
++
++  EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("https://mail.google.com/")));
++  EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("ftp://a.xenon.test/")));
++  EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("file:///C:/a.html")));
++  EXPECT_EQ("", FindProfileIdForUrl(rules, GURL("not a url")));
++}
++
++TEST(EgLinkRulesTest, TieGoesToFirstRule) {
++  base::ListValue list;
++  list.Append(Rule("*.xenon.test", "first"));
++  list.Append(Rule("*.xenon.test", "second"));
++  EXPECT_EQ("first", FindProfileIdForUrl(ParseLinkRules(list),
++                                         GURL("https://a.xenon.test/")));
++}
++
++}  // namespace eg::links

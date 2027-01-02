@@ -1,0 +1,126 @@
+// Copyright 2026 Electro Global. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// chrome://eg-account (P4-14, P4-15; docs/architecture.md section 5.1).
+// Same module as eg_pages.mojom; its own file so the account page never
+// edits the shared one (build 5 decision B5-D6).
+// Rule W2: the page makes one GetPageData() call on load; later changes
+// arrive as OnPageDataChanged().
+
+module eg.mojom;
+
+import "mojo/public/mojom/base/big_buffer.mojom";
+import "mojo/public/mojom/base/time.mojom";
+
+// Whether the eg-sync server can be used.
+enum SyncServerState {
+  // eg.sync.server_url is empty or still the placeholder host (Q3).
+  kNotSetUp,
+  // Set, but GET /health failed or timed out.
+  kUnreachable,
+  // GET /health answered {status: "ok"}.
+  kReady,
+};
+
+// What an account call ended with (eg-sync errors, architecture 5.2).
+enum AccountResult {
+  kOk,
+  kServerNotSetUp,
+  kUnreachable,
+  // 401: wrong email, passphrase or recovery key (the server never says
+  // which).
+  kWrongCredentials,
+  // 429: try again later.
+  kRateLimited,
+  // 403 on register: bad invite.
+  kBadInvite,
+  // This build has no account service yet.
+  kNotAvailable,
+  kFailed,
+};
+
+// GET /v1/devices row.
+struct AccountDevice {
+  string id;
+  string name;
+  string platform;
+  mojo_base.mojom.JSTime last_seen;
+  // True for this PC.
+  bool current;
+};
+
+struct AccountPageData {
+  SyncServerState server_state;
+  // Origin of eg.sync.server_url, for display; empty when not set up.
+  string server_origin;
+  bool signed_in;
+  string email;
+  // This profile's eg.sync.enabled_types ("passwords", "bookmarks",
+  // "settings", "link_rules").
+  array<string> enabled_types;
+  // Empty unless signed in and the server answered.
+  array<AccountDevice> devices;
+};
+
+// What BackUpNow() and RestoreBackup() ended with.
+enum BackupResult {
+  kOk,
+  // The Windows sign-in check was cancelled or failed.
+  kReauthFailed,
+  kPassphraseTooShort,
+  kNotEgbak,
+  kUnsupportedVersion,
+  kTooLarge,
+  kWrongPassphraseOrDamaged,
+  kFailed,
+  // Another backup or restore is running.
+  kBusy,
+};
+
+interface AccountPageHandlerFactory {
+  CreateAccountPageHandler(pending_remote<AccountPage> page,
+                           pending_receiver<AccountPageHandler> handler);
+};
+
+// Browser side of chrome://eg-account.
+interface AccountPageHandler {
+  // The one call on load. Checks the server once (5 s timeout).
+  GetPageData() => (AccountPageData data);
+  // The "Try again" button of the not-reachable state.
+  CheckServer() => (SyncServerState state);
+  // Main action: log in with email and passphrase.
+  LogIn(string email, string passphrase) => (AccountResult result);
+  // Sign-up with an invite. `recovery_words` (24) are shown once, on success
+  // only.
+  Register(string email, string invite, string passphrase)
+      => (AccountResult result, array<string> recovery_words);
+  // Sets a new passphrase with the 24-word recovery key.
+  Recover(string email, string recovery_key, string new_passphrase)
+      => (AccountResult result);
+  LogOut() => ();
+  // Replaces this profile's eg.sync.enabled_types. False (nothing saved) if
+  // a type is unknown.
+  SetEnabledTypes(array<string> types) => (bool success);
+  // Signs another device out (DELETE /v1/devices/{id}).
+  RevokeDevice(string device_id) => (AccountResult result);
+  // Main action of the backup card: asks for Windows sign-in, then writes
+  // every profile's passwords and Xenon settings into one encrypted .egbak.
+  // The page saves `file` (already encrypted) under `file_name`.
+  // BigBuffer: a file of up to 64 MiB goes through shared memory instead of
+  // one huge message.
+  BackUpNow(string passphrase)
+      => (BackupResult result, mojo_base.mojom.BigBuffer file,
+          string file_name);
+  // Restores a .egbak after the same Windows sign-in check: profiles are
+  // matched by eg_profile_id; a profile not on this PC is created. Counts
+  // are what was written.
+  RestoreBackup(mojo_base.mojom.BigBuffer file, string passphrase)
+      => (BackupResult result, uint32 profiles, uint32 passwords);
+};
+
+// Page side of chrome://eg-account.
+interface AccountPage {
+  // Sign-in state, the server state or the synced types changed.
+  OnPageDataChanged(AccountPageData data);
+};

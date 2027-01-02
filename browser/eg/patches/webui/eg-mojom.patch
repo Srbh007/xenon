@@ -10,7 +10,7 @@
      "//chrome/browser/ui/webui/accessibility",
 --- /dev/null
 +++ b/chrome/browser/eg/webui/BUILD.gn
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,52 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -23,15 +23,56 @@
 +  public_deps = [ "//mojo/public/mojom/base" ]
 +  webui_module_path = "/"
 +}
++
++# The registry of every chrome://eg-* page (build 5 decision B5-D5). Chromium
++# reaches it from chrome/browser/ui/webui:configs and chrome/browser:core
++# (webui/eg-webui-host.patch); each page is its own folder and target here.
++source_set("host") {
++  # Why: only the two Chromium callers and EG code may depend on it.
++  visibility = [
++    "//chrome/browser:core",
++    "//chrome/browser/eg/*",
++    "//chrome/browser/ui/webui:configs",
++  ]
++  sources = [
++    "eg_webui_configs.cc",
++    "eg_webui_configs.h",
++  ]
++  public_deps = [ "//mojo/public/cpp/bindings" ]
++  deps = [
++    ":hosts",
++    ":mojo_bindings",
++    "//content/public/browser",
++
++    # EG-PAGES dep: one line per page.
++    "//chrome/browser/eg/webui/account",
++    "//chrome/browser/eg/webui/memory",
++    "//chrome/browser/eg/webui/profiles",
++    "//chrome/browser/eg/webui/shields",
++    "//chrome/browser/eg/webui/welcome",
++  ]
++}
++
++# The host names alone, for page targets (a page can't depend on :host,
++# which depends on every page).
++source_set("hosts") {
++  # Why startup: it opens chrome://eg-welcome on first run (P2-15).
++  visibility = [
++    "//chrome/browser/eg/*",
++    "//chrome/browser/ui/startup:impl",
++  ]
++  sources = [ "eg_webui_hosts.h" ]
++}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/eg_pages.mojom
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,316 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +// Mojo interfaces for the Phase 2 EG pages (docs/architecture.md section 5.1):
-+// chrome://eg-profiles, chrome://eg-welcome and chrome://settings/eg.
++// chrome://eg-profiles, chrome://eg-welcome, chrome://settings/eg (Phase 2),
++// chrome://eg-memory and chrome://eg-shields (P3-17).
 +// Rule W2: each page makes one Get*() call on load; later changes arrive as
 +// events on its Page interface, never by polling.
 +
@@ -58,6 +99,9 @@
 +  string default_search;
 +  // True for the profile that owns this page.
 +  bool is_current;
++  // True for a temporary profile (P5-06): its data is deleted when its last
++  // window closes.
++  bool is_temporary;
 +};
 +
 +// LinkRule (architecture section 4.1).
@@ -74,6 +118,9 @@
 +struct ProfilesPageData {
 +  array<ProfileInfo> profiles;
 +  array<LinkRule> link_rules;
++  // P5-05: this PC has Windows Hello or a Windows password, so a profile
++  // can be locked. False: the lock switches are off and explain why.
++  bool can_lock;
 +};
 +
 +interface ProfilesPageHandlerFactory {
@@ -87,12 +134,22 @@
 +  GetPageData() => (ProfilesPageData data);
 +  // Main action: opens (or focuses) a window of that profile.
 +  OpenProfile(string eg_profile_id);
-+  // Saves colour, group, icon, lock, startup and search. The id and name in
-+  // `info` pick the profile and are not changed; is_current is ignored.
++  // Saves colour, group, icon, startup and search. The id and name in
++  // `info` pick the profile and are not changed; is_current, is_temporary
++  // and lock_with_hello are ignored (the lock changes only through
++  // SetLockWithHello).
 +  UpdateProfile(ProfileInfo info) => (bool success);
 +  // Replaces every link rule (at most 200). False if any rule is invalid;
 +  // then nothing is saved.
 +  SetLinkRules(array<LinkRule> rules) => (bool success);
++  // P5-06: creates a temporary profile and opens its window. False when it
++  // could not be created.
++  CreateTemporaryProfile() => (bool success);
++  // P5-05: turns the Windows Hello lock of a profile on or off. Turning it
++  // off works only for the profile that owns this page (already unlocked),
++  // so one profile's page can't unlock another. False, nothing changed,
++  // otherwise or for an unknown id.
++  SetLockWithHello(string eg_profile_id, bool locked) => (bool success);
 +};
 +
 +// Page side of chrome://eg-profiles.
@@ -119,11 +176,19 @@
 +interface WelcomePageHandler {
 +  // The one call on load.
 +  GetChromeProfiles() => (array<ChromeProfileSource> sources);
++  // Opens a file picker for the password CSV that Chrome exports for
++  // `source_id` (Chrome encrypts its own store). Replies with the chosen
++  // file's name without its folder, or empty when none is chosen. The browser
++  // keeps the path; ImportChromeProfiles() imports it with that profile.
++  ChoosePasswordsCsv(string source_id) => (string file_name);
 +  // Main action: imports each chosen Chrome profile into a new Xenon profile.
 +  // Progress arrives on WelcomePage.
 +  ImportChromeProfiles(array<string> source_ids);
-+  // Marks onboarding done so the page is not shown again.
-+  FinishWelcome();
++  // Marks onboarding done so the page is not shown again, in this profile
++  // and in the profiles this page imported, and stores the "Use Xenon's
++  // online services" choice (helium.services.user_consented) in each.
++  // Replies when saved, so the page can navigate away.
++  FinishWelcome(bool use_online_services) => ();
 +};
 +
 +// Page side of chrome://eg-welcome.
@@ -189,4 +254,131 @@
 +interface SettingsEgPage {
 +  // The look changed in another window or profile.
 +  OnThemeSettingsChanged(ThemeSettings settings);
++};
++
++// ---- chrome://eg-memory (P3-17) --------------------------------------------
++
++// Memory of one open profile. Renderer memory is counted for the profile
++// that owns the renderer; an incognito window counts for its parent profile.
++struct ProfileMemory {
++  string eg_profile_id;
++  string name;
++  // "#RRGGBB"; empty when the profile has no EG colour.
++  string color;
++  // Private memory footprint of the profile's renderers, in MB.
++  uint32 memory_mb;
++  uint32 tab_count;
++  uint32 sleeping_tab_count;
++  // True for the profile that owns this page.
++  bool is_current;
++};
++
++// A sleeping (discarded) tab (TabSleepState, architecture section 4.1).
++struct SleepingTab {
++  string eg_profile_id;
++  string title;
++  // Host only, for display; never the full URL.
++  string host;
++};
++
++struct MemoryPageData {
++  // Every browser process (browser, GPU, renderers, utilities), in MB.
++  uint32 total_mb;
++  // eg.memory.budget_mb; 0 while the pref is not registered yet.
++  uint32 budget_mb;
++  // eg.memory.budget_enabled.
++  bool budget_enabled;
++  // False when memory metrics were not available; the MB fields are 0 then.
++  bool metrics_available;
++  array<ProfileMemory> profiles;
++  array<SleepingTab> sleeping_tabs;
++};
++
++interface MemoryPageHandlerFactory {
++  CreateMemoryPageHandler(pending_remote<MemoryPage> page,
++                          pending_receiver<MemoryPageHandler> handler);
++};
++
++// Browser side of chrome://eg-memory.
++interface MemoryPageHandler {
++  // The one call on load.
++  GetPageData() => (MemoryPageData data);
++  // Main action: puts every background tab that may sleep to sleep (never
++  // the active, pinned, audible or capturing tab). Returns how many slept;
++  // fresh numbers follow on MemoryPage.OnPageDataChanged.
++  FreeMemoryNow() => (uint32 tabs_slept);
++};
++
++// Page side of chrome://eg-memory.
++interface MemoryPage {
++  // New numbers. The browser pushes them after each memory check (about
++  // every 30 s, or every 10 s without the RAM budget policy) and after
++  // FreeMemoryNow(); the page never polls.
++  OnPageDataChanged(MemoryPageData data);
++};
++
++// ---- chrome://eg-shields (P3-17) -------------------------------------------
++
++// Values match the ShieldsSiteSetting.mode pref strings.
++enum ShieldsMode {
++  kStandard,
++  kStrict,
++  kOff,
++};
++
++// ShieldsSiteSetting (architecture section 4.1) plus its blocked count.
++struct ShieldsSite {
++  // Serialized origin, for example "https://electroglobal.in".
++  string origin;
++  ShieldsMode mode;
++  // Requests blocked on this site since the browser started.
++  uint32 blocked_count;
++  // Milliseconds since the Unix epoch; 0 when unknown.
++  double updated_at_ms;
++};
++
++// FilterList (architecture section 4.1) as the page shows it.
++struct FilterListInfo {
++  string id;
++  bool enabled;
++  uint32 size_kb;
++  // Milliseconds since the Unix epoch; 0 when never downloaded.
++  double last_updated_ms;
++};
++
++struct ShieldsPageData {
++  // eg.shields.enabled for this profile.
++  bool enabled;
++  // False until the network blocker reports counts; the counts are 0 then.
++  bool counts_available;
++  // Requests blocked in this profile since the browser started.
++  uint32 blocked_total;
++  // Sites with their own mode, newest change first.
++  array<ShieldsSite> sites;
++  array<FilterListInfo> filter_lists;
++  // eg.filters.update_hours.
++  uint32 update_hours;
++};
++
++interface ShieldsPageHandlerFactory {
++  CreateShieldsPageHandler(pending_remote<ShieldsPage> page,
++                           pending_receiver<ShieldsPageHandler> handler);
++};
++
++// Browser side of chrome://eg-shields.
++interface ShieldsPageHandler {
++  // The one call on load.
++  GetPageData() => (ShieldsPageData data);
++  // Main action: sets the Shields mode of one site. kStandard removes the
++  // site's entry (a missing origin means standard). False, and nothing
++  // saved, when `origin` is not an http or https origin.
++  SetSiteMode(string origin, ShieldsMode mode) => (bool success);
++  // Turns Shields on or off for the whole profile.
++  SetShieldsEnabled(bool enabled);
++};
++
++// Page side of chrome://eg-shields.
++interface ShieldsPage {
++  // A pref the page shows changed (in this or another window).
++  OnPageDataChanged(ShieldsPageData data);
 +};

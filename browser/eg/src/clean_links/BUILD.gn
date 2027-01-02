@@ -1,0 +1,35 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon clean links (P5-02, DM8): strips tracking parameters from copied
+# links. Used by the omnibox copy path and the "Copy link address" menu item.
+source_set("clean_links") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_clean_links.cc",
+    "eg_clean_links.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser/eg/prefs",
+    "//components/prefs",
+    "//url",
+  ]
+}
+
+# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_clean_links_unittest.cc" ]
+  deps = [
+    ":clean_links",
+    "//base",
+    "//chrome/browser/eg/prefs",
+    "//components/prefs",
+    "//components/prefs:test_support",
+    "//testing/gtest",
+    "//url",
+  ]
+}

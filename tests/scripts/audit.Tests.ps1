@@ -4,7 +4,11 @@
 Describe 'audit quick' {
     $dir = Join-Path $RepoRoot 'audits'
     $before = @(Get-ChildItem $dir -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-    $r = Invoke-Script (Join-Path $RepoRoot 'scripts\audit.ps1') @('-Level', 'quick')
+    # Why: with EG_EXE set, audit would run the browser tests and this case is about the code checks.
+    $oldExe = $env:EG_EXE
+    $env:EG_EXE = $null
+    try { $r = Invoke-Script (Join-Path $RepoRoot 'scripts\audit.ps1') @('-Level', 'quick') }
+    finally { $env:EG_EXE = $oldExe }
     $new = @(Get-ChildItem $dir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.FullName })
 
     It 'exits 0' { if ($r.Code -ne 0) { Write-Host $r.Text }; $r.Code | Should Be 0 }

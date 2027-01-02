@@ -1,0 +1,51 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# Xenon link rules (P2-09). "rules" is pure logic (no browser deps) so its
+# unit test runs without a browser; "links" reads Local State and profiles.
+source_set("rules") {
+  # Why the eg-profiles page: its link-rule editor saves only patterns that
+  # NormalizePattern() accepts.
+  visibility = [
+    ":*",
+    "//chrome/browser/eg/webui/profiles",
+  ]
+  sources = [
+    "eg_link_rules.cc",
+    "eg_link_rules.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [ "//url" ]
+}
+
+source_set("links") {
+  # Why: only chrome/browser code may depend on these EG internals.
+  visibility = [ "//chrome/browser/*" ]
+  sources = [
+    "eg_link_profile.cc",
+    "eg_link_profile.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    ":rules",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_util",
+    "//components/prefs",
+    "//url",
+  ]
+}
+
+# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "eg_link_rules_unittest.cc" ]
+  deps = [
+    ":rules",
+    "//base",
+    "//testing/gtest",
+    "//url",
+  ]
+}

@@ -1,0 +1,114 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+import("//mojo/public/tools/bindings/mojom.gni")
+
+# chrome://eg-account (P4-14) and the .egbak backup (P4-15), in the page
+# pattern of //chrome/browser/eg/webui/profiles: this folder holds the
+# controller, its config, the Mojo handler and the backup code; resources/
+# holds the TypeScript + Lit page built by build_webui().
+
+# Why its own mojom file: the account page never edits the shared
+# eg_pages.mojom (build 5 decision B5-D6). Same module, eg.mojom.
+mojom("mojo_bindings") {
+  sources = [ "eg_account.mojom" ]
+  public_deps = [ "//mojo/public/mojom/base" ]
+  webui_module_path = "/"
+}
+
+# The account interface EgAccountService (sync/eg-account-service.patch)
+# implements; no browser deps, so the service can depend on it.
+source_set("backend") {
+  visibility = [ "//chrome/browser/eg/*" ]
+  sources = [
+    "eg_account_backend.cc",
+    "eg_account_backend.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
+# The .egbak file format and the checks on what it restores: pure, so the
+# unit tests need no browser.
+source_set("egbak_format") {
+  visibility = [ ":*" ]
+  sources = [
+    "egbak_format.cc",
+    "egbak_format.h",
+    "egbak_validate.cc",
+    "egbak_validate.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser/eg/prefs",
+    "//third_party/boringssl",
+    "//url",
+  ]
+}
+
+source_set("account") {
+  # Why: only the registry (//chrome/browser/eg/webui:host) creates pages.
+  visibility = [ "//chrome/browser/eg/webui:host" ]
+  sources = [
+    "eg_account_page_handler.cc",
+    "eg_account_page_handler.h",
+    "eg_account_ui.cc",
+    "eg_account_ui.h",
+    "eg_backup_job.cc",
+    "eg_backup_job.h",
+    "eg_sync_server_probe.cc",
+    "eg_sync_server_probe.h",
+  ]
+  public_deps = [
+    ":backend",
+    ":egbak_format",
+    ":mojo_bindings",
+    "//base",
+    "//components/prefs",
+    "//content/public/browser",
+    "//mojo/public/cpp/base",
+    "//mojo/public/cpp/bindings",
+    "//ui/webui",
+    "//url",
+  ]
+  deps = [
+    "//chrome/browser:browser_process",
+    "//chrome/browser/eg/prefs",
+    "//chrome/browser/eg/profile_id",
+    "//chrome/browser/eg/webui:hosts",
+    "//chrome/browser/eg/webui/account/resources:resources",
+    "//chrome/browser/eg/webui/shared",
+    "//chrome/browser/password_manager/factories",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles:profile_util",
+    "//chrome/browser/profiles/keep_alive",
+    "//chrome/common:constants",
+    "//components/keyed_service/core",
+    "//components/password_manager/core/browser:password_form",
+    "//components/password_manager/core/browser:password_string",
+    "//components/password_manager/core/browser/password_store:password_store_interface",
+    "//net",
+    "//net/traffic_annotation",
+    "//services/network/public/cpp",
+  ]
+  if (is_win) {
+    # Why the header target only: :impl is already linked into the browser,
+    # and depending on it from a WebUI page risks a dependency cycle.
+    deps += [ "//chrome/browser/device_reauth" ]
+  }
+}
+
+# Linked into //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "egbak_format_unittest.cc",
+    "egbak_validate_unittest.cc",
+  ]
+  deps = [
+    ":egbak_format",
+    "//base",
+    "//testing/gtest",
+  ]
+}

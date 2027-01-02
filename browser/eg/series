@@ -6,7 +6,7 @@ core/elevation-service-rebrand.patch
 core/secure-dns-default.patch
 # Our Helium->Xenon rule makes name substitution rewrite the onboarding .grdp with an <?xml?> line first; the onboarding i18n tool assumed <grit-part> was node 0.
 core/onboarding-i18n-xml-declaration.patch
-# Phase 2 wave 1 (P2-04, P2-06). P2-07 needs no patch: Windows OS re-auth before view, copy and export is on by default in 159.
+# Phase 2 wave 1 (P2-04, P2-06). P2-07: Windows OS re-auth before view, copy and export is on by default in 159; passwords/reauth-defaults.patch (build 5 lane 7) now turns on fill-on-account-select.
 passwords/password-defaults.patch
 passwords/autofill-defaults.patch
 # P2-04b: Helium's remove-autofill.patch stays (reorder-settings-menu.patch builds on it); this re-adds the Autofill and passwords section on top.
@@ -21,3 +21,166 @@ ui/theme-tokens.patch
 # browser/eg/rust/crates.lock via scripts/vendor-eg-crates.ps1), then Brave's adblock-cxx binding.
 shields/rust-crates.patch
 shields/adblock-cxx.patch
+# Build 4 lane 2 (P3-03..P3-05, P3-15): EgAdblockEngine, the list updater and the browser-wide
+# EgAdblockService (created at startup; blocks nothing until P3-06). Their sources are named in
+# shields/BUILD.gn (shipped by adblock-cxx.patch); the P3 prefs are in core/eg-prefs.patch.
+shields/adblock-engine.patch
+shields/filter-list-updater.patch
+shields/adblock-service.patch
+# Build 4 lane 3 (P2-08, P2-13, P2-11). P2-08: profile colour tints the frame and tab strip (Material
+# palette from EgProfileMeta.color) and the name shows in a pill of that colour in every window.
+# P2-13 needs no patch: the default engine is already per profile (TemplateURLService, profile prefs)
+# and Helium's list has Google and Bing. P2-11 needs no patch: TabRestoreServiceHelper::kMaxEntries
+# is 25 (tabs, windows, groups) and the saved page state carries the scroll position.
+profiles/profile-color-titlebar.patch
+# Build 4 lane 4 (P2-09, P2-10). link-rules sends command-line links to the profile a rule in
+# Local State eg.link_rules names, and fills "Open link as"; startup-set opens open_at_startup
+# profiles. startup-set's hunks sit next to link-rules' lines, so keep this order.
+profiles/link-rules.patch
+profiles/startup-set.patch
+# Build 5 lane 2 (B5-D5, P2-14). eg-webui-host: the one registry of chrome://eg-* pages
+# (chrome/browser/eg/webui/eg_webui_configs.cc) called from RegisterChromeWebUIConfigs() and
+# PopulateChromeWebUIFrameBinders(), the shared tokens.css/global.css pak, the pak list
+# (eg_webui_paks.gni) and resource_ids for all five pages. eg-profiles-page: chrome://eg-profiles.
+# eg-webui-host also owns every EG dep of //chrome/browser:core in one hunk (build 5 join), including
+# //chrome/browser/eg/profile_lock:unlock and //chrome/browser/eg/shields/net, whose BUILD.gn files
+# come from profiles/profile-lock.patch (lane 17) and shields/request-proxy.patch (lane 8): those two
+# must stay in this series while eg-webui-host lists them, or gn gen fails on a missing target.
+webui/eg-webui-host.patch
+webui/eg-profiles-page.patch
+# Build 5 lane 17 (P5-05, P5-06). profile-lock: a profile with EgProfileMeta.lock_with_hello asks for
+# Windows Hello / the Windows password before its first window opens (profile_window.cc) and never opens
+# by itself at startup (startup_browser_creator.cc). temp-profile: eg::temp_profile on Chromium's
+# ephemeral profiles, deleted when the last window closes. Keep this order (shared profiles/BUILD.gn hunk).
+profiles/profile-lock.patch
+profiles/temp-profile.patch
+# Build 5 lane 3 (P2-15): chrome://eg-welcome first-run page ("Import from Chrome"), registered
+# through the EG WebUI registry (webui host, lane 2). Helium's onboarding-page.patch stays applied
+# (series-remove.txt says why); this patch points its first-run redirect at chrome://eg-welcome.
+webui/eg-welcome-page.patch
+# Build 5 lane 4 (P2-16): chrome://settings/eg, the Xenon section (links to the EG pages) and
+# Appearance (eg.theme.mode, accent, density, radius, font_scale, eg.toolbar.buttons) in
+# Chromium's own Settings structure (menu item, view, route, one message handler). Page sources:
+# browser/eg/resources/webui/settings-eg/ -> chrome/browser/resources/settings/eg_page/. A change
+# applies at once: mode via every loaded profile's ThemeService; the other prefs are read live by
+# the EG pages (the native accent needs the colour mixer to read eg.theme.accent: lane 19 follow-up).
+webui/settings-eg-section.patch
+# Build 5 lane 5 (P2-17). quick-switcher: Ctrl+Shift+M opens the quick profile switcher (search
+# field over the profiles, name and EgProfileMeta colour; Enter opens or focuses that profile's
+# window) instead of the profile menu. The profile menu stays on the avatar button and on
+# Helium's shortcuts page without a default key.
+profiles/quick-switcher.patch
+# Build 5 lane 6 (P2-12, F30): import every Chrome profile at once. eg::ImportChromeProfiles() /
+# ImportAllChromeProfiles() create one Xenon profile per Chrome profile (same name) and bring
+# bookmarks and history through Helium's Brave importer (brave/custom-importer.patch, unedited),
+# passwords from each profile's CSV export via Chromium's sandboxed CSV parser, and addresses
+# from Chrome's Web Data. Only new files plus one group in chrome/browser/importer/BUILD.gn;
+# the eg-welcome and eg-profiles pages link //chrome/browser/eg/importer.
+profiles/chrome-multi-import.patch
+# Build 5 lane 7 (P2-07, P5-04). P2-07: Chromium 159 already asks for Windows Hello or PIN before
+# show, copy and export (PasswordsPrivateDelegateImpl::AuthenticateUser), so reauth-defaults only
+# turns on kFillOnAccountSelect (DM10). leak-check-hibp: LeakDetectionCheckFactoryImpl creates
+# EgHibpLeakCheck (Have I Been Pwned range lookup, 5 hex chars of the SHA-1) instead of Google's
+# check, and CanStartLeakCheck reads kPasswordLeakDetectionEnabled again (ungoogled made it false).
+# The leak dialog's "Check passwords" opens the saved-passwords list (Checkup's bulk check needs Google).
+passwords/reauth-defaults.patch
+passwords/leak-check-hibp.patch
+
+# Build 5 lane 8 (P3-06, P3-07). request-proxy puts a URLLoaderFactory proxy in front of the
+# network service (ChromeContentBrowserClient::WillCreateURLLoaderFactory): each http(s) request
+# is checked by EgAdblockService on its engine sequence, then blocked, answered with its $redirect
+# resource, or sent on with the $csp directives added. site-shields-mode reads the per-site mode
+# (eg.shields.sites: off, standard, strict) and eg.shields.enabled for every Shields surface.
+# The proxy also keeps blocked counts, per tab (GetBlockedCount) for the Shields row (P5-01) and per
+# profile and site (GetProfileBlockedTotal, GetSiteBlockedCount) for chrome://eg-shields, and
+# the list updater skips downloads while helium.services.ublock_assets is off (filter-list-updater).
+shields/request-proxy.patch
+shields/site-shields-mode.patch
+# Build 5 lane 9 (P3-08, P3-10). cosmetic-filters: a renderer agent asks the browser-wide engine
+# (eg::mojom::EgCosmeticFilters, a frame binder) for the page's cosmetic resources when the document
+# element is created, runs the scriptlets in the main world before page scripts (YouTube ads) and
+# inserts the hide rules as a user stylesheet; generic class and id rules follow after DOMContentLoaded.
+# adblock-tests: EgAdblockEngine unit tests on small EasyList and YouTube fixture lists (no downloads).
+shields/cosmetic-filters.patch
+shields/adblock-tests.patch
+# Build 5 lane 10 (P3-09): uBlock removed. THE SWITCH is these 5 lines plus the 11 uncommented
+# P3-09 lines in browser/series-remove.txt: the 6 helium/core/ublock-*.patch (ublock-helium-services
+# among them) and 5 dependents (ublock-show-in-settings, dropped for good, and the 4 rebased below).
+# Turn both on or both off together. Below: the services pref/strings part of ublock-helium-services,
+# then the 4 dependents rebased without uBlock, in Helium's order; keep it (each builds on the last).
+shields/rebase-ublock-helium-services.patch
+shields/rebase-fixups-component-setup.patch
+shields/rebase-web-push-service.patch
+shields/rebase-connectivity-check.patch
+shields/rebase-web-push-settings.patch
+# Build 5 lane 11 (P3-11..P3-14). memory-budget: EgMemoryPolicy in the Performance Manager graph
+# (passed in by TabManager::Start) sleeps idle and over-budget tabs in every profile through
+# Chromium's discard, with its never-sleep rules; battery mode (P3-13) is its shorter idle time on
+# battery, so there is no battery-mode.patch. hover-wake: TabHoverCardController reports the
+# hovered tab. cache-cap: ProfileNetworkContextService caps each profile's HTTP cache.
+# hover-wake and cache-cap use targets from memory-budget's BUILD.gn, so keep this order.
+memory/memory-budget.patch
+memory/hover-wake.patch
+memory/cache-cap.patch
+# Build 5 lane 12 (P3-16, P5-09). ram-meter adds the RAM meter toolbar button (total private memory
+# of every browser process, opens chrome://eg-memory) and fades sleeping tab icons to 60%;
+# toolbar-layout applies eg.toolbar.buttons. toolbar-layout's hunks sit next to ram-meter's lines,
+# so keep this order.
+memory/ram-meter.patch
+ui/toolbar-layout.patch
+# Build 5 lane 13 (P5-01, P5-02; P5-03 is data only: easylist-cookie in resources/filters/lists.json
+# and kDefaultFilterLists). site-shields-ui adds the per-site Shields row (Standard, Strict, Off and
+# the blocked count) to the page info bubble the address bar's site button opens (eg.shields.sites);
+# the blocker sets the count through eg::shields_ui::SetBlockedCountProvider(). clean-links strips
+# utm_*, fbclid, gclid and similar when a URL is copied from the omnibox or with "Copy link address"
+# (eg.shields.clean_links). clean-links must follow profiles/link-rules.patch (shared context lines).
+shields/site-shields-ui.patch
+shields/clean-links.patch
+# Build 5 lane 14 (P3-17): chrome://eg-memory and chrome://eg-shields (TypeScript + Lit pages with
+# MemoryPageHandler and ShieldsPageHandler from webui/eg-mojom.patch), registered on the EG-PAGES
+# lines of webui/eg-webui-host.patch; eg-memory reads lane 11's EgMemoryPolicy.
+webui/eg-memory-page.patch
+webui/eg-shields-page.patch
+# Build 5 lane 16 (P4-14, P4-15). eg-account-page: chrome://eg-account (log in, recovery key, what
+# syncs, devices; "Sync server not set up" while eg.sync.server_url is empty or the placeholder)
+# and the offline .egbak backup of every profile's passwords and Xenon settings (scrypt +
+# XChaCha20-Poly1305). New files only; its EG-PAGES registry lines are in eg-webui-host.patch.
+# profiles/profile-id.patch (listed above) also gained SetEgProfileIdForRestore() and
+# chrome/browser/eg/profile_id/, so a restored profile takes back its old id.
+webui/eg-account-page.patch
+# Build 5 lane 15 (P4-11..P4-13): log in once, every profile syncs. argon2 vendors the reference
+# Argon2id (phc-winner-argon2 20190702, unchanged) as //third_party/argon2; eg-account-service
+# adds the browser-wide EgAccountService (Argon2id + HKDF + XChaCha20-Poly1305, keys kept with
+# OSCrypt in eg.sync.state) and its adapter to lane 16's EgAccountBackend (needs eg-account-page
+# first); eg-provider-host makes it Helium's private sync provider
+# (Kind::kEgNative, vault uuid = eg_profile_id) and auto-sets up every profile; eg-passwords-type
+# adds PASSWORDS to the custom backend's types. Keep this order (BUILD.gn names later files).
+sync/argon2.patch
+sync/eg-account-service.patch
+sync/eg-provider-host.patch
+sync/eg-passwords-type.patch
+# Build 5 lane 18 (P5-07, P5-08). P5-07 needs no patch: Helium already ships vertical tabs as a
+# setting (Settings > Appearance > Layout: "Vertical", pref helium.browser.layout, plus the layout
+# items in the toolbar and tab strip context menus and IDC_BROWSER_LAYOUT_VERTICAL); it drives
+# Chromium 159's own vertical tab strip in place of 159's vertical_tabs.enabled pref.
+# P5-08: "Full-page screenshot" in the page context menu (next to Save as and Print) captures the
+# whole page through DevTools' Page.captureScreenshot (captureBeyondViewport) and saves a PNG to
+# the download folder, then shows it in Explorer. It shrinks the image (to half size at most) and
+# then cuts the page so the PNG stays within 16384 px a side and 64 MP at any display scaling,
+# tells the user in a small dialog on failure or a cut, and is off when DevTools is off by policy.
+tabs/full-page-screenshot.patch
+# Build 5 lane 19 (the new Xenon look, docs/design.md v2). webui-look: design tokens and the two
+# bundled OFL fonts as chrome://resources/css/eg_tokens.css and eg_fonts.css (written by
+# scripts/gen-tokens.ps1, no network font loads). theme-mode: Local State eg.theme.mode (light,
+# dark, system) sets every profile's colour scheme. picker-ntp-look: profile picker and new tab
+# page in the Xenon look. ui/theme-tokens.patch above also changed (new tokens, window colours,
+# route table eg_routes.h).
+ui/webui-look.patch
+ui/theme-mode.patch
+ui/picker-ntp-look.patch
+# Build 5 join: eg-webui-visibility owns every widening of a Chromium target's visibility for EG
+# targets (one hunk per file): third_party/lit/v3_0:build_ts lets //chrome/browser/eg/webui/* in.
+webui/eg-webui-visibility.patch
+# Build 5 join: every EG unit_tests target (group //chrome/browser/eg:unit_tests in
+# chrome/browser/eg/BUILD.gn) linked into //chrome/test:unit_tests with one dep.
+core/eg-unit-tests.patch

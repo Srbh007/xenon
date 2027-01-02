@@ -1,0 +1,5 @@
+[Adblock Plus 2.0]
+! Title: Xenon YouTube sample (P3-10 test fixture): the rule shapes uBO uses for YouTube ads
+youtube.com##+js(set-constant, ytInitialPlayerResponse.playerAds, undefined)
+youtube.com##ytd-ad-slot-renderer
+||youtube.com/api/stats/ads$xmlhttprequest

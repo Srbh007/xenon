@@ -1,0 +1,27 @@
+# Copyright 2026 Electro Global. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# EgAdblockEngine and EgOnceReply unit tests (P3-10, P3-08) with small fixture lists in data/, read
+# from the source tree at test time (no downloads). Linked into
+# //chrome/test:unit_tests through //chrome/browser/eg:unit_tests.
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "eg_adblock_engine_unittest.cc",
+    "eg_once_reply_unittest.cc",
+  ]
+  data = [
+    "data/easylist-sample.txt",
+    "data/resources-sample.json",
+    "data/youtube-sample.txt",
+  ]
+  deps = [
+    "//base",
+    "//base/test:test_support",
+    "//chrome/browser/eg/shields:engine",
+    "//chrome/browser/eg/shields:service",
+    "//testing/gtest",
+    "//url",
+  ]
+}
