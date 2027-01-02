@@ -665,7 +665,7 @@
 +}  // namespace eg::memory
 --- /dev/null
 +++ b/chrome/browser/eg/memory/eg_memory_policy.cc
-@@ -0,0 +1,631 @@
+@@ -0,0 +1,635 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1189,7 +1189,11 @@
 +
 +  budget_exhausted_ =
 +      UpdateBudgetExhausted(budget_exhausted_, input.total_bytes,
-+                            input.budget_bytes, candidates.size());
++                            input.budget_bytes,
++                            static_cast<size_t>(std::ranges::count_if(
++                                candidates, [](const SleepCandidate& c) {
++                                  return !c.recently_woken;
++                                })));
 +  // The budget step runs only on fresh numbers and while something is left
 +  // to sleep; the idle and awake-cap rules always run.
 +  input.budget_enabled = prefs.budget_enabled && !awaiting_fresh_metrics_ &&

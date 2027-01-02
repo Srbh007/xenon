@@ -521,7 +521,11 @@ void EgMemoryPolicy::Check() {
 
   budget_exhausted_ =
       UpdateBudgetExhausted(budget_exhausted_, input.total_bytes,
-                            input.budget_bytes, candidates.size());
+                            input.budget_bytes,
+                            static_cast<size_t>(std::ranges::count_if(
+                                candidates, [](const SleepCandidate& c) {
+                                  return !c.recently_woken;
+                                })));
   // The budget step runs only on fresh numbers and while something is left
   // to sleep; the idle and awake-cap rules always run.
   input.budget_enabled = prefs.budget_enabled && !awaiting_fresh_metrics_ &&
