@@ -92,7 +92,7 @@ jobs:
           foreach ($p in $junk) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue } }
           foreach ($d in @(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -gt 0 })) { 'after cleanup {0}: {1:N1} GB free' -f $d.Name, ($d.Free / 1GB) }
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
