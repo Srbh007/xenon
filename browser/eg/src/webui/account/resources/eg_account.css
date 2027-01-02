@@ -4,10 +4,81 @@
 
 /* chrome://eg-account styles. The page renders into the document (no shadow
    root), so eg-shared/global.css classes apply; this file adds only the few
-   page rules. Tokens only (rule W1): every value is a var(--eg-*). */
+   page rules. Tokens only (rule W1): every value is a var(--eg-*). Build 6
+   (L17): the prototype's cards (.g2 = .eg-panel, radius 24) in a two-column
+   grid, a 40 px title with a 16 px lead, 20 px card titles, 13 px help and
+   pill chips. The shell (eg-shared/rail) gives the ambient, rail and glass
+   panel around it. */
 
-.eg-account-section > h2 {
+.eg-account-head > h1 {
   margin-block-end: var(--eg-space-2);
+}
+
+.eg-account-lead {
+  margin: 0;
+  max-inline-size: calc(var(--eg-size-grid-min) * 3);
+  color: var(--eg-text-muted);
+  font-size: var(--eg-size-2);
+  line-height: var(--eg-line-height-2);
+}
+
+.eg-account-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--eg-size-grid-min) * 1.5)), 1fr));
+  gap: var(--eg-space-5);
+  align-items: start;
+}
+
+.eg-account-wide {
+  grid-column: 1 / -1;
+}
+
+.eg-account-section {
+  border-radius: var(--eg-radius-xl);
+}
+
+.eg-account-section > h2,
+.eg-account-title > h2 {
+  margin-block-end: var(--eg-space-2);
+  font-size: var(--eg-size-3);
+}
+
+.eg-account-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--eg-space-3);
+}
+
+.eg-account-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--eg-space-2);
+  min-block-size: var(--eg-control-height-sm);
+  padding: 0 var(--eg-space-3);
+  border: 1px solid var(--eg-border);
+  border-radius: var(--eg-radius-full);
+  background: var(--eg-well);
+  color: var(--eg-text-muted);
+  font-size: var(--eg-size-1);
+  font-weight: var(--eg-weight-medium);
+}
+
+.eg-account-chip::before {
+  content: '';
+  inline-size: var(--eg-size-dot);
+  block-size: var(--eg-size-dot);
+  border-radius: var(--eg-radius-full);
+  background: var(--eg-text-subtle);
+}
+
+.eg-account-chip[data-state='ok']::before {
+  background: var(--eg-success);
+}
+
+.eg-account-chip[data-state='warn']::before {
+  background: var(--eg-warning);
 }
 
 .eg-account-form {
@@ -27,6 +98,12 @@
   align-items: center;
   gap: var(--eg-space-2);
   min-block-size: var(--eg-touch-min);
+  font-size: var(--eg-size-2);
+}
+
+.eg-account-check > input:focus-visible {
+  outline: 2px solid var(--eg-focus);
+  outline-offset: 2px;
 }
 
 .eg-account-words {

@@ -108,7 +108,7 @@
  
 --- /dev/null
 +++ b/chrome/browser/eg/settings/BUILD.gn
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,56 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -138,14 +138,18 @@
 +  public_deps = [
 +    "//base",
 +    "//components/prefs",
++    "//components/search_engines",
 +    "//content/public/browser",
 +  ]
 +  deps = [
 +    ":theme",
++    "//base/version_info",
 +    "//chrome/browser:browser_process",
 +    "//chrome/browser/eg/prefs",
++    "//chrome/browser/eg/search",
 +    "//chrome/browser/profiles:profile",
 +    "//chrome/browser/profiles:profile_manager",
++    "//chrome/browser/search_engines",
 +    "//chrome/browser/themes",
 +    "//components/password_manager/core/common",
 +  ]
@@ -487,7 +491,7 @@
 +}  // namespace eg
 --- /dev/null
 +++ b/chrome/browser/eg/settings/settings_eg_handler.cc
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,445 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -496,20 +500,27 @@
 +
 +#include <optional>
 +#include <string>
++#include <string_view>
 +
 +#include "base/check.h"
 +#include "base/check_op.h"
 +#include "base/functional/bind.h"
 +#include "base/logging.h"
++#include "base/version_info/version_info.h"
 +#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/eg/prefs/eg_prefs.h"
++#include "chrome/browser/eg/search/eg_search_default.h"
 +#include "chrome/browser/eg/settings/eg_theme_settings.h"
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/search_engines/template_url_service_factory.h"
 +#include "chrome/browser/themes/theme_service.h"
 +#include "chrome/browser/themes/theme_service_factory.h"
 +#include "components/password_manager/core/common/password_manager_pref_names.h"
 +#include "components/prefs/pref_service.h"
++#include "components/search_engines/search_engine_type.h"
++#include "components/search_engines/template_url.h"
++#include "components/search_engines/template_url_service.h"
 +#include "content/public/browser/web_ui.h"
 +#include "content/public/browser/web_ui_data_source.h"
 +
@@ -523,6 +534,12 @@
 +constexpr char kLeakCheckChangedEvent[] = "eg-leak-check-changed";
 +constexpr const char* kLeakCheckPref =
 +    password_manager::prefs::kPasswordLeakDetectionEnabled;
++constexpr char kGoogleAccountChangedEvent[] = "googleAccountSettingChanged";
++constexpr char kSearchEngineChangedEvent[] = "eg-search-engine-changed";
++// Engine ids of the segment; the same ids eg::search::SetDefaultEngine takes.
++constexpr char kEngineGoogle[] = "google";
++constexpr char kEngineBing[] = "bing";
++constexpr char kEngineOther[] = "other";
 +
 +ThemeService::BrowserColorScheme ToColorScheme(const std::string& mode) {
 +  if (mode == pn::kThemeModeLight) {
@@ -563,6 +580,22 @@
 +      "egSetLeakCheck",
 +      base::BindRepeating(&SettingsEgHandler::HandleSetLeakCheck,
 +                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "getGoogleAccountSetting",
++      base::BindRepeating(&SettingsEgHandler::HandleGetGoogleAccountSetting,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "setGoogleAccountSetting",
++      base::BindRepeating(&SettingsEgHandler::HandleSetGoogleAccountSetting,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "egGetSearchEngine",
++      base::BindRepeating(&SettingsEgHandler::HandleGetSearchEngine,
++                          base::Unretained(this)));
++  web_ui()->RegisterMessageCallback(
++      "egSetSearchEngine",
++      base::BindRepeating(&SettingsEgHandler::HandleSetSearchEngine,
++                          base::Unretained(this)));
 +}
 +
 +void SettingsEgHandler::OnJavascriptAllowed() {
@@ -584,11 +617,36 @@
 +      kLeakCheckPref,
 +      base::BindRepeating(&SettingsEgHandler::OnLeakCheckPrefChanged,
 +                          base::Unretained(this)));
++  profile_registrar_.Add(
++      pn::kGoogleAccountEnabled,
++      base::BindRepeating(&SettingsEgHandler::OnGoogleAccountPrefChanged,
++                          base::Unretained(this)));
++  // Why observe the engine list: the omnibox, the new tab page's switch, the
++  // palette and chrome://settings/search change it too.
++  TemplateURLService* template_urls =
++      TemplateURLServiceFactory::GetForProfile(profile_);
++  if (template_urls && !template_url_observation_.IsObserving()) {
++    template_url_observation_.Observe(template_urls);
++    // Why Load: the page asks before the list may be loaded; the observer
++    // then sends the real engine once it is.
++    template_urls->Load();
++  }
 +}
 +
 +void SettingsEgHandler::OnJavascriptDisallowed() {
 +  local_state_registrar_.RemoveAll();
 +  profile_registrar_.RemoveAll();
++  template_url_observation_.Reset();
++}
++
++void SettingsEgHandler::OnTemplateURLServiceChanged() {
++  if (IsJavascriptAllowed()) {
++    FireWebUIListener(kSearchEngineChangedEvent, SearchEngineState());
++  }
++}
++
++void SettingsEgHandler::OnTemplateURLServiceShuttingDown() {
++  template_url_observation_.Reset();
 +}
 +
 +void SettingsEgHandler::HandleGetThemeSettings(const base::ListValue& args) {
@@ -666,6 +724,91 @@
 +  }
 +}
 +
++base::DictValue SettingsEgHandler::GoogleAccountState() {
++  return base::DictValue().Set(
++      "enabled", profile_->GetPrefs()->GetBoolean(pn::kGoogleAccountEnabled));
++}
++
++void SettingsEgHandler::HandleGetGoogleAccountSetting(
++    const base::ListValue& args) {
++  CHECK_EQ(1u, args.size());
++  AllowJavascript();
++  ResolveJavascriptCallback(args[0], GoogleAccountState());
++}
++
++void SettingsEgHandler::HandleSetGoogleAccountSetting(
++    const base::ListValue& args) {
++  CHECK_EQ(1u, args.size());
++  PrefService* prefs = profile_->GetPrefs();
++  std::optional<bool> enabled = args[0].GetIfBool();
++  if (!enabled ||
++      !prefs->IsUserModifiablePreference(pn::kGoogleAccountEnabled)) {
++    LOG(WARNING) << "setGoogleAccountSetting: ignored (bad value or managed)";
++    return;
++  }
++  // Why only the pref: the Google account service watches it (off: no more
++  // requests; on: it checks again when a Google session exists).
++  prefs->SetBoolean(pn::kGoogleAccountEnabled, *enabled);
++}
++
++void SettingsEgHandler::OnGoogleAccountPrefChanged() {
++  if (IsJavascriptAllowed()) {
++    FireWebUIListener(kGoogleAccountChangedEvent, GoogleAccountState());
++  }
++}
++
++base::DictValue SettingsEgHandler::SearchEngineState() {
++  TemplateURLService* template_urls =
++      TemplateURLServiceFactory::GetForProfile(profile_);
++  std::string_view id = kEngineOther;
++  bool managed = false;
++  if (template_urls && template_urls->loaded()) {
++    managed = template_urls->is_default_search_managed();
++    if (const TemplateURL* engine =
++            template_urls->GetDefaultSearchProvider()) {
++      switch (engine->GetEngineType(template_urls->search_terms_data())) {
++        case SEARCH_ENGINE_GOOGLE:
++          id = kEngineGoogle;
++          break;
++        case SEARCH_ENGINE_BING:
++          id = kEngineBing;
++          break;
++        default:
++          break;
++      }
++    }
++  }
++  return base::DictValue().Set("id", id).Set("managed", managed);
++}
++
++void SettingsEgHandler::HandleGetSearchEngine(const base::ListValue& args) {
++  CHECK_EQ(1u, args.size());
++  AllowJavascript();
++  ResolveJavascriptCallback(args[0], SearchEngineState());
++}
++
++void SettingsEgHandler::HandleSetSearchEngine(const base::ListValue& args) {
++  CHECK_EQ(1u, args.size());
++  const std::string* id = args[0].GetIfString();
++  if (!id || (*id != kEngineGoogle && *id != kEngineBing)) {
++    LOG(WARNING) << "egSetSearchEngine: ignored an unknown engine id";
++    return;
++  }
++  TemplateURLService* template_urls =
++      TemplateURLServiceFactory::GetForProfile(profile_);
++  if (!template_urls || !template_urls->loaded() ||
++      template_urls->is_default_search_managed()) {
++    // Why: a policy-set engine is shown locked; an unloaded list cannot
++    // change yet (the page offers the segment only after it loads).
++    LOG(WARNING) << "egSetSearchEngine: ignored (not loaded or managed)";
++    return;
++  }
++  // Why the shared helper: the new tab page and the palette switch engines
++  // the same way (B6-D8). The page hears the result through
++  // OnTemplateURLServiceChanged.
++  ::eg::search::SetDefaultEngine(profile_, *id);
++}
++
 +void ApplyNativeTheme(const ThemeSettings& before,
 +                      const ThemeSettings& after) {
 +  if (after.mode != before.mode && g_browser_process &&
@@ -726,6 +869,59 @@
 +      {"egLeakCheckSub",
 +       u"Only the first 5 characters of a hash of the password leave this "
 +       u"PC"},
++      {"egSettingsIntro",
++       u"Every switch is on the page it belongs to. These are the rest."},
++      {"egStartupTitle", u"Start-up"},
++      {"egStartupPicker", u"Show the profile picker"},
++      {"egStartupPickerSub",
++       u"Choose who is using Xenon each time. Set it with \u201cShow on "
++       u"start-up\u201d in the picker"},
++      {"egStartupRestore", u"Reopen tabs from last time"},
++      {"egStartupRestoreSub",
++       u"They come back asleep, so start-up stays fast"},
++      {"egPrivacyTitle", u"Privacy"},
++      {"egPrivacyDns", u"Secure DNS"},
++      {"egPrivacyDnsSub", u"Hides the sites you look up from the network"},
++      {"egPrivacySuggest", u"Search suggestions"},
++      {"egPrivacySuggestSub", u"Suggestions as you type in the address bar"},
++      {"egPrivacyClearExit", u"Clear history when Xenon closes"},
++      {"egPrivacyClearExitSub", u"Delete site data when all windows close"},
++      {"egPrivacyAddresses", u"Addresses"},
++      {"egPrivacyAddressesSub", u"Saved addresses for forms"},
++      {"egLookTitle", u"Look and feel"},
++      {"egLookVerticalTabs", u"Vertical tabs"},
++      {"egLookVerticalTabsSub",
++       u"Tabs in a column on the left. Pick \u201cVertical\u201d under "
++       u"Layout"},
++      {"egLookCompact", u"Compact mode"},
++      {"egLookCompactSub", u"Smaller rows and controls for small screens"},
++      {"egLookMeter", u"Memory meter in the toolbar"},
++      {"egThemeTitle", u"Theme"},
++      {"egThemeSub",
++       u"Every page, menu and window follows it. The profile colour stays "
++       u"the same in both."},
++      {"egSearchTitle", u"Search engine"},
++      {"egSearchLabel", u"Default search engine"},
++      {"egSearchSub", u"Used by the address bar and the new tab page."},
++      {"egSearchGoogle", u"Google"},
++      {"egSearchBing", u"Bing"},
++      {"egSearchOther", u"Another engine is the default. Pick one here to "
++                        u"switch, or manage engines in Search engine "
++                        u"settings."},
++      {"egSearchManaged", u"Your organisation sets the search engine."},
++      {"egSearchManage", u"Manage search engines"},
++      {"egGoogleTitle", u"Google account"},
++      {"egGoogleToggle", u"Use my Google account name and photo"},
++      {"egGoogleToggleSub",
++       u"Shows each profile's Google name, email and photo. Xenon asks "
++       u"Google once a day, only for profiles signed in to Google."},
++      {"egImportTitle", u"Bring your Chrome over"},
++      {"egImportSub",
++       u"Profiles, passwords, bookmarks and history, all Chrome profiles at "
++       u"once. Chrome stays as it is."},
++      {"egImportButton", u"Import from Chrome"},
++      {"egAboutTitle", u"Xenon"},
++      {"egAboutMadeBy", u"Made by Electro Global"},
 +      {"egThemeLoading", u"Loading\u2026"},
 +      {"egThemeLoadFailed", u"Couldn't load the appearance settings."},
 +      {"egThemeSaveFailed", u"Couldn't save that change. Try again."},
@@ -734,12 +930,16 @@
 +    html_source->AddString(entry.name, entry.value);
 +  }
 +  html_source->AddString("egThemeAccentDefault", pn::kThemeAccentDefault);
++  html_source->AddString(
++      "egAboutVersion",
++      "Version " + std::string(version_info::GetVersionNumber()) +
++          ", built on Chromium");
 +}
 +
 +}  // namespace eg
 --- /dev/null
 +++ b/chrome/browser/eg/settings/settings_eg_handler.h
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,110 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -752,8 +952,11 @@
 +#define CHROME_BROWSER_EG_SETTINGS_SETTINGS_EG_HANDLER_H_
 +
 +#include "base/memory/raw_ptr.h"
++#include "base/scoped_observation.h"
 +#include "base/values.h"
 +#include "components/prefs/pref_change_registrar.h"
++#include "components/search_engines/template_url_service.h"
++#include "components/search_engines/template_url_service_observer.h"
 +#include "content/public/browser/web_ui_message_handler.h"
 +
 +class Profile;
@@ -779,7 +982,15 @@
 +// private HIBP lookup (P5-04):
 +//   "egGetLeakCheck" -> {enabled, managed}
 +//   "egSetLeakCheck"(bool), then the "eg-leak-check-changed" event.
-+class SettingsEgHandler : public content::WebUIMessageHandler {
++// Build 6 (L17) adds the "Use my Google account name and photo" switch
++// (eg::pref_names::kGoogleAccountEnabled, read by the Google account
++// service) and the default search engine segment:
++//   "getGoogleAccountSetting" -> {enabled}
++//   "setGoogleAccountSetting"(bool), then "googleAccountSettingChanged"
++//   "egGetSearchEngine" -> {id: "google" | "bing" | "other", managed}
++//   "egSetSearchEngine"("google" | "bing"), then "eg-search-engine-changed"
++class SettingsEgHandler : public content::WebUIMessageHandler,
++                          public TemplateURLServiceObserver {
 + public:
 +  explicit SettingsEgHandler(Profile* profile);
 +  SettingsEgHandler(const SettingsEgHandler&) = delete;
@@ -791,6 +1002,10 @@
 +  void OnJavascriptAllowed() override;
 +  void OnJavascriptDisallowed() override;
 +
++  // TemplateURLServiceObserver:
++  void OnTemplateURLServiceChanged() override;
++  void OnTemplateURLServiceShuttingDown() override;
++
 + private:
 +  void HandleGetThemeSettings(const base::ListValue& args);
 +  void HandleSetThemeSettings(const base::ListValue& args);
@@ -798,6 +1013,16 @@
 +  void HandleSetLeakCheck(const base::ListValue& args);
 +  base::DictValue LeakCheckState();
 +  void OnLeakCheckPrefChanged();
++  void HandleGetGoogleAccountSetting(const base::ListValue& args);
++  void HandleSetGoogleAccountSetting(const base::ListValue& args);
++  base::DictValue GoogleAccountState();
++  void OnGoogleAccountPrefChanged();
++  void HandleGetSearchEngine(const base::ListValue& args);
++  void HandleSetSearchEngine(const base::ListValue& args);
++  // {id, managed} of the profile's default search engine; id is "other"
++  // while the engine list is still loading or for any engine but Google
++  // and Bing.
++  base::DictValue SearchEngineState();
 +  // Sends the current prefs to the page after a change made anywhere (this
 +  // window, another Settings window or another profile).
 +  void OnThemePrefChanged();
@@ -805,6 +1030,8 @@
 +  raw_ptr<Profile> profile_;
 +  PrefChangeRegistrar local_state_registrar_;
 +  PrefChangeRegistrar profile_registrar_;
++  base::ScopedObservation<TemplateURLService, TemplateURLServiceObserver>
++      template_url_observation_{this};
 +};
 +
 +// Applies `after` to the native UI: mode (Local State) goes to every loaded
@@ -825,7 +1052,7 @@
 +#endif  // CHROME_BROWSER_EG_SETTINGS_SETTINGS_EG_HANDLER_H_
 --- /dev/null
 +++ b/chrome/browser/resources/settings/eg_page/eg_browser_proxy.ts
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,117 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -864,6 +1091,28 @@
 +// Fired with a LeakCheckState whenever the pref changes.
 +export const LEAK_CHECK_CHANGED_EVENT = 'eg-leak-check-changed';
 +
++// "Use my Google account name and photo" (eg.google_account.enabled).
++export interface GoogleAccountSetting {
++  enabled: boolean;
++}
++
++// Fired with a GoogleAccountSetting whenever the pref changes.
++export const GOOGLE_ACCOUNT_SETTING_CHANGED_EVENT =
++    'googleAccountSettingChanged';
++
++// The profile's default search engine. id is 'other' while the engine list
++// loads and for any engine but Google and Bing.
++export type SearchEngineId = 'google'|'bing'|'other';
++
++export interface SearchEngineState {
++  id: SearchEngineId;
++  // Set by policy: shown locked.
++  managed: boolean;
++}
++
++// Fired with a SearchEngineState whenever the engine list changes.
++export const SEARCH_ENGINE_CHANGED_EVENT = 'eg-search-engine-changed';
++
 +export interface EgBrowserProxy {
 +  // The one call on load (rule W2).
 +  getThemeSettings(): Promise<ThemeSettings>;
@@ -871,6 +1120,11 @@
 +  setThemeSettings(settings: ThemeSettings): Promise<boolean>;
 +  getLeakCheck(): Promise<LeakCheckState>;
 +  setLeakCheck(enabled: boolean): void;
++  getGoogleAccountSetting(): Promise<GoogleAccountSetting>;
++  setGoogleAccountSetting(enabled: boolean): void;
++  getSearchEngine(): Promise<SearchEngineState>;
++  // 'google' or 'bing'; the answer comes as SEARCH_ENGINE_CHANGED_EVENT.
++  setSearchEngine(id: SearchEngineId): void;
 +}
 +
 +export class EgBrowserProxyImpl implements EgBrowserProxy {
@@ -890,6 +1144,22 @@
 +    chrome.send('egSetLeakCheck', [enabled]);
 +  }
 +
++  getGoogleAccountSetting() {
++    return sendWithPromise<GoogleAccountSetting>('getGoogleAccountSetting');
++  }
++
++  setGoogleAccountSetting(enabled: boolean) {
++    chrome.send('setGoogleAccountSetting', [enabled]);
++  }
++
++  getSearchEngine() {
++    return sendWithPromise<SearchEngineState>('egGetSearchEngine');
++  }
++
++  setSearchEngine(id: SearchEngineId) {
++    chrome.send('egSetSearchEngine', [id]);
++  }
++
 +  static getInstance(): EgBrowserProxy {
 +    return instance || (instance = new EgBrowserProxyImpl());
 +  }
@@ -902,36 +1172,92 @@
 +let instance: EgBrowserProxy|null = null;
 --- /dev/null
 +++ b/chrome/browser/resources/settings/eg_page/eg_page.html.ts
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,270 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+// Purpose: template of <settings-eg-page> (chrome://settings/eg, P2-16).
++// Purpose: template of <settings-eg-page> (chrome://settings/eg, P2-16): the
++// cards of the approved prototype's Settings page (build 6, L17).
 +
 +import {html} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 +
 +import {loadTimeData} from '../i18n_setup.js';
 +
-+import type {EgOption, EgPageLink, SettingsEgPageElement} from './eg_page.js';
++import type {EgOption, EgPageLink, EgSegment, SettingsEgPageElement} from './eg_page.js';
 +
 +// Each <select> row: the label names the control for screen readers. Why
 +// both ?selected and .value: ?selected sets the first render (the options
 +// do not exist yet when .value is first set); .value keeps the control in
 +// step after the user touched it (other windows, a rolled-back save).
++// Segments are buttons with aria-pressed in a labelled group.
 +export function getHtml(this: SettingsEgPageElement) {
++  // clang-format off
 +  return html`<!--_html_template_start_-->
 +<settings-section page-title="$i18n{egPageTitle}"
 +    class="cr-centered-card-container">
-+  ${this.pageLinks_.map((link: EgPageLink, index: number) => html`
-+    <cr-link-row class="${index === 0 ? 'first' : 'hr'}" external
++  <div class="cr-row first">
++    <div class="flex cr-padded-text secondary">$i18n{egSettingsIntro}</div>
++  </div>
++  ${this.pageLinks_.map((link: EgPageLink) => html`
++    <cr-link-row class="hr" external
 +        label="${link.label}" sub-label="${link.subLabel}"
 +        data-url="${link.url}" @click="${this.onPageLinkClick_}">
 +    </cr-link-row>
 +  `)}
 +</settings-section>
-+<settings-section page-title="$i18n{egAppearanceTitle}"
-+    class="cr-centered-card-container">
++
++<settings-section page-title="$i18n{egStartupTitle}"
++    class="cr-centered-card-container" id="startup">
++  ${this.startupLinks_.map((link: EgPageLink, index: number) => html`
++    <cr-link-row class="${index === 0 ? 'first' : 'hr'}"
++        label="${link.label}" sub-label="${link.subLabel}"
++        data-url="${link.url}" @click="${this.onPageLinkClick_}">
++    </cr-link-row>
++  `)}
++</settings-section>
++
++<settings-section page-title="$i18n{egPrivacyTitle}"
++    class="cr-centered-card-container" id="privacy">
++  ${this.privacyLinks_.map((link: EgPageLink, index: number) => html`
++    <cr-link-row class="${index === 0 ? 'first' : 'hr'}"
++        label="${link.label}" sub-label="${link.subLabel}"
++        data-url="${link.url}" @click="${this.onPageLinkClick_}">
++    </cr-link-row>
++  `)}
++</settings-section>
++
++<settings-section page-title="$i18n{egLookTitle}"
++    class="cr-centered-card-container" id="look">
++  <cr-link-row class="first" label="${this.verticalTabsLink_.label}"
++      sub-label="${this.verticalTabsLink_.subLabel}"
++      data-url="${this.verticalTabsLink_.url}"
++      @click="${this.onPageLinkClick_}">
++  </cr-link-row>
++  <div class="cr-row">
++    <div class="flex cr-padded-text" aria-hidden="true">
++      <div>$i18n{egLookCompact}</div>
++      <div class="secondary">$i18n{egLookCompactSub}</div>
++    </div>
++    <cr-toggle id="compact" aria-label="$i18n{egLookCompact}"
++        aria-description="$i18n{egLookCompactSub}"
++        .checked="${this.isCompact_()}" ?disabled="${!this.settings_}"
++        @change="${this.onCompactChange_}">
++    </cr-toggle>
++  </div>
++  <div class="cr-row">
++    <div class="flex cr-padded-text" aria-hidden="true">
++      $i18n{egLookMeter}
++    </div>
++    <cr-toggle id="ramMeter" aria-label="$i18n{egLookMeter}"
++        .checked="${this.hasRamMeter_()}" ?disabled="${!this.settings_}"
++        @change="${this.onRamMeterChange_}">
++    </cr-toggle>
++  </div>
++</settings-section>
++
++<settings-section page-title="$i18n{egThemeTitle}"
++    class="cr-centered-card-container" id="theme">
 +  ${this.loadFailed_ ? html`
 +    <div class="cr-row first" role="alert" id="loadFailed">
 +      $i18n{egThemeLoadFailed}
@@ -948,21 +1274,19 @@
 +        $i18n{egThemeSaveFailed}
 +      </div>
 +    ` : ''}
-+    <div class="cr-row">
-+      <div class="flex cr-padded-text" id="modeLabel">
-+        ${loadTimeData.getString('egThemeMode')}
++    <div class="cr-row first">
++      <div class="flex cr-padded-text">
++        <div id="modeLabel">${loadTimeData.getString('egThemeMode')}</div>
++        <div class="secondary">$i18n{egThemeSub}</div>
 +      </div>
-+      <select class="md-select" id="mode" data-key="mode"
-+          aria-labelledby="modeLabel"
-+          .value="${this.selectValue_('mode')}"
-+          @change="${this.onSelectChange_}">
-+        ${this.modeOptions_.map((item: EgOption) => html`
-+          <option value="${item.value}"
-+              ?selected="${this.isSelected_('mode', item.value)}">
++      <div class="eg-seg" role="group" aria-labelledby="modeLabel" id="mode">
++        ${this.modeSegments_().map((item: EgSegment) => html`
++          <button type="button" data-value="${item.value}"
++              aria-pressed="${item.pressed}" @click="${this.onModeClick_}">
 +            ${item.label}
-+          </option>
++          </button>
 +        `)}
-+      </select>
++      </div>
 +    </div>
 +    <div class="cr-row">
 +      <div class="flex cr-padded-text" id="accentLabel">
@@ -973,22 +1297,6 @@
 +      <cr-button id="accentReset" @click="${this.onAccentResetClick_}">
 +        $i18n{egThemeAccentReset}
 +      </cr-button>
-+    </div>
-+    <div class="cr-row">
-+      <div class="flex cr-padded-text" id="densityLabel">
-+        ${loadTimeData.getString('egThemeDensity')}
-+      </div>
-+      <select class="md-select" id="density" data-key="density"
-+          aria-labelledby="densityLabel"
-+          .value="${this.selectValue_('density')}"
-+          @change="${this.onSelectChange_}">
-+        ${this.densityOptions_.map((item: EgOption) => html`
-+          <option value="${item.value}"
-+              ?selected="${this.isSelected_('density', item.value)}">
-+            ${item.label}
-+          </option>
-+        `)}
-+      </select>
 +    </div>
 +    <div class="cr-row">
 +      <div class="flex cr-padded-text" id="radiusLabel">
@@ -1040,8 +1348,59 @@
 +    </div>
 +  ` : ''}
 +</settings-section>
++
++<settings-section page-title="$i18n{egSearchTitle}"
++    class="cr-centered-card-container" id="search">
++  <div class="cr-row first">
++    <div class="flex cr-padded-text">
++      <div id="engineLabel">$i18n{egSearchLabel}</div>
++      <div class="secondary">$i18n{egSearchSub}</div>
++    </div>
++    <div class="eg-seg" role="group" aria-labelledby="engineLabel"
++        id="engine" aria-busy="${!this.searchEngine_}">
++      ${this.engineSegments_().map((item: EgSegment) => html`
++        <button type="button" data-value="${item.value}"
++            aria-pressed="${item.pressed}" ?disabled="${this.isEngineLocked_()}"
++            @click="${this.onEngineClick_}">
++          ${item.label}
++        </button>
++      `)}
++    </div>
++  </div>
++  ${this.searchEngine_?.managed ? html`
++    <div class="cr-row continuation secondary" id="engineManaged">
++      $i18n{egSearchManaged}
++    </div>
++  ` : ''}
++  ${this.searchEngine_ && !this.searchEngine_.managed &&
++      this.searchEngine_.id === 'other' ? html`
++    <div class="cr-row continuation secondary" id="engineOther">
++      $i18n{egSearchOther}
++    </div>
++  ` : ''}
++  <cr-link-row class="hr" label="$i18n{egSearchManage}"
++      data-url="${this.searchEnginesUrl_}" @click="${this.onPageLinkClick_}">
++  </cr-link-row>
++</settings-section>
++
++<settings-section page-title="$i18n{egGoogleTitle}"
++    class="cr-centered-card-container" id="google">
++  <div class="cr-row first">
++    <div class="flex cr-padded-text" aria-hidden="true">
++      <div>$i18n{egGoogleToggle}</div>
++      <div class="secondary">$i18n{egGoogleToggleSub}</div>
++    </div>
++    <cr-toggle id="googleAccount" aria-label="$i18n{egGoogleToggle}"
++        aria-description="$i18n{egGoogleToggleSub}"
++        .checked="${!!this.googleAccount_?.enabled}"
++        ?disabled="${!this.googleAccount_}"
++        @change="${this.onGoogleAccountChange_}">
++    </cr-toggle>
++  </div>
++</settings-section>
++
 +<settings-section page-title="$i18n{egPasswordsTitle}"
-+    class="cr-centered-card-container">
++    class="cr-centered-card-container" id="passwords">
 +  <div class="cr-row first">
 +    <div class="flex cr-padded-text" aria-hidden="true">
 +      <div>$i18n{egLeakCheck}</div>
@@ -1054,21 +1413,52 @@
 +        @change="${this.onLeakCheckChange_}">
 +    </cr-toggle>
 +  </div>
++  <cr-link-row class="hr" id="addresses" label="${this.addressesLink_.label}"
++      sub-label="${this.addressesLink_.subLabel}"
++      data-url="${this.addressesLink_.url}" @click="${this.onPageLinkClick_}">
++  </cr-link-row>
++</settings-section>
++
++<settings-section page-title="$i18n{egImportTitle}"
++    class="cr-centered-card-container" id="import">
++  <div class="cr-row first">
++    <div class="flex cr-padded-text secondary">$i18n{egImportSub}</div>
++    <cr-button id="importButton" data-url="${this.importUrl_}"
++        @click="${this.onPageLinkClick_}">
++      $i18n{egImportButton}
++    </cr-button>
++  </div>
++</settings-section>
++
++<settings-section page-title="$i18n{egAboutTitle}"
++    class="cr-centered-card-container" id="about">
++  <div class="cr-row first">
++    <div class="flex cr-padded-text eg-about">
++      <span class="eg-about-name">$i18n{egAboutTitle}</span>
++      <span class="secondary">$i18n{egAboutVersion}</span>
++      <span class="secondary">$i18n{egAboutMadeBy}</span>
++    </div>
++  </div>
 +</settings-section>
 +<!--_html_template_end_-->`;
++  // clang-format on
 +}
 --- /dev/null
 +++ b/chrome/browser/resources/settings/eg_page/eg_page.ts
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,461 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
 +/**
 + * @fileoverview
-+ * 'settings-eg-page' is chrome://settings/eg (P2-16): the Xenon section with
-+ * links to the EG pages, and Appearance (eg.theme.* and eg.toolbar.buttons).
-+ * A change is saved at once and shows at once in every window.
++ * 'settings-eg-page' is chrome://settings/eg (P2-16, build 6 L17): the Xenon
++ * section in the cards of the approved prototype's Settings page: links to
++ * the EG pages, Start-up, Privacy, Look and feel, Theme (eg.theme.* and
++ * eg.toolbar.buttons), Search engine (Google/Bing), Google account
++ * (eg.google_account.enabled), Passwords, Bring your Chrome over and About.
++ * A change is saved at once and shows at once in every window. Cards that
++ * belong to a Chromium page link to it rather than copying its control.
 + */
 +import 'chrome://resources/cr_elements/cr_button/cr_button.js';
 +import 'chrome://resources/cr_elements/cr_checkbox/cr_checkbox.js';
@@ -1079,15 +1469,16 @@
 +import {getCss as getMdSelectLit} from 'chrome://resources/cr_elements/md_select_lit.css.js';
 +import {WebUiListenerMixinLit} from 'chrome://resources/cr_elements/web_ui_listener_mixin_lit.js';
 +import {OpenWindowProxyImpl} from 'chrome://resources/js/open_window_proxy.js';
-+import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
++import {css, CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 +
 +import {loadTimeData} from '../i18n_setup.js';
++import {Router} from '../router.js';
 +import {getSearchManager} from '../search_settings.js';
 +import type {SettingsPlugin} from '../settings_main/settings_plugin.js';
 +import {getCss as getSettingsSharedLit} from '../settings_shared_lit.css.js';
 +
-+import type {EgBrowserProxy, LeakCheckState, ThemeSettings} from './eg_browser_proxy.js';
-+import {EgBrowserProxyImpl, LEAK_CHECK_CHANGED_EVENT, THEME_SETTINGS_CHANGED_EVENT} from './eg_browser_proxy.js';
++import type {EgBrowserProxy, GoogleAccountSetting, LeakCheckState, SearchEngineId, SearchEngineState, ThemeSettings} from './eg_browser_proxy.js';
++import {EgBrowserProxyImpl, GOOGLE_ACCOUNT_SETTING_CHANGED_EVENT, LEAK_CHECK_CHANGED_EVENT, SEARCH_ENGINE_CHANGED_EVENT, THEME_SETTINGS_CHANGED_EVENT} from './eg_browser_proxy.js';
 +import {getHtml} from './eg_page.html.js';
 +
 +export interface EgOption {
@@ -1095,20 +1486,52 @@
 +  label: string;
 +}
 +
-+// One link row per EG page (architecture section 5.1).
++// One link row: an EG page (architecture section 5.1) or the Chromium page
++// a prototype switch belongs to.
 +export interface EgPageLink {
 +  url: string;
 +  label: string;
 +  subLabel: string;
 +}
 +
-+// The toolbar buttons Xenon ships (architecture section 6.1 default order).
++// One pill of a segmented control.
++export interface EgSegment {
++  value: string;
++  label: string;
++  pressed: boolean;
++}
++
++// The toolbar button the "Memory meter" switch shows or hides.
++const RAM_METER_BUTTON = 'ram_meter';
++
++// The toolbar buttons of the checkbox list (architecture section 6.1 order).
++// The RAM meter has its own switch in Look and feel (prototype).
 +const TOOLBAR_BUTTONS: Array<[string, string]> = [
-+  ['ram_meter', 'egToolbarRamMeter'],
 +  ['shields', 'egToolbarShields'],
 +  ['profiles', 'egToolbarProfiles'],
 +  ['downloads', 'egToolbarDownloads'],
 +];
++
++// Links of the Start-up, Privacy, Look and feel and Passwords cards:
++// [url, string id]; the sub-label is the string id + 'Sub'.
++const STARTUP_LINKS: Array<[string, string]> = [
++  ['chrome://profile-picker', 'egStartupPicker'],
++  ['chrome://settings/onStartup', 'egStartupRestore'],
++];
++const PRIVACY_LINKS: Array<[string, string]> = [
++  ['chrome://settings/security', 'egPrivacyDns'],
++  ['chrome://settings/search', 'egPrivacySuggest'],
++  ['chrome://settings/content/siteData', 'egPrivacyClearExit'],
++];
++// Why /contactInfo: Chromium 159 has no /addresses route; its addresses
++// live under Autofill, "Contact info" (restored by restore-autofill-settings).
++const ADDRESSES_LINK: [string, string] =
++    ['chrome://settings/contactInfo', 'egPrivacyAddresses'];
++const VERTICAL_TABS_LINK: [string, string] =
++    ['chrome://settings/appearance', 'egLookVerticalTabs'];
++const SETTINGS_ORIGIN = 'chrome://settings';
++const SEARCH_ENGINES_URL = 'chrome://settings/searchEngines';
++const IMPORT_URL = 'chrome://eg-welcome';
 +
 +// chrome:// URL and string id of each EG page.
 +const PAGE_LINKS: Array<[string, string]> = [
@@ -1123,8 +1546,16 @@
 +  return pairs.map(([value, id]) => ({value, label: loadTimeData.getString(id)}));
 +}
 +
++function link([url, id]: [string, string]): EgPageLink {
++  return {
++    url,
++    label: loadTimeData.getString(id),
++    subLabel: loadTimeData.getString(`${id}Sub`),
++  };
++}
++
 +// The ThemeSettings keys a <select> can change.
-+export type SelectKey = 'mode'|'density'|'radius'|'fontScale';
++export type SelectKey = 'mode'|'radius'|'fontScale';
 +
 +const SettingsEgPageElementBase = WebUiListenerMixinLit(CrLitElement);
 +
@@ -1135,7 +1566,63 @@
 +  }
 +
 +  static override get styles() {
-+    return [getSettingsSharedLit(), getMdSelectLit()];
++    // The segmented control of the prototype (.seg): pills in a well. Why
++    // the --cr-* fallbacks: chrome://settings loads the --eg-* tokens only
++    // through the Xenon restyle (L18); without it the page still reads.
++    return [
++      getSettingsSharedLit(),
++      getMdSelectLit(),
++      css`
++        .eg-seg {
++          display: inline-flex;
++          flex-wrap: wrap;
++          gap: var(--eg-space-half, 4px);
++          padding: var(--eg-space-half, 4px);
++          border: 1px solid var(--eg-border, var(--cr-separator-color));
++          border-radius: var(--eg-radius-full, 999px);
++          background: var(--eg-well, var(--cr-hover-background-color));
++        }
++
++        .eg-seg button {
++          min-block-size: var(--eg-control-height-sm, 32px);
++          min-inline-size: var(--eg-touch-min, 44px);
++          padding: 0 var(--eg-space-4, 16px);
++          border: 0;
++          border-radius: var(--eg-radius-full, 999px);
++          background: transparent;
++          color: var(--eg-text-muted, var(--cr-secondary-text-color));
++          font: inherit;
++          font-weight: var(--eg-weight-medium, 500);
++          cursor: pointer;
++        }
++
++        .eg-seg button[aria-pressed='true'] {
++          background: var(--eg-fill-4, var(--cr-active-background-color));
++          color: var(--eg-text, var(--cr-primary-text-color));
++          box-shadow: var(--eg-shadow-inset, none);
++        }
++
++        .eg-seg button:disabled {
++          cursor: not-allowed;
++          opacity: 0.5;
++        }
++
++        .eg-seg button:focus-visible {
++          outline: 2px solid var(--eg-focus, var(--cr-focus-outline-color));
++          outline-offset: 2px;
++        }
++
++        .eg-about {
++          display: grid;
++          gap: var(--eg-space-1, 4px);
++        }
++
++        .eg-about-name {
++          font-size: var(--eg-size-3, 20px);
++          font-weight: var(--eg-weight-strong, 600);
++        }
++      `,
++    ];
 +  }
 +
 +  override render() {
@@ -1148,6 +1635,8 @@
 +      loadFailed_: {type: Boolean},
 +      saveFailed_: {type: Boolean},
 +      leakCheck_: {type: Object},
++      googleAccount_: {type: Object},
++      searchEngine_: {type: Object},
 +    };
 +  }
 +
@@ -1155,21 +1644,20 @@
 +  protected accessor loadFailed_: boolean = false;
 +  protected accessor saveFailed_: boolean = false;
 +  protected accessor leakCheck_: LeakCheckState|null = null;
++  protected accessor googleAccount_: GoogleAccountSetting|null = null;
++  protected accessor searchEngine_: SearchEngineState|null = null;
 +
-+  protected readonly pageLinks_: EgPageLink[] = PAGE_LINKS.map(
-+      ([url, id]) => ({
-+        url,
-+        label: loadTimeData.getString(id),
-+        subLabel: loadTimeData.getString(`${id}Sub`),
-+      }));
++  protected readonly pageLinks_: EgPageLink[] = PAGE_LINKS.map(link);
++  protected readonly startupLinks_: EgPageLink[] = STARTUP_LINKS.map(link);
++  protected readonly privacyLinks_: EgPageLink[] = PRIVACY_LINKS.map(link);
++  protected readonly addressesLink_: EgPageLink = link(ADDRESSES_LINK);
++  protected readonly verticalTabsLink_: EgPageLink = link(VERTICAL_TABS_LINK);
++  protected readonly searchEnginesUrl_: string = SEARCH_ENGINES_URL;
++  protected readonly importUrl_: string = IMPORT_URL;
 +  protected readonly modeOptions_: EgOption[] = options([
 +    ['system', 'egThemeModeSystem'],
 +    ['light', 'egThemeModeLight'],
 +    ['dark', 'egThemeModeDark'],
-+  ]);
-+  protected readonly densityOptions_: EgOption[] = options([
-+    ['comfortable', 'egThemeDensityComfortable'],
-+    ['compact', 'egThemeDensityCompact'],
 +  ]);
 +  protected readonly radiusOptions_: EgOption[] = options([
 +    ['normal', 'egThemeRadiusNormal'],
@@ -1201,6 +1689,88 @@
 +    this.browserProxy_.getLeakCheck().then(state => {
 +      this.leakCheck_ = state;
 +    });
++    this.addWebUiListener(
++        GOOGLE_ACCOUNT_SETTING_CHANGED_EVENT,
++        (setting: GoogleAccountSetting) => {
++          this.googleAccount_ = setting;
++        });
++    this.browserProxy_.getGoogleAccountSetting().then(setting => {
++      this.googleAccount_ = setting;
++    });
++    this.addWebUiListener(
++        SEARCH_ENGINE_CHANGED_EVENT, (state: SearchEngineState) => {
++          this.searchEngine_ = state;
++        });
++    this.browserProxy_.getSearchEngine().then(state => {
++      this.searchEngine_ = state;
++    });
++  }
++
++  protected onGoogleAccountChange_(e: CustomEvent<boolean>) {
++    this.browserProxy_.setGoogleAccountSetting(e.detail);
++  }
++
++  // The Google/Bing pills. Why no pressed pill for 'other': another engine
++  // is the default, and pressing one switches to it.
++  protected engineSegments_(): EgSegment[] {
++    const id = this.searchEngine_?.id;
++    return [
++      {value: 'google', label: loadTimeData.getString('egSearchGoogle'),
++       pressed: id === 'google'},
++      {value: 'bing', label: loadTimeData.getString('egSearchBing'),
++       pressed: id === 'bing'},
++    ];
++  }
++
++  protected isEngineLocked_(): boolean {
++    return !this.searchEngine_ || this.searchEngine_.managed;
++  }
++
++  protected onEngineClick_(e: Event) {
++    const value = (e.currentTarget as HTMLElement).dataset['value'];
++    if ((value === 'google' || value === 'bing') && !this.isEngineLocked_() &&
++        this.searchEngine_?.id !== value) {
++      const id: SearchEngineId = value;
++      this.browserProxy_.setSearchEngine(id);
++    }
++  }
++
++  // The Light/Dark/Match Windows pills (eg.theme.mode).
++  protected modeSegments_(): EgSegment[] {
++    return this.modeOptions_.map(item => ({
++                                   value: item.value,
++                                   label: item.label,
++                                   pressed: this.isSelected_('mode', item.value),
++                                 }));
++  }
++
++  protected onModeClick_(e: Event) {
++    const value = (e.currentTarget as HTMLElement).dataset['value'];
++    if (!this.settings_ || !value || this.settings_.mode === value) {
++      return;
++    }
++    this.save_({...this.settings_, mode: value});
++  }
++
++  // "Compact mode" is eg.theme.density 'compact'.
++  protected isCompact_(): boolean {
++    return !!this.settings_ && this.settings_.density === 'compact';
++  }
++
++  protected onCompactChange_(e: CustomEvent<boolean>) {
++    if (!this.settings_) {
++      return;
++    }
++    this.save_(
++        {...this.settings_, density: e.detail ? 'compact' : 'comfortable'});
++  }
++
++  protected onRamMeterChange_(e: CustomEvent<boolean>) {
++    this.setToolbarButton_(RAM_METER_BUTTON, e.detail);
++  }
++
++  protected hasRamMeter_(): boolean {
++    return this.hasButton_(RAM_METER_BUTTON);
 +  }
 +
 +  protected onLeakCheckChange_(e: CustomEvent<boolean>) {
@@ -1231,11 +1801,22 @@
 +    return !!this.settings_ && this.settings_.toolbarButtons.includes(id);
 +  }
 +
++  // A chrome://settings link moves inside this tab (the Settings router);
++  // any other page opens in a new tab.
 +  protected onPageLinkClick_(e: Event) {
 +    const url = (e.currentTarget as HTMLElement).dataset['url'];
-+    if (url) {
-+      OpenWindowProxyImpl.getInstance().openUrl(url);
++    if (!url) {
++      return;
 +    }
++    if (url.startsWith(`${SETTINGS_ORIGIN}/`)) {
++      const router = Router.getInstance();
++      const route = router.getRouteForPath(url.slice(SETTINGS_ORIGIN.length));
++      if (route) {
++        router.navigateTo(route);
++        return;
++      }
++    }
++    OpenWindowProxyImpl.getInstance().openUrl(url);
 +  }
 +
 +  protected onSelectChange_(e: Event) {
@@ -1281,8 +1862,15 @@
 +    if (!id) {
 +      return;
 +    }
++    this.setToolbarButton_(id, e.detail);
++  }
++
++  private setToolbarButton_(id: string, shown: boolean) {
++    if (!this.settings_) {
++      return;
++    }
 +    const buttons = this.settings_.toolbarButtons.filter(b => b !== id);
-+    if (e.detail) {
++    if (shown) {
 +      buttons.push(id);
 +    }
 +    this.save_({...this.settings_, toolbarButtons: buttons});

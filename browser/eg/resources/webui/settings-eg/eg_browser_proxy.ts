@@ -36,6 +36,28 @@ export interface LeakCheckState {
 // Fired with a LeakCheckState whenever the pref changes.
 export const LEAK_CHECK_CHANGED_EVENT = 'eg-leak-check-changed';
 
+// "Use my Google account name and photo" (eg.google_account.enabled).
+export interface GoogleAccountSetting {
+  enabled: boolean;
+}
+
+// Fired with a GoogleAccountSetting whenever the pref changes.
+export const GOOGLE_ACCOUNT_SETTING_CHANGED_EVENT =
+    'googleAccountSettingChanged';
+
+// The profile's default search engine. id is 'other' while the engine list
+// loads and for any engine but Google and Bing.
+export type SearchEngineId = 'google'|'bing'|'other';
+
+export interface SearchEngineState {
+  id: SearchEngineId;
+  // Set by policy: shown locked.
+  managed: boolean;
+}
+
+// Fired with a SearchEngineState whenever the engine list changes.
+export const SEARCH_ENGINE_CHANGED_EVENT = 'eg-search-engine-changed';
+
 export interface EgBrowserProxy {
   // The one call on load (rule W2).
   getThemeSettings(): Promise<ThemeSettings>;
@@ -43,6 +65,11 @@ export interface EgBrowserProxy {
   setThemeSettings(settings: ThemeSettings): Promise<boolean>;
   getLeakCheck(): Promise<LeakCheckState>;
   setLeakCheck(enabled: boolean): void;
+  getGoogleAccountSetting(): Promise<GoogleAccountSetting>;
+  setGoogleAccountSetting(enabled: boolean): void;
+  getSearchEngine(): Promise<SearchEngineState>;
+  // 'google' or 'bing'; the answer comes as SEARCH_ENGINE_CHANGED_EVENT.
+  setSearchEngine(id: SearchEngineId): void;
 }
 
 export class EgBrowserProxyImpl implements EgBrowserProxy {
@@ -60,6 +87,22 @@ export class EgBrowserProxyImpl implements EgBrowserProxy {
 
   setLeakCheck(enabled: boolean) {
     chrome.send('egSetLeakCheck', [enabled]);
+  }
+
+  getGoogleAccountSetting() {
+    return sendWithPromise<GoogleAccountSetting>('getGoogleAccountSetting');
+  }
+
+  setGoogleAccountSetting(enabled: boolean) {
+    chrome.send('setGoogleAccountSetting', [enabled]);
+  }
+
+  getSearchEngine() {
+    return sendWithPromise<SearchEngineState>('egGetSearchEngine');
+  }
+
+  setSearchEngine(id: SearchEngineId) {
+    chrome.send('egSetSearchEngine', [id]);
   }
 
   static getInstance(): EgBrowserProxy {

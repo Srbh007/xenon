@@ -3,7 +3,10 @@
 // found in the LICENSE file.
 
 // Template of <eg-account-app>. Every list has loading, empty and error
-// states and every control a label (rules W3, W4).
+// states and every control a label (rules W3, W4). Build 6 (L17): the page
+// sits in the shared shell (ambient, rail, glass panel; the rail marks
+// Profiles, where the account belongs) and uses the prototype's cards: a
+// 40 px title, a 16 px lead, cards with 20 px titles and 13 px help, pills.
 
 import {html, nothing} from '//resources/lit/v3_0/lit.rollup.js';
 
@@ -16,11 +19,17 @@ import {MIN_BACKUP_PASSPHRASE, SYNC_TYPES} from './eg_account_strings.js';
 export function getHtml(this: EgAccountAppElement) {
   // clang-format off
   return html`
-<main class="eg-page eg-stack">
-  <h1>Account and backup</h1>
+<eg-page-shell current="profiles">
+<div class="eg-account eg-stack">
+  <header class="eg-account-head">
+    <h1>Account and backup</h1>
+    <p class="eg-account-lead">Back up every profile: passwords, settings
+      and what syncs. Backups are encrypted on this PC before they leave
+      it.</p>
+  </header>
 
   ${this.recoveryWords_.length !== 0 ? html`
-<section class="eg-panel eg-stack eg-account-section"
+<section class="eg-panel eg-stack eg-account-section eg-account-wide"
     aria-labelledby="words-title">
   <h2 id="words-title">Your recovery key</h2>
   <p class="eg-account-warning">Write these 24 words down and keep them
@@ -35,9 +44,15 @@ export function getHtml(this: EgAccountAppElement) {
   </div>
 </section>` : nothing}
 
+  <div class="eg-account-grid">
   <section class="eg-panel eg-stack eg-account-section"
       aria-labelledby="account-title" aria-busy="${this.data_ === null}">
-    <h2 id="account-title">Sync account</h2>
+    <div class="eg-account-title">
+      <h2 id="account-title">Sync account</h2>
+      ${this.data_ !== null ? html`<span class="eg-account-chip"
+          data-state="${this.syncChipState_()}">${this.syncChipText_()}</span>`
+          : nothing}
+    </div>
     ${this.data_ === null ? html`
 <p class="eg-loading" role="status">
   Checking the sync server…</p>` : html`${
@@ -183,7 +198,7 @@ export function getHtml(this: EgAccountAppElement) {
 
   ${this.data_ !== null && this.data_.signedIn &&
       this.isState_(SyncServerState.kReady) ? html`
-<section class="eg-panel eg-stack eg-account-section"
+<section class="eg-panel eg-stack eg-account-section eg-account-wide"
     aria-labelledby="devices-title">
   <h2 id="devices-title">Devices</h2>
   ${this.data_.devices.length === 0 ?
@@ -203,7 +218,7 @@ export function getHtml(this: EgAccountAppElement) {
   </ul>`}
 </section>` : nothing}
 
-  <section class="eg-panel eg-stack eg-account-section"
+  <section class="eg-panel eg-stack eg-account-section eg-account-wide"
       aria-labelledby="backup-title">
     <h2 id="backup-title">Backup file</h2>
     <p class="eg-muted">One encrypted .egbak file with every profile's saved
@@ -230,7 +245,7 @@ export function getHtml(this: EgAccountAppElement) {
 <p class="eg-error" role="alert">${this.backupMessage_.text}</p>` : html`
 <p class="eg-muted" role="status">${this.backupMessage_.text}</p>`}` : nothing}
       <div class="eg-account-actions">
-        <button class="eg-btn eg-btn--primary" type="submit"
+        <button class="eg-btn" type="submit"
             ?disabled="${this.isBusy_()}"
             aria-busy="${this.busy_ === 'backup'}">
           Back up now</button>
@@ -262,6 +277,8 @@ export function getHtml(this: EgAccountAppElement) {
       </div>
     </form>
   </section>
-</main>`;
+  </div>
+</div>
+</eg-page-shell>`;
   // clang-format on
 }
