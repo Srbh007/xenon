@@ -9,7 +9,7 @@
 // <eg-page-shell current="profiles"> (B6-D15; eg-account is not in the rail,
 // its content belongs to Profiles).
 
-import '/eg-shared/rail/eg_shell.js';
+import '/eg-shared/rail/eg_page_shell.js';
 
 import {assert} from '//resources/js/assert.js';
 import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';

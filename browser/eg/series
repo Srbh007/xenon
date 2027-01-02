@@ -184,19 +184,28 @@ webui/eg-webui-visibility.patch
 # Build 5 join: every EG unit_tests target (group //chrome/browser/eg:unit_tests in
 # chrome/browser/eg/BUILD.gn) linked into //chrome/test:unit_tests with one dep.
 core/eg-unit-tests.patch
-# Build 6 (docs/waves/build-6.md). Lines stay commented until the join lands the lane.
-# search/google-default.patch            # L9  after helium/core/search/engine-defaults.patch  # pending L9
-# profiles/google-account.patch          # L7  # pending L7
-# webui/eg-rail.patch                    # L6  # pending L6
-# webui/eg-newtab-page.patch             # L2  # pending L2
-# webui/eg-newtab-resources.patch        # L4  # pending L4
-# webui/eg-newtab-bar.patch              # L5  # pending L5
-# ui/eg-newtab-url.patch                 # L3  after helium/ui/always-use-better-ntp.patch  # pending L3
-# memory/gpu-limits.patch                # L11  # pending L11
-# memory/lazy-restore.patch              # L11  # pending L11
-# ui/picker-layout.patch                 # L19 after ui/picker-ntp-look.patch  # pending L19
-# ui/chromium-pages-look.patch           # L18  # pending L18
-# ui/command-palette.patch               # L21 after profiles/quick-switcher.patch  # pending L21
-# ui/xenon-toolbar.patch                 # L20 after memory/ram-meter.patch + ui/toolbar-layout.patch  # pending L20
-# ui/tabstrip-look.patch                 # L22  # pending L22
-# core/eg-build-deps.patch               # L1  last: adds Chromium BUILD.gn dep lines on targets the block above creates  # pending join
+# Build 6 (docs/waves/build-6.md). L6 rail: the shared page shell, rail and toast (eg-shared/rail).
+webui/eg-rail.patch
+# L9: Google as the default search engine once per profile (after helium engine-defaults).
+search/google-default.patch
+# L7: Google account name, email and photo per profile; one sign-in prompt.
+profiles/google-account.patch
+# L3: new tab URL is chrome://eg-newtab (after helium/ui/always-use-better-ntp.patch).
+ui/eg-newtab-url.patch
+# L2, L4, L5: the eg-newtab page (handler, resources, Google bar).
+webui/eg-newtab-page.patch
+webui/eg-newtab-resources.patch
+webui/eg-newtab-bar.patch
+# L11: GPU discardable limit and lazy session restore (after memory/cache-cap.patch).
+memory/gpu-limits.patch
+memory/lazy-restore.patch
+# L19: profile picker layout (after ui/picker-ntp-look.patch). L18: Chromium pages look.
+ui/picker-layout.patch
+ui/chromium-pages-look.patch
+# L21: command palette (after profiles/quick-switcher.patch).
+ui/command-palette.patch
+# L20: Xenon toolbar (after memory/ram-meter.patch and ui/toolbar-layout.patch). L22: tab strip look.
+ui/xenon-toolbar.patch
+ui/tabstrip-look.patch
+# L1 last: Chromium BUILD.gn dep lines on targets the block above creates.
+core/eg-build-deps.patch

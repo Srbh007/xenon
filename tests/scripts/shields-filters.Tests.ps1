@@ -41,7 +41,7 @@ Describe 'shields-filters' {
     It 'every eg.shields.* and eg.filters.* pref of architecture 6.1 is declared and registered' {
         $arch = [IO.File]::ReadAllText((Join-Path $RepoRoot 'docs\architecture.md'))
         $names = @([regex]::Matches($arch, '\|\s*`(eg\.(?:shields|filters)\.[a-z_]+)`\s*\|') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
-        $names.Count | Should Be 5
+        $names.Count | Should Be 6
         $h = [IO.File]::ReadAllText($prefsH)
         $cc = [IO.File]::ReadAllText($prefsCc)
         foreach ($n in $names) {

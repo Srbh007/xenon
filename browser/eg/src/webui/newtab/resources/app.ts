@@ -8,7 +8,7 @@
 // Shields, Memory and Profiles cards. One GetPageData() call on load, then
 // OnPageDataChanged events (rule W2).
 
-import '/eg-shared/rail/eg_shell.js';
+import '/eg-shared/rail/eg_page_shell.js';
 import '/eg-shared/rail/eg_toast.js';
 import './google_bar.js';
 import './shortcut_dialog.js';

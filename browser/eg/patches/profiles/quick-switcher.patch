@@ -100,7 +100,7 @@
    commands.push_back(IDC_EXIT);
 --- /dev/null
 +++ b/chrome/browser/eg/switcher/BUILD.gn
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,66 @@
 +# Copyright 2026 Electro Global. All rights reserved.
 +# Use of this source code is governed by a BSD-style license that can be
 +# found in the LICENSE file.
@@ -110,7 +110,10 @@
 +# browser deps) so its unit test runs without a browser; "switcher" is the
 +# Views dialog that browser_command_controller.cc shows.
 +source_set("match") {
-+  visibility = [ ":*" ]
++  visibility = [
++    ":*",
++    "//chrome/browser/eg/palette:*",
++  ]
 +  sources = [
 +    "eg_switcher_match.cc",
 +    "eg_switcher_match.h",

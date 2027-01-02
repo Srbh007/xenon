@@ -21,12 +21,12 @@ Copy these forms exactly:
 Rules: the page `.html` links `eg-shared/tokens.css` and `eg-shared/global.css` (served by `AddSharedResources()`); component CSS uses `var(--eg-*)` only (W1); one `Get*()` call on load, events after (W2).
 
 ## Add the page shell and rail (build 6, B6-D15)
-A page that shows the rail wraps its content in `<eg-page-shell current="<route id>">` (ids `newtab`, `profiles`, `memory`, `shields`, `passwords`, `extensions`, `settings`). Import it as `'/eg-shared/rail/eg_shell.js'` (also `eg_rail.js`, `eg_toast.js`; `<eg-toast>` has `show(message, actionLabel?)` → `Promise<boolean>`). In the page's `resources/BUILD.gn`:
+A page that shows the rail wraps its content in `<eg-page-shell current="<route id>">` (ids `newtab`, `profiles`, `memory`, `shields`, `passwords`, `extensions`, `settings`). Import it as `'/eg-shared/rail/eg_page_shell.js'` (also `eg_rail.js`, `eg_toast.js`; `<eg-toast>` has `show(message, actionLabel?)` → `Promise<boolean>`). In the page's `resources/BUILD.gn`:
 ```
 ts_deps += [ "//chrome/browser/eg/webui/shared/rail:build_ts" ]
 ts_path_mappings = [ "/eg-shared/rail/*|" + rebase_path("$root_gen_dir/chrome/browser/eg/webui/shared/rail/tsc/*", target_gen_dir) ]
 ```
-(form from the build 6 plan; the join confirms it against L6's harness result.) The files are served by `AddSharedResources()` at `eg-shared/rail/*` from the pak `eg_shared_rail_resources.pak` (resource ids 7705, size 10). The rail's items come from `eg_rail_routes.ts`, which must equal `src/ui/eg_routes.cc` (`tests/scripts/eg-routes-sync.Tests.ps1`). eg-welcome does not use the shell.
+(form confirmed by L6 against 159 side_panel/bookmarks and its offline harness.) The files are served by `AddSharedResources()` at `eg-shared/rail/*` from the pak `eg_shared_rail_resources.pak` (resource ids 7705, size 20). The rail's items come from `eg_rail_routes.ts`, which must equal `src/ui/eg_routes.cc` (`tests/scripts/eg-routes-sync.Tests.ps1`). eg-welcome does not use the shell.
 
 ## The new tab page (build 6, B6-D6 to D9)
 - Host `eg-newtab` (`kNewTabHost`), URL `chrome://eg-newtab/`; `chrome://newtab` resolves to it for regular profiles (`ui/eg-newtab-url.patch`); incognito and guest keep Chromium's NTP, and the config's `IsWebUIEnabled()` refuses them.
@@ -44,6 +44,6 @@ These host files ship in `eg-webui-host.patch` / `eg-mojom.patch`; after editing
 
 ## Already reserved (no Chromium edit needed)
 - Hosts in `eg_webui_hosts.h`: `eg-profiles`, `eg-memory`, `eg-shields`, `eg-welcome`, `eg-account`, and from build 6 `eg-newtab` (`:hosts` visibility `//chrome/browser/*`).
-- `tools/gritsettings/resource_ids.spec` entries for `chrome/browser/eg/webui/{profiles,welcome,memory,shields,account}/resources/resources.grd` (20 ids each), the shared grd, and from build 6 `newtab/resources/resources.grd` (7665, 40 ids) and `shared/rail/resources.grd` (7705, 10 ids). Use exactly that folder layout.
+- `tools/gritsettings/resource_ids.spec` entries for `chrome/browser/eg/webui/{profiles,welcome,memory,shields,account}/resources/resources.grd` (20 ids each), the shared grd, and from build 6 `newtab/resources/resources.grd` (7665, 40 ids) and `shared/rail/resources.grd` (7705, 20 ids). Use exactly that folder layout.
 - Lit visibility: `//third_party/lit/v3_0:build_ts` lists `//chrome/browser/eg/webui/*` (`webui/eg-webui-visibility.patch`, the one patch that widens a Chromium target's visibility for EG), so a new page's `ts_deps` needs no Chromium edit.
 - `browser/eg/src/webui/shared/{tokens,global}.css` are copies of `design/`; `tests/scripts/webui-shared-css.Tests.ps1` fails when they drift.

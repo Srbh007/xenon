@@ -1,3 +1,16 @@
+--- a/chrome/browser/performance_manager/BUILD.gn
++++ b/chrome/browser/performance_manager/BUILD.gn
+@@ -191,6 +191,10 @@
+     "//services/metrics/public/cpp:ukm_builders",
+     "//third_party/blink/public/common:headers",
+     "//ui/accessibility",
++
++    # Xenon build 6 (core/eg-build-deps.patch), L11 memory_startup: awake cap
++    # in policies/background_tab_loading_policy.cc.
++    "//chrome/browser/eg/memory_startup",
+   ]
+ 
+   if (is_android) {
 --- a/chrome/browser/profiles/BUILD.gn
 +++ b/chrome/browser/profiles/BUILD.gn
 @@ -934,6 +934,10 @@
@@ -26,14 +39,15 @@
      sources += [
 --- a/chrome/browser/search_engines/BUILD.gn
 +++ b/chrome/browser/search_engines/BUILD.gn
-@@ -52,6 +52,10 @@
+@@ -52,6 +52,11 @@
      "//rlz/buildflags",
      "//ui/base",
      "//url",
 +
 +    # Xenon build 6 (core/eg-build-deps.patch), L9 search: Google default
-+    # search engine hook in template_url_service_factory.cc.
-+    "//chrome/browser/eg/search",
++    # search engine hook in template_url_service_factory.cc (:google_default,
++    # not //chrome/browser/eg/search, which depends on search_engines).
++    "//chrome/browser/eg/search:google_default",
    ]
  
    if (is_chromeos) {

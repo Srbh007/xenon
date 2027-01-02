@@ -1659,7 +1659,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/eg/webui/memory/resources/app.ts
-@@ -0,0 +1,427 @@
+@@ -0,0 +1,430 @@
 +// Copyright 2026 Electro Global. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1710,11 +1710,13 @@
 +  on: boolean;
 +}
 +
-+// The budget slider: 0.5 to 4 GB in 0.25 GB steps (brief L13). The browser
-+// accepts 512 to 8192 MB.
-+export const BUDGET_MIN_MB = 512;
-+export const BUDGET_MAX_MB = 4096;
-+export const BUDGET_STEP_MB = 256;
++// The budget slider: 500 MB to 4 GB in 250 MB steps, so the default 750 MB
++// is a stop and its label reads exactly "750 MB". The browser accepts 512 to
++// 8192 MB, so the lowest stop is sent and shown as BUDGET_FLOOR_MB.
++export const BUDGET_MIN_MB = 500;
++export const BUDGET_MAX_MB = 4000;
++export const BUDGET_STEP_MB = 250;
++export const BUDGET_FLOOR_MB = 512;
 +// eg.memory.awake_cap range (eg_prefs.h kMemoryAwakeCapMin/Max).
 +export const AWAKE_CAP_MIN = 2;
 +export const AWAKE_CAP_MAX = 30;
@@ -1870,8 +1872,8 @@
 +  private computeLabels_(data: MemoryPageData) {
 +    const budgetMb = this.pendingBudgetMb_ ?? data.budgetMb;
 +    this.budgetValue_ = budgetMb;
-+    // Why: a stored budget above 4 GB (import, up to 8 GB) must not be
-+    // pinned to 4 GB and overwritten by the first arrow key.
++    // Why: a stored budget above 4000 MB (import, up to 8 GB) must not be
++    // pinned to 4000 MB and overwritten by the first arrow key.
 +    this.budgetMaxMb_ = Math.max(BUDGET_MAX_MB, budgetMb);
 +    this.showBudget_ = data.budgetEnabled && budgetMb > 0;
 +    this.totalLabel_ = formatMb(data.totalMb);
@@ -1974,10 +1976,11 @@
 +  }
 +
 +  protected onBudgetInput_(e: Event) {
-+    const value = Number((e.target as HTMLInputElement).value);
-+    if (!Number.isFinite(value)) {
++    const raw = Number((e.target as HTMLInputElement).value);
++    if (!Number.isFinite(raw)) {
 +      return;
 +    }
++    const value = Math.max(raw, BUDGET_FLOOR_MB);
 +    this.pendingBudgetMb_ = value;
 +    if (this.data_) {
 +      this.setData_({...this.data_});

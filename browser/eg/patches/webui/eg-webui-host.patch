@@ -130,7 +130,7 @@
 +  },
 +  # Xenon build 6 (L6): the shared page shell, rail and toast.
 +  "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/eg/webui/shared/rail/resources.grd": {
-+    "META": {"sizes": {"includes": [10]}},
++    "META": {"sizes": {"includes": [20]}},
 +    "includes": [7705],
 +  },
    # END components/ section.

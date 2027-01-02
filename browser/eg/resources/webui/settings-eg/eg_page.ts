@@ -67,7 +67,7 @@ const TOOLBAR_BUTTONS: Array<[string, string]> = [
 // Links of the Start-up, Privacy, Look and feel and Passwords cards:
 // [url, string id]; the sub-label is the string id + 'Sub'.
 const STARTUP_LINKS: Array<[string, string]> = [
-  ['chrome://profile-picker', 'egStartupPicker'],
+  ['chrome://eg-profiles', 'egStartupPicker'],
   ['chrome://settings/onStartup', 'egStartupRestore'],
 ];
 const PRIVACY_LINKS: Array<[string, string]> = [

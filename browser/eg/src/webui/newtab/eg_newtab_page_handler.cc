@@ -588,18 +588,9 @@ void EgNewTabPageHandler::FillMemory(eg::mojom::NewTabPageData& data) {
   data.memory_total_mb = BytesToMb(snapshot.total_bytes);
   data.memory_budget_mb =
       static_cast<uint32_t>(snapshot.budget_bytes / (1024 * 1024));
-  // D25: shared = browser + GPU + network + utility processes. The policy's
-  // process walk puts every process in total_bytes and the tabs' renderers
-  // in the per-profile shares, so the shared part is the difference. An
-  // approximation: extension and spare renderers count as shared too (the
-  // snapshot has no per-process-type split).
-  uint64_t profiles_bytes = 0;
-  for (const eg::memory::EgProfileMemory& profile : snapshot.profiles) {
-    profiles_bytes += profile.bytes;
-  }
-  data.memory_shared_mb = BytesToMb(snapshot.total_bytes > profiles_bytes
-                                        ? snapshot.total_bytes - profiles_bytes
-                                        : 0);
+  // D25: shared = every non-renderer process (browser, GPU, network,
+  // utilities), as the policy's process walk measures it.
+  data.memory_shared_mb = BytesToMb(snapshot.shared_bytes);
 }
 
 void EgNewTabPageHandler::FillEngines(eg::mojom::NewTabPageData& data) const {

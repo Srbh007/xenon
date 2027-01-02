@@ -7,7 +7,7 @@
 // the filter lists and the sites with Shields off. One GetPageData() on load
 // (rule W2); every change, from any window, arrives on OnPageDataChanged.
 
-import '/eg-shared/rail/eg_shell.js';
+import '/eg-shared/rail/eg_page_shell.js';
 
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 

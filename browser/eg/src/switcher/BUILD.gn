@@ -7,7 +7,10 @@
 # browser deps) so its unit test runs without a browser; "switcher" is the
 # Views dialog that browser_command_controller.cc shows.
 source_set("match") {
-  visibility = [ ":*" ]
+  visibility = [
+    ":*",
+    "//chrome/browser/eg/palette:*",
+  ]
   sources = [
     "eg_switcher_match.cc",
     "eg_switcher_match.h",
